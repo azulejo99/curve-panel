@@ -101,3 +101,19 @@ test('separating a curved path stays close to it', () => {
   let worst = 0; for (let t = 0; t <= 2; t += .02) { const a = C.valueAt(c, keys, t) / 500; worst = Math.max(worst, Math.hypot(track(x, t) - 500 * Math.cos(a), track(y, t) - 500 * Math.sin(a))); }
   console.log('quarter circle, radius 500: furthest off by ' + worst.toFixed(2) + ' px'); A.ok(worst < 32); // brute force cannot get below about 24 px per axis: one curve per axis cannot trace this exactly
 });
+test('both ends of a move selected: the far handle mirrors', () => {
+  const a = up(), b = down(), S = new Map([[a, [0, 1]], [b, [0, 1]]]), g = { curve: a, k: 0, side: 'o' };
+  let r = C.dragHandles(S, g, 20, 9, 'free', false); const off = (c, k, s) => C.view(c, r.get(c.uid)).offset(k, s);
+  near(off(a, 0, 'o').v, 9); near(off(a, 1, 'i').v, -9); near(off(a, 1, 'i').t, -off(a, 0, 'o').t); near(off(b, 0, 'o').v, -5); near(off(b, 1, 'i').v, 5);
+  for (const t of [.1, .3, .45]) near(C.valueAt(a, r.get(a.uid), t) + C.valueAt(a, r.get(a.uid), 1 - t), 90, 1e-5);
+  r = C.dragHandles(S, { curve: a, k: 1, side: 'i' }, 20, -9, 'free', false); near(off(a, 0, 'o').v, 9);
+  r = C.dragHandles(S, g, 20, 9, 'length', false); near(off(a, 1, 'i').t, -(100 / 3 + 20) / 100); near(off(a, 1, 'i').v, 0);
+  r = C.dragHandles(S, g, 20, 9, 'free', true); near(off(a, 1, 'i').v, 0); near(off(a, 1, 'i').t, -1 / 3);
+  r = C.dragHandles(new Map([[a, [0]]]), g, 20, 9, 'free', false); near(off(a, 1, 'i').t, -1 / 3);
+});
+test('mirroring keeps smooth middle keys smooth and splits peaks by direction', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 50, 50), key(2, 2, 100)]), g = { curve: c, k: 0, side: 'o' };
+  let w = C.view(c, C.dragHandles(new Map([[c, [0, 1, 2]]]), g, 10, 5, 'free', false).get(c.uid)); A.ok(w.linked(1)); near(w.ease(1, 'i').i, 100 / 3 + 10);
+  const p = mk([key(0, 0, 0), key(1, 1, 50), key(2, 2, 0)]); w = C.view(p, C.dragHandles(new Map([[p, [0, 1, 2]]]), { curve: p, k: 0, side: 'o' }, 0, 5, 'free', false).get(p.uid));
+  A.ok(w.ease(1, 'i').s > 0 && w.ease(1, 'o').s < 0);
+});

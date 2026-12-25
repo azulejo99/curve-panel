@@ -102,27 +102,32 @@
   const isFlat = dv => Math.abs(dv) < 1e-9;
 
   /* grab: {curve,k,side}; dInf: change in influence; dV: change in handle value on the grabbed curve.
-     mode: 'free' | 'angle' | 'length'; single: leave the other side of the key alone. */
+     mode: 'free' | 'angle' | 'length'; single: move only the grabbed side.
+     When both keys of a move are selected, the handle at its far end moves as a mirror image. */
   function dragHandles(sel, grab, dInf, dV, mode, single, same) {
     const gs = view(grab.curve, grab.curve.prop.keys).seg(grab.k, grab.side);
     const frac = same || isFlat(gs.dv) ? null : dV / gs.dv;
     return edit(sel, out => sel.forEach((ks, c) => {
-      const base = view(c, c.prop.keys), w = view(c, out.get(c.uid)), side = grab.side, other = side === 'o' ? 'i' : 'o';
+      const base = view(c, c.prop.keys), w = view(c, out.get(c.uid)), side = grab.side, other = side === 'o' ? 'i' : 'o', step = side === 'o' ? 1 : -1;
+      const bez = (k, s) => base.has(k, s) && base.ease(k, s).type === 'B';
+      const inf = i => clampInf(i + (mode === 'angle' ? 0 : dInf));
+      const slope = (k, s, sign) => { // new speed of one handle after its share of the drag; sign -1 mirrors it
+        const e = base.ease(k, s), g = base.seg(k, s), move = sign * (frac === null || isFlat(g.dv) ? dV : frac * g.dv);
+        return (s === 'o' ? 1 : -1) * (base.offset(k, s).v + move) / (inf(e.i) / 100 * g.dt);
+      };
       ks.forEach(k => {
-        if (!base.has(k, side)) return;
-        const e = base.ease(k, side); if (e.type !== 'B') return;
-        const g = base.seg(k, side), q = side === 'o' ? 1 : -1;
-        const pair = !single && base.has(k, other) && base.ease(k, other).type === 'B';
+        const near = bez(k, side), far = !single && bez(k, other) && ks.includes(k - step), pair = near && !single && bez(k, other);
         if (mode === 'length') {
-          w.setEase(k, side, e.s, e.i + dInf);
-          if (pair) { const f = base.ease(k, other); w.setEase(k, other, f.s, f.i + dInf); }
+          if (near) { const e = base.ease(k, side); w.setEase(k, side, e.s, e.i + dInf); }
+          if (pair || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + dInf); }
           return;
         }
-        const i = clampInf(e.i + (mode === 'angle' ? 0 : dInf));
-        const move = frac === null || isFlat(g.dv) ? dV : frac * g.dv;
-        const s = q * (base.offset(k, side).v + move) / (i / 100 * g.dt);
-        w.setEase(k, side, s, i);
-        if (pair && base.linked(k)) w.setEase(k, other, c.kind === 's' ? Math.max(0, s) : s, base.ease(k, other).i);
+        const s = near ? slope(k, side, 1) : 0;
+        if (near) w.setEase(k, side, s, inf(base.ease(k, side).i));
+        // A smooth key stays smooth, except at a peak where each side follows its own direction
+        const peak = pair && base.seg(k, 'i').dv * base.seg(k, 'o').dv < 0 && !(c === grab.curve && k === grab.k);
+        if (pair && base.linked(k) && !(far && peak)) { const e = base.ease(k, other); w.setEase(k, other, s, far ? inf(e.i) : e.i); }
+        else if (far) w.setEase(k, other, slope(k, other, -1), inf(base.ease(k, other).i));
       });
     }));
   }

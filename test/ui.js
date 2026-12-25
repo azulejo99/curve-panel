@@ -64,6 +64,12 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     const a = await prop(0, i); await pg.mouse.move(gx(m(1)), gy(m(1))); await pg.mouse.down(); await pg.mouse.move(gx(m(1)), gy(m(.5)), { steps: 5 }); await pg.mouse.up(); await wait(); const b = await prop(0, i);
     A.equal(b[1].t, a[1].t); if (i) A.ok([b[1].v].flat()[0] < [a[1].v].flat()[0]); else { A.deepEqual(b, a); A.match(await pg.textContent('#msg'), /Separate X and Y/); } ok('vertical drag: ' + name);
   }
+  // two keyframes selected: dragging one handle mirrors on the other key
+  await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [1, 90]].forEach(k => p.setValueAtTime(...k)); }); await pg.waitForTimeout(400);
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.click('#smooth'); await wait(); await pg.keyboard.press('h');
+  await pg.mouse.click(gx(m(0)), gy(m(0))); await pg.keyboard.down('Shift'); await pg.mouse.click(gx(m(1)), gy(m(1))); await pg.keyboard.up('Shift'); await wait();
+  await pg.mouse.move(gx(m(1 / 3)), gy(m(0))); await pg.mouse.down(); await pg.mouse.move(gx(m(.7)), gy(m(0)), { steps: 5 }); await pg.mouse.up(); await wait(); r = await prop(0, 2);
+  A.ok(Math.abs(r[0].eo[0][1] - 70) < 1); A.ok(Math.abs(r[1].ei[0][1] - r[0].eo[0][1]) < 1e-6); ok('dragging one handle mirrors on the other keyframe'); await shot('mirror'); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait();
   // duplicate, split, copy and paste on a fresh rotation curve
   await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [1, 50], [2, 100]].forEach(k => p.setValueAtTime(...k)); comp.time = 0; }); await pg.waitForTimeout(500);
   await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('h'); await wait(); let n0 = (await undo()).length;
