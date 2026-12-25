@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15 }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '' }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -32,15 +32,32 @@
   const selection = () => { const m = new Map(); shown.forEach(c => { const k = selIdx(c); if (k.length) m.set(c, k); }); return m; };
   const count = () => { let n = 0; selection().forEach(k => { n += k.length; }); return n; };
 
+  // ---------- colours ----------
+  // Every curve its own colour, or one per parameter (the same on every layer), or one per layer
+  const KNOWN = { 'ADBE Position_0': 0, 'ADBE Position_1': 1, 'ADBE Position_2': 2, 'ADBE Scale': 3, 'ADBE Rotate Z': 4, 'ADBE Opacity': 5, 'ADBE Mask Shape': 6, 'ADBE Vector Shape': 7, 'ADBE Position': 8 }, given = new Map();
+  const spread = n => n < COLORS.length ? COLORS[n] : 'hsl(' + Math.round((n * 137.5 + 20) % 360) + ',62%,' + (n % 2 ? 62 : 74) + '%)'; // never runs out
+  const layerColour = i => spread(i - 1);
+  function paramColour(c) {
+    const chain = c.prop.chain, id = chain[chain.length - 1][0] + (c.kind === 'n' && c.dims.length < c.prop.dims ? '/' + c.dims[0] : '');
+    if (id in KNOWN) return COLORS[KNOWN[id]];
+    if (!given.has(id)) given.set(id, Object.keys(KNOWN).length + given.size); // kept for as long as the panel is open
+    return spread(given.get(id));
+  }
+  function colourCurves() {
+    const at = new Map(S.layers.map(L => [L.id, L.i]));
+    curves.forEach((c, n) => { c.color = opt.colour === 'param' ? paramColour(c) : opt.colour === 'layer' ? layerColour(at.get(c.layer) || 1) : COLORS[n % COLORS.length]; });
+  }
+
   // ---------- data ----------
   function accept(data) {
     S = data;
     if (!S.comp) { curves = []; shown = []; layersUI(); refresh(); return; }
-    curves = []; let n = 0;
+    curves = [];
     S.data.forEach(L => L.props.forEach(p => {
       p.keys.forEach((k, i) => { k.o = i; });
-      C.buildCurves(L.id, p).forEach(c => { c.color = COLORS[n++ % COLORS.length]; curves.push(c); });
+      C.buildCurves(L.id, p).forEach(c => curves.push(c));
     }));
+    colourCurves();
     const ids = new Set(curves.map(c => c.id));
     focus = new Set([...focus].filter(id => ids.has(id)));
     applyFocus();
@@ -416,6 +433,7 @@
     const k = e.keyCode;
     if (e.altKey && k === 69) { e.preventDefault(); return shape('smooth'); }
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 65) { e.preventDefault(); return selectAll(); }
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return copy(); }
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
@@ -574,10 +592,10 @@
       S.layers.forEach(L => {
         if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), open = mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.append(tw, n, s); f.appendChild(r);
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), open = mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
         if (!open) return;
         mine.props.forEach(p => {
-          const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.background = c ? c.color : '#444'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
+          const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : focus.size ? ' off' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.color = c ? c.color : '#555'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
           if (cs.length) cs.forEach(c => row(c.name, c)); else row(p.label + ' (not editable here)', null);
         });
       });
@@ -587,6 +605,13 @@
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   function choose(ids2) { focus = new Set(); return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
+  // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
+  let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
+  function selectAll() {
+    if (busy || settling || drag || reading || !S || !S.comp) return;
+    if (overList) { const all = [...list.querySelectorAll('.ly')].map(r => +r.dataset.id); return all.length && choose(all); }
+    picked = new Map(shown.filter(c => c.prop.keys.length).map(c => [c.id, allKeys(c.id)])); byList = true; refresh();
+  }
   const allKeys = id => curves.find(x => x.id === id).prop.keys.map(k => k.t);
   list.addEventListener('mousedown', e => {
     if (e.button || busy || settling || drag || !S || !S.comp || e.clientX > list.getBoundingClientRect().left + list.clientWidth) return;
@@ -639,8 +664,9 @@
   }
 
   // ---------- switches ----------
-  function toggles() { ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
+  [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
