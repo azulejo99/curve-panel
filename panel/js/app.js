@@ -404,8 +404,8 @@
     if (q) {
       drag = { type: 'rotate', c: q.c, x, y, mx: q.x, my: q.y, last: Math.atan2(y - q.y, x - q.x), turn: 0, shown: 0 };
     } else if (hh && (!hk || hh.d < hk.d)) {
-      const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys), sc = scaleOf(h.curve), o = w.offset(h.k, h.side), key = w.keys[h.k];
-      drag = { type: 'handle', h, x, y, sc, w, vx: X(key.t + o.t) - X(key.t), vy: sc.y(w.val(h.k) + o.v) - sc.y(w.val(h.k)), i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
+      const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
+      drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
       const add = e.shiftKey; if (!has(hk.hit) || add) pick(hk.hit, add);
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add } : null;
@@ -421,9 +421,20 @@
   }
   // The grabbed spot is remembered as a time and a value, so the keyframe stays under the mouse while the view moves
   const level = y => V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
-  function dragKey(d, p, e) {
-    p = { x: C.clamp(p.x, Math.min(d.px, AXIS + 14), Math.max(d.px, W - 14)), y: C.clamp(p.y, Math.min(d.py, RULER + 14), Math.max(d.py, H - 14)) }; // with the mouse outside, the keyframe waits at the edge, in sight
+  function hold(d, p) {
     d.x = X(d.ta); d.y = H - (d.va - V.v0) / (V.v1 - V.v0) * (H - RULER); d.sc = scaleOf(d.h.curve);
+    return { x: C.clamp(p.x, Math.min(d.px, AXIS + 14), Math.max(d.px, W - 14)), y: C.clamp(p.y, Math.min(d.py, RULER + 14), Math.max(d.py, H - 14)) }; // with the mouse outside, what is dragged waits at the edge, in sight
+  }
+  function dragHandle(d, p, e) {
+    p = hold(d, p); const c = d.h.curve, key = d.w.keys[d.h.k], o = d.w.offset(d.h.k, d.h.side), at = d.w.val(d.h.k);
+    d.vx = X(key.t + o.t) - X(key.t); d.vy = d.sc.y(at + o.v) - d.sc.y(at); d.go = true;
+    const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
+    const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
+    const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
+    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey || opt.broken, opt.same); d.tip = handleTip(d);
+  }
+  function dragKey(d, p, e) {
+    p = hold(d, p);
     let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return false; d.go = true;
     if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
     if (d.h.curve.kind === 's' && !e.altKey && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && !d.told) {
@@ -442,13 +453,14 @@
     d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
     return true;
   }
-  /* Dragging a keyframe past an edge takes the view along. The further out the mouse, the faster; it speeds up and slows down gently.
+  /* Dragging a keyframe or a handle past an edge takes the view along. The further out the mouse, the faster; it speeds up and slows down gently.
      The side being left behind moves slower at first, which zooms out a little. */
   const ZONE = 30, RAMP = 80;
   function follow(dt) {
-    const d = drag; if (!d || d.type !== 'key' || !d.go || !preview || !d.mods) return;
-    const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
-    const kx = X(key.t + d.dT), ky = d.sc.y(to ? to.v[c.dims[0]] : C.view(c, c.prop.keys).val(d.h.k)), slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12;
+    const d = drag; if (!d || (d.type !== 'key' && d.type !== 'handle') || !d.go || !preview || !d.mods) return;
+    const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && d.type === 'key' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
+    let kx = X(key.t + (d.dT || 0)), ky = d.sc.y(to ? to.v[c.dims[0]] : C.view(c, c.prop.keys).val(d.h.k)); const slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12;
+    if (d.type === 'handle') { const w = C.view(c, preview.get(c.uid)), o = w.offset(d.h.k, d.h.side); kx = X(key.t + o.t); ky = d.sc.y(w.val(d.h.k) + o.v); }
     // Nothing moves until the mouse goes further out than where it started, nor when the keyframe itself has stopped, for example at 100 %
     const push = (at, start, key, lo, hi, slack) => {
       const far = Math.max(hi - ZONE, Math.min(start + 8, hi - 4)), near = Math.min(lo + ZONE, Math.max(start - 8, lo + 4));
@@ -463,7 +475,7 @@
       return speed > 0 ? [a + lag, b + step] : [a + step, b + lag];
     };
     const t = side(V.t0, V.t1, home.t0, home.t1, v.x), l = side(V.v0, V.v1, home.v0, home.v1, -v.y);
-    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; dragKey(d, mouse, d.mods); dirty = true; fieldsUI();
+    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; (d.type === 'key' ? dragKey : dragHandle)(d, mouse, d.mods); dirty = true; fieldsUI();
   }
   // After following, the view travels to where it belongs instead of jumping
   let glide = null;
@@ -493,10 +505,7 @@
     else if (d.type === 'zoom') zoom(d.x, d.y, Math.exp(-(p.x - last.x) / 150), Math.exp((p.y - last.y) / 150));
     else if (d.type === 'time') scrub(p.x);
     else if (d.type === 'handle') {
-      const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
-      const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
-      const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-      preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey || opt.broken, opt.same); d.tip = handleTip(d);
+      d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; dragHandle(d, p, d.mods);
     } else if (d.type === 'key') {
       d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; if (!dragKey(d, p, d.mods)) return;
     }
