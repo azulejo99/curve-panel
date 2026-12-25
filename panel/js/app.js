@@ -574,7 +574,7 @@
       closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
     }
     if (r && r.classList.contains('dim')) return;
-    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, kind: r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, kind: r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
     const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
       if (drag !== d) return clearInterval(d.timer);
       const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
@@ -583,10 +583,15 @@
   function band(d) {
     const to = listY(d.y), a = Math.min(d.from, to), b = Math.max(d.from, to); d.hit = [];
     list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; r.classList.toggle('pick', on); if (on) d.hit.push(r); });
+    // The box itself, kept inside the visible part of the list
+    if (!d.box) { d.box = document.createElement('div'); d.box.className = 'band'; list.append(d.box); }
+    const r = list.getBoundingClientRect(), x = v => C.clamp(v - r.left, 0, list.clientWidth), y = v => C.clamp(v, list.scrollTop, list.scrollTop + list.clientHeight), l = x(Math.min(d.x0, d.x)), t = y(a);
+    d.box.style.cssText = 'left:' + l + 'px;top:' + t + 'px;width:' + Math.max(1, x(Math.max(d.x0, d.x)) - l) + 'px;height:' + Math.max(1, y(b) - t) + 'px';
   }
-  window.addEventListener('mousemove', e => { const d = drag; if (!d || d.type !== 'list') return; d.y = e.clientY; if (!d.go && Math.abs(listY(d.y) - d.from) < 5) return; d.go = true; band(d); });
+  window.addEventListener('mousemove', e => { const d = drag; if (!d || d.type !== 'list') return; d.y = e.clientY; d.x = e.clientX; if (!d.go && Math.abs(listY(d.y) - d.from) < 5) return; d.go = true; band(d); });
   window.addEventListener('mouseup', () => {
-    const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); const r = d.row;
+    const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row;
+    list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
     if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
       if (!d.hit.length) return;
       if (d.kind === '.ly') { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(d.ctrl ? [...new Set(ids().concat(got))] : got); }
