@@ -31,7 +31,7 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #settings label{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}#settings .chk{justify-content:flex-start}#settings .chk input{height:auto}.row{display:flex;gap:4px}
 #margin{width:60px}
 #separate.hint{background:#2b5c96;color:#fff;outline:2px solid #4aa3ff}
-#fields input:not(:disabled):not(:focus){cursor:ns-resize}body.scrub,body.scrub *{cursor:ns-resize!important}
+#fields input:not(:disabled):not(:focus){cursor:ew-resize}body.scrub,body.scrub *{cursor:ew-resize!important}
 select{font:inherit;color:inherit;background:#2e2e2e;border:1px solid #111;border-radius:3px;height:24px}
 .ly.pick,.pr.pick{background:#3d5f86;color:#fff}.tw{flex:none;width:14px;margin-right:-4px;text-align:center;font-weight:400;font-size:13px;color:#999}.tw:hover{color:#fff}
 button{display:inline-flex;align-items:center;justify-content:center;gap:5px}svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}svg .f{fill:currentColor;stroke:none}

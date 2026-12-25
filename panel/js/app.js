@@ -654,7 +654,7 @@
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : 'Value';
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
-    i.title = 'Drag up or down to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
+    i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
     // Drag up or right to raise the number, down or left to lower it, like Cinema 4D. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
