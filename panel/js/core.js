@@ -379,7 +379,8 @@
     for (const [c, ks] of sel) { if (c.kind !== 'n' || ks.length !== 2 || seen.has(c.uid)) return null; seen.add(c.uid); out.push({ c, ks }); }
     return out.length ? out : null;
   }
-  /* Turns each pair around the point halfway between its keyframes, as seen on screen. Handles keep their own angle.
+  /* Turns each pair around the point halfway between its keyframes, as seen on screen, handles included, like one solid shape.
+     A handle cannot point back in time, so it stops just short of upright.
      size(curve) gives pixels per second and per value unit; angle is in radians, positive turns anticlockwise.
      Curves going the other way than the grabbed one turn as a mirror image. Stops where a keyframe would pass another one. */
   function rotatePairs(sel, grab, angle, size, fd, start, same) {
@@ -387,12 +388,20 @@
     const jobs = pairs(sel).map(({ c, ks }) => {
       const K = c.prop.keys, z = size(c), v = ks.map(k => K[k].v[c.dims[0]]), t = ks.map(k => K[k].t), mt = (t[0] + t[1]) / 2, mv = (v[0] + v[1]) / 2;
       const x = (t[1] - t[0]) / 2 * z.t, y = (v[1] - v[0]) / 2 * z.v, r = rise(c, ks), sign = !same && lead && r && r !== lead ? -1 : 1, frame = q => Math.round((q + start) / fd) * fd - start;
-      return { c, ks, at: a => { const cs = Math.cos(a * sign), sn = Math.sin(a * sign), dt = (x * cs - y * sn) / z.t, dv = (x * sn + y * cs) / z.v; return { t: [frame(mt - dt), frame(mt + dt)], v: [mv - dv, mv + dv] }; },
+      return { c, ks, z, sign, at: a => { const cs = Math.cos(a * sign), sn = Math.sin(a * sign), dt = (x * cs - y * sn) / z.t, dv = (x * sn + y * cs) / z.v; return { t: [frame(mt - dt), frame(mt + dt)], v: [mv - dv, mv + dv] }; },
         ok: p => { const at = k => k === ks[0] ? p.t[0] : k === ks[1] ? p.t[1] : K[k] ? K[k].t : null; return ks.every(k => { const a = at(k - 1), b = at(k + 1); return (a === null || at(k) - a > fd * .5) && (b === null || b - at(k) > fd * .5); }); } };
     });
     const steps = Math.max(1, Math.ceil(Math.abs(angle) / (Math.PI / 180))); let reach = 0;
     for (let i = 1; i <= steps; i++) { const a = angle * i / steps; if (!jobs.every(j => j.ok(j.at(a)))) break; reach = a; }
-    const keys = edit(sel, out => { if (reach) jobs.forEach(j => { const p = j.at(reach); j.ks.forEach((k, i) => { const key = out.get(j.c.uid)[k]; key.t = p.t[i]; j.c.dims.forEach(d => { key.v[d] = limit(j.c.prop, p.v[i]); }); }); }); });
+    const steep = 88 * Math.PI / 180, keys = edit(sel, out => { if (reach) jobs.forEach(({ c, ks, z, sign, at }) => {
+      const p = at(reach), K = out.get(c.uid), was = view(c, c.prop.keys), now = view(c, K);
+      ks.forEach((k, i) => { K[k].t = p.t[i]; c.dims.forEach(d => { K[k].v[d] = limit(c.prop, p.v[i]); }); });
+      ks.forEach(k => ['i', 'o'].forEach(side => {
+        if (!was.has(k, side) || was.ease(k, side).type !== 'B') return;
+        const o = was.offset(k, side), q = side === 'o' ? 1 : -1, x = o.t * q * z.t, y = o.v * q * z.v, turned = clamp(Math.atan2(y, x) + reach * sign, -steep, steep);
+        now.setEase(k, side, Math.tan(turned) * z.t / z.v, Math.hypot(x, y) * Math.cos(turned) / z.t / now.seg(k, side).dt * 100);
+      }));
+    }); });
     return { keys, angle: reach };
   }
 
