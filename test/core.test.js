@@ -167,7 +167,7 @@ test('masks and colours ease: buttons, handles, boxes, flip, and unknown speeds 
 });
 test('continuous smooth keeps moving through middle keyframes and never overshoots', () => {
   const c = mk([key(0, 0, 0), key(1, 1, 20), key(2, 2, 90), key(3, 3, 50), key(4, 4, 40)]), k = C.setType(new Map([[c, [0, 1, 2, 3, 4]]]), 'flow').get(c.uid);
-  A.ok(k.every(x => x.it === 'B' && x.ot === 'B')); A.equal(k[0].eo[0][0], 0); A.equal(k[4].ei[0][0], 0); A.equal(k[2].ei[0][0], 0); A.ok(k[1].ei[0][0] > 20 && k[3].eo[0][0] < -5); for (const x of k.slice(1, 4)) A.equal(x.ei[0][0], x.eo[0][0]);
+  A.ok(k.every(x => x.it === 'B' && x.ot === 'B')); A.ok(k[0].eo[0][0] > 0); A.ok(k[4].ei[0][0] < 0); A.equal(k[2].ei[0][0], 0); A.ok(k[1].ei[0][0] > 20 && k[3].eo[0][0] < -5); for (const x of k.slice(1, 4)) A.equal(x.ei[0][0], x.eo[0][0]);
   let last = -1; for (let t = 0; t <= 2; t += .02) { const v = C.valueAt(c, k, t); A.ok(v >= last - 1e-9 && v <= 90 + 1e-9); last = v; } last = 90; for (let t = 2; t <= 4; t += .02) { const v = C.valueAt(c, k, t); A.ok(v <= last + 1e-9 && v >= 40 - 1e-9); last = v; }
   const T = o => ({ o, t: o, it: 'L', ot: 'L', ei: [[0, 20]], eo: [[0, 20]] }), m = C.buildCurves(81, { path: [1], chain: [], label: 'm', kind: 't', dims: 1, keys: [T(0), T(1), T(2)] })[0]; near(C.setType(new Map([[m, [0, 1, 2]]]), 'flow').get(m.uid)[1].eo[0][0], 1);
 });
@@ -196,4 +196,12 @@ test('align tangents makes the curve between two neighbours straight', () => {
   k = run([1, 2], true); near(k[1].eo[0][0], 40); near(k[2].ei[0][0], 40); near(k[1].ei[0][0], 5); near(k[2].eo[0][0], 70);
   const b = mk([key(0, 0, 0), Object.assign(key(1, 1, 20), { ei: [[3, 20]], eo: [[90, 20]] }), key(2, 2, 30)]); k = run([1, 2], false, b); near(k[1].ei[0][0], 3); near(k[1].eo[0][0], 10);
   A.equal(run([1]), null); A.equal(run([0, 2]), null); A.equal(run([0, 1, 2]), null); const h = mk([key(0, 0, 0, 0, 30, 'H'), key(1, 1, 5)]); A.equal(run([0, 1], false, h), null);
+});
+test('continuous smooth also flows through the first and last keyframe', () => {
+  const flow = (keys, ks) => { const c = mk(keys); return C.setType(new Map([[c, ks || keys.map((_, i) => i)]]), 'flow').get(c.uid); }, o = (k, i) => k[i].eo[0][0], i_ = (k, i) => k[i].ei[0][0];
+  let k = flow([key(0, 0, 0), key(1, 1, 50), key(2, 2, 100)]); near(o(k, 0), 50); near(i_(k, 2), 50); near(o(k, 1), 50);
+  k = flow([key(0, 0, 0), key(1, 1, 80)]); near(o(k, 0), 80); near(i_(k, 1), 80); k = flow([key(0, 0, 0), key(1, 1, 80)], [0]); near(o(k, 0), 120); near(i_(k, 1), 0);
+  k = flow([key(0, 0, 0), key(1, 1, 10), key(2, 2, 200)], [0, 1, 2]); A.ok(o(k, 0) >= 0 && i_(k, 2) > 190 && i_(k, 2) <= 570); k = flow([key(0, 0, 7), key(1, 1, 7), key(2, 2, 9)]); near(o(k, 0), 0);
+  for (const v of [[0, 100, 110], [0, 10, 200], [0, -90, -91, -300]]) { const c = mk(v.map((x, i) => key(i, i, x))), q = C.setType(new Map([[c, v.map((_, i) => i)]]), 'flow').get(c.uid), z = v.length - 1, up = Math.sign(v[1]), d0 = v[1] - v[0], d1 = v[z] - v[z - 1]; A.ok(o(q, 0) / d0 >= .5 && i_(q, z) / d1 >= .5); let last = v[0]; for (let t = 0; t <= z; t += .01) { const x = C.valueAt(c, q, t); A.ok((x - last) * up >= -1e-6, v + ' at ' + t); last = x; } }
+  k = flow([key(0, 0, 0, 0, 30, 'H'), key(1, 1, 10), key(2, 2, 60)], [1, 2]); near(o(k, 1), 50); near(i_(k, 2), 50); A.equal(k[0].ot, 'H');
 });

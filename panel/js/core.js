@@ -464,15 +464,22 @@
       if (type === 'step') return each((c, base, keys, k) => { keys[k].ot = 'H'; });
       each((c, base, keys, k) => storeLook(c, keys[k], k));
       each((c, base, keys, k) => { keys[k].it = 'B'; keys[k].ot = 'B'; });
-      if (type === 'flow') return each((c, base, keys, k) => { // keeps moving through the middle keyframes; stops only at the ends, at peaks and at holds
-        let s = 0;
-        if (base.has(k, 'i') && base.has(k, 'o') && base.keys[k - 1].ot !== 'H') {
+      if (type === 'flow') { // keeps moving through every keyframe; stops only at peaks
+        const ends = [], put = (w, k, s) => { w.setEase(k, 'i', s, 100 / 3); w.setEase(k, 'o', s, 100 / 3); };
+        each((c, base, keys, k) => {
+          const w = view(c, keys), before = base.has(k, 'i') && base.keys[k - 1].ot !== 'H', after = base.has(k, 'o');
+          if (!before || !after) { if (before || after) ends.push({ base, w, k, side: after ? 'o' : 'i' }); return put(w, k, 0); }
           const a = base.seg(k, 'i'), b = base.seg(k, 'o'), sa = a.dv / a.dt, sb = b.dv / b.dt;
           // Never so steep that the curve overshoots its keyframes
-          if (sa * sb > 0) s = Math.sign(sa) * Math.min(Math.abs((a.dv + b.dv) / (a.dt + b.dt)), 3 * Math.abs(sa), 3 * Math.abs(sb));
-        }
-        const w = view(c, keys); w.setEase(k, 'i', s, 100 / 3); w.setEase(k, 'o', s, 100 / 3);
-      });
+          put(w, k, sa * sb > 0 ? Math.sign(sa) * Math.min(Math.abs((a.dv + b.dv) / (a.dt + b.dt)), 3 * Math.abs(sa), 3 * Math.abs(sb)) : 0);
+        });
+        // The first and last keyframe of a movement carry on the bend that the neighbour starts; with no neighbour to follow, straight on
+        ends.map(e => {
+          const g = e.base.seg(e.k, e.side), d = g.dv / g.dt, next = e.k + (e.side === 'o' ? 1 : -1), pair = ends.some(x => x.w.keys === e.w.keys && x.k === next && x.side !== e.side);
+          return [e, d && d * (pair ? 1 : clamp(1.5 - e.w.ease(next, e.side === 'o' ? 'i' : 'o').s / d / 2, .5, 2))]; // always at least half the average speed, so it never looks stopped;
+        }).forEach(([e, s]) => put(e.w, e.k, s));
+        return;
+      }
       // Flat handles: every keyframe eases in to a stop and eases out again, like Easy Ease
       each((c, base, keys, k) => { const w = view(c, keys); w.setEase(k, 'i', 0, 100 / 3); w.setEase(k, 'o', 0, 100 / 3); });
     });
