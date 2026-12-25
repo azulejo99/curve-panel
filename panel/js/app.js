@@ -238,7 +238,7 @@
     if (!S || !S.comp) return;
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const a = C.clamp(X(S.work[0]), AXIS, W), b = C.clamp(X(S.work[1]), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
-    inOut(RULER, H - RULER, '#131313', '#212121');
+    inOut(RULER, H - RULER, '#131313', '#1c1c1c');
     const fd = S.fd, off = S.start || 0, fr = Math.max(1, nice((V.t1 - V.t0) / fd * 70 / (W - AXIS)));
     g.lineWidth = 1; g.strokeStyle = '#2a2a2a'; g.beginPath();
     const vs = nice((V.v1 - V.v0) * 45 / (H - RULER)), labels = [];
@@ -246,7 +246,7 @@
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
     if (opt.grid) {
       const q = C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, (W - AXIS) / (V.t1 - V.t0) * fd); g.stroke();
-      ['#282828', '#303030', '#434343'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
+      ['#222222', '#303030', '#434343'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
       q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
     } else for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
     g.stroke();
@@ -282,7 +282,7 @@
     drawRings();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
-    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#303030'); g.fillStyle = '#999';
+    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#292929'); g.fillStyle = '#999';
     g.textAlign = 'right'; labels.forEach(([s, y]) => { if (y > RULER + 6) g.fillText(s, AXIS - 6, y); });
     g.textAlign = 'left'; ticks.forEach(([f, x]) => { if (x >= AXIS) { g.fillText(Math.round(f), x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); } });
     const cx = Math.round(X(S.t)) + .5;
