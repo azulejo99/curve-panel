@@ -438,7 +438,7 @@
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
-    if (k === 69) return shape('smooth');
+    if (k === 69) return shape(e.shiftKey ? 'flow' : 'smooth');
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
@@ -458,9 +458,9 @@
     if (!sel.size && focus.size) sel = new Map(shown.map(c => [c, c.prop.keys.map((_, i) => i)]));
     if (!sel.size) return Boot.say('Select some keyframes, or click a property on the left.');
     const r = C.setType(sel, type); if (!r.size) return Boot.say('Text keyframes always hold in After Effects, so they cannot be eased.');
-    write(r, type[0].toUpperCase() + type.slice(1), null);
+    write(r, { linear: 'Linear', smooth: 'Smooth', flow: 'Continuous smooth', step: 'Step' }[type], null);
   }
-  ['linear', 'smooth', 'step'].forEach(t => { $(t).onclick = () => { shape(t); cv.focus(); }; });
+  ['linear', 'smooth', 'flow', 'step'].forEach(t => { $(t).onclick = () => { shape(t); cv.focus(); }; });
   let clip = null;
   function copy() {
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to copy first.');

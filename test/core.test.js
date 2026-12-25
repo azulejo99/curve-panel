@@ -165,3 +165,9 @@ test('masks and colours ease: buttons, handles, boxes, flip, and unknown speeds 
   const h = mkT([T(0, 0), T(1, 1), T(2, 2)]); h.prop.keys[0].ot = 'H'; const f = C.makeOp(1, h.prop, C.flipTime(new Map([[h, [0, 1, 2]]])).get(h.uid)); A.ok(f.set.some(r => r.ot === 'H'));
   A.equal(C.dragHandles(new Map([[e, [0]], [up(), [0]]]), { curve: e, k: 0, side: 'o' }, 5, 5, 'free', false).size, 2);
 });
+test('continuous smooth keeps moving through middle keyframes and never overshoots', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 20), key(2, 2, 90), key(3, 3, 50), key(4, 4, 40)]), k = C.setType(new Map([[c, [0, 1, 2, 3, 4]]]), 'flow').get(c.uid);
+  A.ok(k.every(x => x.it === 'B' && x.ot === 'B')); A.equal(k[0].eo[0][0], 0); A.equal(k[4].ei[0][0], 0); A.equal(k[2].ei[0][0], 0); A.ok(k[1].ei[0][0] > 20 && k[3].eo[0][0] < -5); for (const x of k.slice(1, 4)) A.equal(x.ei[0][0], x.eo[0][0]);
+  let last = -1; for (let t = 0; t <= 2; t += .02) { const v = C.valueAt(c, k, t); A.ok(v >= last - 1e-9 && v <= 90 + 1e-9); last = v; } last = 90; for (let t = 2; t <= 4; t += .02) { const v = C.valueAt(c, k, t); A.ok(v <= last + 1e-9 && v >= 40 - 1e-9); last = v; }
+  const T = o => ({ o, t: o, it: 'L', ot: 'L', ei: [[0, 20]], eo: [[0, 20]] }), m = C.buildCurves(81, { path: [1], chain: [], label: 'm', kind: 't', dims: 1, keys: [T(0), T(1), T(2)] })[0]; near(C.setType(new Map([[m, [0, 1, 2]]]), 'flow').get(m.uid)[1].eo[0][0], 1);
+});
