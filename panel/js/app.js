@@ -302,8 +302,8 @@
   function drawRings() {
     rings().forEach(q => {
       const lit = drag ? drag.c === q.c : hot === q.c.id; g.strokeStyle = BLUE;
-      g.globalAlpha = lit ? .95 : .35; g.lineWidth = lit ? 2 : 1.2; g.beginPath(); g.arc(q.x, q.y, q.r, 0, 7); g.stroke();
-      g.globalAlpha = lit ? .95 : .55; g.lineWidth = 1; g.beginPath(); g.moveTo(q.x - 5, q.y); g.lineTo(q.x + 5, q.y); g.moveTo(q.x, q.y - 5); g.lineTo(q.x, q.y + 5); g.stroke(); g.globalAlpha = 1;
+      g.globalAlpha = lit ? .65 : .25; g.lineWidth = lit ? 1.25 : 1; g.beginPath(); g.arc(q.x, q.y, q.r, 0, 7); g.stroke();
+      g.globalAlpha = lit ? .7 : .35; g.lineWidth = 1; g.beginPath(); g.moveTo(q.x - 5, q.y); g.lineTo(q.x + 5, q.y); g.moveTo(q.x, q.y - 5); g.lineTo(q.x, q.y + 5); g.stroke(); g.globalAlpha = 1;
     });
   }
   function rotate(d, p) {
