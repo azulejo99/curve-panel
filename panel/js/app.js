@@ -107,21 +107,22 @@
     finally { reading = false; }
     if (wanted && !drag && !busy) { const w = wanted; wanted = null; await read(w.list); }
   }
+  let followed = false; // the last drag moved the view
   async function write(edited, label, pickedAfter) {
     const ops = [];
     edited.forEach((keys, uid) => {
       const c = curves.find(x => x.uid === uid), op = C.makeOp(c.layer, c.prop, keys);
       if (op) ops.push(op);
     });
-    if (!ops.length) { preview = null; frozen = null; refresh(); return; }
+    if (!ops.length) { preview = null; frozen = null; if (followed && opt.autozoom && !ownView) glideTo(() => fit(false)); followed = false; refresh(); return; }
     preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
     try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null;
     try { await read(ids()); } finally { settling = false; } preview = null;
-    if (failed) Boot.say(failed.message, true); else if (opt.autozoom && !ownView) fit(false);
-    refresh(); paint();
+    if (failed) Boot.say(failed.message, true); else if (opt.autozoom && !ownView) { if (followed) glideTo(() => fit(false)); else fit(false); }
+    followed = false; refresh(); paint();
   }
   const timesAfter = edited => {
     const m = new Map();
@@ -316,11 +317,11 @@
     if (cx >= AXIS) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, H); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
   }
   let frameAt = performance.now(), stalled = false;
-  (function loop() { frameAt = performance.now(); stalled = false; if (dirty) draw(); requestAnimationFrame(loop); })();
+  function loop() { frameAt = performance.now(); stalled = false; motion(); if (dirty) draw(); requestAnimationFrame(loop); }
   // Inside After Effects the browser can stop handing out frames, for example while only the keyboard is used. Draw anyway.
   function paint() { draw(); cv.style.opacity = cv.style.opacity === '1' ? '0.999' : '1'; } // the tiny change makes the browser show the new picture
   setInterval(() => {
-    if (!dirty || performance.now() - frameAt < 80) return;
+    if (performance.now() - frameAt < 80) return; motion(); if (!dirty) return;
     if (!stalled) { stalled = true; Boot.note('screen updates paused, drawing directly'); }
     paint();
   }, 40);
@@ -394,7 +395,7 @@
   cv.addEventListener('wheel', e => { e.preventDefault(); if (!S || !S.comp || drag) return; const p = at(e), f = Math.pow(1.0015, C.clamp(e.deltaY, -300, 300)); zoom(p.x, p.y, f, f); }, { passive: false });
   cv.addEventListener('mousedown', e => {
     if (!S || !S.comp || busy || settling || drag) return;
-    e.preventDefault(); cv.focus(); closePop(); if (busy) return; mouse = at(e); const { x, y } = mouse; // leaving a box may just have written its value
+    e.preventDefault(); cv.focus(); closePop(); if (busy) return; glide = null; mouse = at(e); const { x, y } = mouse; // leaving a box may just have written its value
     if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
@@ -407,7 +408,7 @@
       drag = { type: 'handle', h, x, y, sc, w, vx: X(key.t + o.t) - X(key.t), vy: sc.y(w.val(h.k) + o.v) - sc.y(w.val(h.k)), i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
       const add = e.shiftKey; if (!has(hk.hit) || add) pick(hk.hit, add);
-      drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, sc: scaleOf(hk.hit.curve), was: add } : null;
+      drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
     if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'rotate')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, range(c)])); }
@@ -418,6 +419,63 @@
     shown.forEach(c => c.prop.keys.forEach(k => { const q = Math.abs(X(k.t) - x); if (q < d) { d = q; t = k.t; } }));
     sendTime(C.clamp(t, 0, S.dur - S.fd));
   }
+  // The grabbed spot is remembered as a time and a value, so the keyframe stays under the mouse while the view moves
+  const level = y => V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
+  function dragKey(d, p, e) {
+    p = { x: C.clamp(p.x, Math.min(d.px, AXIS + 14), Math.max(d.px, W - 14)), y: C.clamp(p.y, Math.min(d.py, RULER + 14), Math.max(d.py, H - 14)) }; // with the mouse outside, the keyframe waits at the edge, in sight
+    d.x = X(d.ta); d.y = H - (d.va - V.v0) / (V.v1 - V.v0) * (H - RULER); d.sc = scaleOf(d.h.curve);
+    let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return false; d.go = true;
+    if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+    if (d.h.curve.kind === 's' && !e.altKey && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && !d.told) {
+      d.told = true; $('separate').classList.add('hint');
+      Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
+      if (!opt.side) $('side').click();
+    }
+    const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
+    d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
+    if (e.altKey) {
+      if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
+      preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
+    } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
+    d.dT = e.altKey ? Math.round((T(dx) - T(0)) / S.fd) * S.fd : Math.abs(dT) < 1e-6 ? 0 : dT;
+    const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
+    d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
+    return true;
+  }
+  /* Dragging a keyframe past an edge takes the view along. The further out the mouse, the faster; it speeds up and slows down gently.
+     The side being left behind moves slower at first, which zooms out a little. */
+  const ZONE = 30, RAMP = 80;
+  function follow(dt) {
+    const d = drag; if (!d || d.type !== 'key' || !d.go || !preview || !d.mods) return;
+    const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
+    const kx = X(key.t + d.dT), ky = d.sc.y(to ? to.v[c.dims[0]] : C.view(c, c.prop.keys).val(d.h.k)), slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12;
+    // Nothing moves until the mouse goes further out than where it started, nor when the keyframe itself has stopped, for example at 100 %
+    const push = (at, start, key, lo, hi, slack) => {
+      const far = Math.max(hi - ZONE, Math.min(start + 8, hi - 4)), near = Math.min(lo + ZONE, Math.max(start - 8, lo + 4));
+      const over = at > far && key > far - slack ? at - far : at < near && key < near + slack ? at - near : 0, u = C.clamp(Math.abs(over) / RAMP, 0, 1);
+      return Math.sign(over) * u * (.3 + .7 * u) * 1.1; // screens per second
+    };
+    const ease = 1 - Math.exp(-dt / .13), v = d.vel = d.vel || { x: 0, y: 0 };
+    v.x += (push(mouse.x, d.px, kx, AXIS, W, slack) - v.x) * ease; v.y += (push(mouse.y, d.py, ky, RULER, H, 14) - v.y) * ease;
+    if (Math.abs(v.x) < .002) v.x = 0; if (Math.abs(v.y) < .002) v.y = 0; if (!v.x && !v.y) return;
+    const home = d.home = d.home || V, side = (a, b, a0, b0, speed) => { // speed > 0 moves towards b
+      const span = b - a, full = b0 - a0, step = speed * dt * span, lag = step * (1 - .5 * C.clamp((1.8 * full - span) / (.4 * full), 0, 1));
+      return speed > 0 ? [a + lag, b + step] : [a + step, b + lag];
+    };
+    const t = side(V.t0, V.t1, home.t0, home.t1, v.x), l = side(V.v0, V.v1, home.v0, home.v1, -v.y);
+    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; dragKey(d, mouse, d.mods); dirty = true; fieldsUI();
+  }
+  // After following, the view travels to where it belongs instead of jumping
+  let glide = null;
+  function glideTo(set) { const from = V; set(); glide = { from, to: V, at: performance.now(), now: from }; V = from; dirty = true; }
+  function gliding() {
+    if (!glide) return; if (V !== glide.now) { glide = null; return; } // something else moved the view
+    const f = C.clamp((performance.now() - glide.at) / 320, 0, 1), q = f * f * (3 - 2 * f), v = {};
+    Object.keys(glide.to).forEach(k => { v[k] = glide.from[k] + (glide.to[k] - glide.from[k]) * q; });
+    V = f < 1 ? v : glide.to; if (f < 1) glide.now = V; else glide = null; dirty = true;
+  }
+  let movedAt = performance.now();
+  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); }
   window.addEventListener('mousemove', e => {
     if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
     if (drag.type === 'field') {
@@ -440,27 +498,14 @@
       const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
       preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey || opt.broken, opt.same); d.tip = handleTip(d);
     } else if (d.type === 'key') {
-      let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return; d.go = true;
-      if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      if (d.h.curve.kind === 's' && !e.altKey && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && !d.told) {
-        d.told = true; $('separate').classList.add('hint');
-        Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
-        if (!opt.side) $('side').click();
-      }
-      const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
-      d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
-      if (e.altKey) {
-        if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
-        preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
-      } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
-      const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
-      d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
+      d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; if (!dragKey(d, p, d.mods)) return;
     }
     else if (d.type === 'rotate') rotate(d, p);
     dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'rotate') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
-    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null;
+    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null; followed = !!d.home && !!preview;
+    if (d.home && !preview && opt.autozoom && !ownView) glideTo(() => fit(false));
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
@@ -524,7 +569,7 @@
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
-    else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
+    else if (k === 27) { if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
   // Windows plays an alert when an Alt+letter press is left unhandled
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
@@ -797,7 +842,7 @@
     fieldsUI(); dirty = true;
   }
 
-  toggles(); size();
+  toggles(); size(); loop();
   Host.start().then(() => read(null)).then(() => { setInterval(tick, 250); scanLayers(); Boot.note('Started'); })
     .catch(e => { Boot.note('START ' + e.message); $('empty').textContent = e.message; });
 })();
