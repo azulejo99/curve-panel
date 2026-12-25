@@ -24,9 +24,7 @@
     if (hi - lo < 1e-9) { const u = Math.max(1, Math.abs(hi) * .1); lo -= u / 2; hi = lo + u; }
     return { a: lo, m: 100 / (hi - lo) };
   };
-  const RAIL = 18, rails = () => shown.filter(c => c.kind === 't'); // timing-only keyframes sit in rows at the bottom of the graph
   const scaleOf = c => {
-    if (c.kind === 't') { const y = H - 12 - RAIL * (rails().length - 1 - rails().indexOf(c)); return { y: () => y, v: () => 0, per: 0 }; }
     const r = range(c), px = (H - RULER) / (V.v1 - V.v0);
     return { y: v => H - ((v - r.a) * r.m - V.v0) * px, v: y => ((H - y) / px + V.v0) / r.m + r.a, per: -1 / (px * r.m) };
   };
@@ -153,14 +151,12 @@
       const w = C.view(c, c.prop.keys), r = range(c), d = v => (v - r.a) * r.m;
       for (let k = 0; k < w.n; k++) {
         if (ks && !ks.includes(k)) continue;
-        if (c.kind === 't') { a = Math.min(a, w.keys[k].t); b = Math.max(b, w.keys[k].t); continue; }
         add(w.keys[k].t, d(w.val(k)));
         ['i', 'o'].forEach(s => { if (w.has(k, s) && w.ease(k, s).type === 'B') { const o = w.offset(k, s); add(w.keys[k].t + o.t, d(w.val(k) + o.v)); } });
       }
     });
     if (a === Infinity) { if (S && S.comp) V = { t0: 0, t1: S.dur, v0: 0, v1: 100 }; dirty = true; return; }
     if (b - a < 1e-6) { const p = 10 * S.fd; a -= p; b += p; }
-    if (lo === Infinity) { lo = 0; hi = 100; }
     if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
     const m = opt.margin / 100, f = m / (1 - 2 * m);
     V = { t0: a - (b - a) * f, t1: b + (b - a) * f, v0: lo - (hi - lo) * f, v1: hi + (hi - lo) * f }; dirty = true;
@@ -189,8 +185,7 @@
     const ticks = []; for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
     g.stroke();
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
-    const sel = selection(), low = rails().length;
-    if (low) { g.fillStyle = '#222'; g.fillRect(AXIS, H - low * RAIL - 4, W, low * RAIL + 4); }
+    const sel = selection();
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
       g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
@@ -507,7 +502,7 @@
       el.value = text; el.dataset.was = text;
     });
     const anyS = shown.some(c => c.kind === 's');
-    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, colour and text keyframes: only their timing can be changed here.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
+    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, colour and text keyframes: only their timing can be changed here. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {

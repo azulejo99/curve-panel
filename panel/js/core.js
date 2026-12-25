@@ -30,7 +30,7 @@
     const uid = layerId + ':' + prop.path.join('.');
     const mk = (dims, name) => ({ id: uid + '/' + dims.join(''), uid, layer: layerId, prop, dims, name, kind: prop.kind });
     if (prop.kind === 'x') return [];
-    if (prop.kind === 't') return [mk([], prop.label)]; // timing only: masks, colours and text have no single number to draw
+    if (prop.kind === 't') return [mk([], prop.label)]; // timing only: masks, colours and text have no single number, so each keyframe sits one step above the last
     if (prop.kind === 's') return [mk([0], prop.label + ' (distance)')];
     if (prop.dims === 1) return [mk([0], prop.label)];
     const all = Array.from({ length: prop.dims }, (_, i) => i), near = (a, b) => Math.abs(a - b) < 1e-4;
@@ -42,7 +42,7 @@
   // View of one curve over a key list: value and easing at any key
   function view(curve, keys) {
     const d = curve.dims[0], dist = curve.kind === 's' ? distances(keys) : null;
-    const timing = curve.kind === 't', val = k => timing ? 0 : dist ? dist[k] : keys[k].v[d];
+    const timing = curve.kind === 't', val = k => timing ? k + 1 : dist ? dist[k] : keys[k].v[d];
     const has = (k, side) => side === 'o' ? k < keys.length - 1 : k > 0;
     function seg(k, side) {
       const a = side === 'o' ? k : k - 1;
@@ -50,7 +50,7 @@
     }
     function ease(k, side) {
       const key = keys[k], type = side === 'o' ? key.ot : key.it;
-      if (timing) return { type: type === 'H' ? 'H' : 'L', s: 0, i: 100 / 6 };
+      if (timing) { const g = has(k, side) && seg(k, side); return { type: type === 'H' ? 'H' : 'L', s: g ? g.dv / g.dt : 0, i: 100 / 6 }; }
       if (type === 'L' && has(k, side)) { const g = seg(k, side); return { type, s: g.dv / g.dt, i: 100 / 6 }; }
       const e = (side === 'o' ? key.eo : key.ei)[d];
       return { type, s: e[0], i: e[1] };

@@ -137,11 +137,15 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   // flipping
   await pg.keyboard.press('Escape'); if (!/ on/.test(await pg.locator('.pr', { hasText: 'Rotation' }).getAttribute('class'))) await pg.locator('.pr', { hasText: 'Rotation' }).click(); else { await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.locator('.pr', { hasText: 'Rotation' }).click(); }
   await wait(); await pg.click('#flipT'); await pg.waitForTimeout(250); r = await prop(0, 2); A.deepEqual(r.map(k => k.v).map(Math.round), [100, 62, 0]); A.equal(r[1].t, .76); await pg.selectOption('#pivot', 'low'); await pg.click('#flipV'); await pg.waitForTimeout(250); r = await prop(0, 2); A.deepEqual(r.map(k => Math.round(k.v)), [-100, -62, 0]); A.match(await pg.textContent('#note'), /^3 keyframes/); ok('flip time and flip values'); await shot('flip');
-  // mask keyframes: shown in a row, movable
+  // mask keyframes: in the graph, zoomable and movable
   await pg.evaluate(() => { const T = comp.L[0].kids[0], m = new T.kids[0].constructor('Mask Path', 'SHAPE', [[0, 1], [1, 2]]); m.parentProperty = T; T.kids.push(m); T.kids[2].setValueAtTime(0, -100); }); await pg.waitForTimeout(500);
   await pg.locator('.pr', { hasText: 'Mask Path' }).click(); await wait(); await pg.keyboard.press('Escape'); await pg.keyboard.press('h'); await wait();
-  await pg.mouse.move(gx(m(1)), box.y + (await pg.locator('#cv').boundingBox()).height + (await pg.locator('#cv').boundingBox()).y - box.y - 12); await pg.mouse.down(); await pg.mouse.move(gx(m(.5)), 440, { steps: 4 }); await pg.mouse.up(); await pg.waitForTimeout(250);
-  A.deepEqual(await pg.evaluate(() => comp.L[0].kids[0].kids.find(p => p.name === 'Mask Path').k.map(k => [+k.t.toFixed(3), k.v])), [[0, 1], [.48, 2]].map((x, i) => i ? [x[0], 2] : x)); ok('mask keyframes move'); await pg.locator('.pr', { hasText: 'Mask Path' }).click(); await wait(); await shot('mask');
+  { const n = () => pg.textContent('#note'), [x0, y0, x1, y1] = [gx(m(0)), gy(m(0)), gx(m(1)), gy(m(1))]; await shot('mask');
+    await pg.mouse.click(x1, y1); A.match(await n(), /^Mask, colour and text/); await pg.keyboard.press('Escape'); A.match(await n(), /^Select/);
+    await pg.mouse.move(x1, y1); await pg.evaluate(() => addEventListener('wheel', e => { window.wheelBy = e.deltaY; }, { capture: true, once: true })); await pg.mouse.wheel(0, 300); await pg.waitForTimeout(250); const z = Math.pow(1.0015, await pg.evaluate(() => window.wheelBy)); A.ok(z > 1.1); await shot('mask-zoom'); await pg.mouse.click(x1 + (x0 - x1) / z, y1 + (y0 - y1) / z); A.match(await n(), /^Mask, colour and text/); A.equal(await pg.inputValue('#f_keyTime'), '0');
+    await pg.keyboard.press('Escape'); await pg.keyboard.press('h'); await wait(); await pg.mouse.move(x1, y1); }
+  await pg.mouse.down(); await pg.mouse.move(gx(m(.5)), 440, { steps: 4 }); await pg.mouse.up(); await pg.waitForTimeout(250);
+  A.deepEqual(await pg.evaluate(() => comp.L[0].kids[0].kids.find(p => p.name === 'Mask Path').k.map(k => [+k.t.toFixed(3), k.v])), [[0, 1], [.48, 2]].map((x, i) => i ? [x[0], 2] : x)); ok('mask keyframes zoom and move'); await pg.locator('.pr', { hasText: 'Mask Path' }).click(); await wait(); await shot('mask-all');
   // separate a smoothed Position: X and Y keep the smoothing
   await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
   await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr', { hasText: 'distance' }).count(), 0);
