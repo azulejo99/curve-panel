@@ -212,3 +212,8 @@ test('time grid: every frame, sixth of a second or second', () => {
   A.deepEqual(f('frame', 24, 0, 24, 2), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f('frame', 24, 0, 48, .5), [0, 24, 48]); A.deepEqual(f('second', 24, 0, 96, .1), [0, 48, 96]); A.ok(f('frame', 24, 0, 1e6, .0005).length < 2000);
   const q = C.timeGrid('frame', 24, 0, 24, 12); A.deepEqual(q.lines.filter(x => x[1] === 2).map(x => x[0]), [0, 24]); A.deepEqual(q.lines.filter(x => x[1] === 1).map(x => x[0]), [4, 8, 12, 16, 20]); A.deepEqual(q.numbers, [0, 4, 8, 12, 16, 20, 24]);
 });
+test('filter finds parameters by word, in any order, with commas for more', () => {
+  const m = (f, ...n) => n.filter(x => C.nameMatches(x, f)), all = ['X Position', 'Y Position', 'Scale', 'Rotation', 'X Rotation', 'Opacity', 'Mask 1 > Mask Path', 'Gaussian Blur > Exposure'];
+  A.deepEqual(m('', ...all), all); A.deepEqual(m(' , ', ...all), all); A.deepEqual(m('x', ...all), ['X Position', 'X Rotation']); A.deepEqual(m('pos x', ...all), ['X Position']); A.deepEqual(m('ROT', ...all), ['Rotation', 'X Rotation']);
+  A.deepEqual(m('scale, mask', ...all), ['Scale', 'Mask 1 > Mask Path']); A.deepEqual(m('zzz', ...all), []); A.deepEqual(m('posição', 'Posição X', 'Escala'), ['Posição X']);
+});

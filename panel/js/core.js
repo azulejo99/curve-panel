@@ -565,6 +565,14 @@
     const number = steps.find(m => m >= step && span(m) * px >= 42) ?? steps[steps.length - 1];
     return { lines: list(step).map(f => [f, f % fps === 0 ? 2 : sixths.has(f) ? 1 : 0]), numbers: list(number) };
   }
+  /* Filter for parameter names. Words may come in any order and may be cut short: "x pos" finds X Position.
+     Commas mean "or": "rotation, scale" finds both. */
+  const words = text => String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const terms = text => String(text).split(',').map(t => words(t).join(' ')).filter(Boolean);
+  function nameMatches(name, filter) {
+    const want = terms(filter), have = words(name);
+    return !want.length || want.some(t => t.split(' ').every(w => have.some(h => h.startsWith(w))));
+  }
   function removeKeys(sel) {
     return edit(sel, out => {
       const gone = new Map();
@@ -607,6 +615,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, terms, nameMatches, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

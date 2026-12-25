@@ -65,8 +65,10 @@
     if (sig !== viewSig) { viewSig = sig; ownView = false; if (opt.autozoom) fit(false); }
     layersUI(); refresh();
   }
+  let filter = ''; // only parameters with a matching name are listed and drawn; never saved, so nothing stays hidden by surprise
   function applyFocus() {
-    shown = focus.size ? curves.filter(c => focus.has(c.id)) : curves;
+    const fits = curves.filter(c => C.nameMatches(c.name, filter)); focus = new Set(fits.map(c => c.id).filter(id => focus.has(id)));
+    shown = focus.size ? fits.filter(c => focus.has(c.id)) : fits;
     // Never keep keyframes selected on curves that are out of sight
     const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
   }
@@ -248,6 +250,11 @@
       q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
     } else for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
     g.stroke();
+    if (opt.relative) { // every curve lives between 0 and 100 %, so everything above and below steps back
+      const at = v => C.clamp(H - (v - V.v0) / (V.v1 - V.v0) * (H - RULER), RULER, H), top = at(100), low = at(0);
+      g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, top - RULER); g.fillRect(AXIS, low, W - AXIS, H - low);
+      g.fillStyle = '#505050'; [top, low].forEach(y => { if (y > RULER && y < H) g.fillRect(AXIS, Math.round(y), W - AXIS, 1); });
+    }
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
     const sel = selection();
     shown.forEach(c => {
@@ -646,12 +653,22 @@
         if (!open) return;
         mine.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : focus.size ? ' off' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.color = c ? c.color : '#555'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
-          if (cs.length) cs.forEach(c => row(c.name, c)); else row(p.label + ' (not editable here)', null);
+          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) row(c.name, c); }); else if (C.nameMatches(p.label, filter)) row(p.label + ' (not editable here)', null);
         });
       });
     }
     box.appendChild(f); box.scrollTop = top;
   }
+  // Filter: the search box, and buttons that put a common name in it or take it out again
+  function setFilter(text, typed) {
+    filter = text; if (!typed) $('find').value = text; const on = C.terms(text);
+    $('chips').querySelectorAll('button').forEach(b => b.classList.toggle('on', on.includes(b.textContent.toLowerCase()))); refilter();
+  }
+  let later = 0;
+  function refilter() { clearTimeout(later); if (busy || settling || drag || reading) { later = setTimeout(refilter, 40); return; } if (S && S.comp) accept(S); }
+  $('find').addEventListener('input', () => setFilter($('find').value, true));
+  $('find').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); setFilter(''); cv.focus(); } if (e.key === 'Enter') cv.focus(); });
+  $('chips').querySelectorAll('button').forEach(b => { b.onclick = () => { const name = b.textContent.toLowerCase(), on = C.terms(filter); setFilter((on.includes(name) ? on.filter(t => t !== name) : on.concat(name)).join(', ')); cv.focus(); }; });
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   function choose(ids2) { focus = new Set(); return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
@@ -739,7 +756,7 @@
   function size() { W = $('graph').clientWidth; H = $('graph').clientHeight; dirty = true; }
   addEventListener('resize', size);
   function refresh() {
-    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
+    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
     fieldsUI(); dirty = true;
   }
 
