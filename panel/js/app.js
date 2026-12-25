@@ -171,7 +171,7 @@
       if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
       const m = opt.margin / 100, f = (hi - lo) * m / (1 - 2 * m); lo -= f; hi += f;
     }
-    const e = (b - a) * .02; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
+    const e = (b - a) * .08; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
   }
   $('zoomSel').onclick = () => { fit(true); ownView = true; cv.focus(); };
   $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
