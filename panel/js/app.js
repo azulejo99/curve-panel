@@ -298,7 +298,7 @@
       if (!d.go && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return;
       d.go = true; d.x = e.clientX; d.y = e.clientY; document.body.classList.add('scrub');
       // Added up move by move, so pressing Alt or Shift halfway never makes the number jump
-      const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .01 : e.shiftKey ? 10 : 1);
+      const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .1 : e.shiftKey ? 10 : 1);
       const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
       preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start) : null;
       dirty = true; fieldsUI(); return;
@@ -463,7 +463,7 @@
     i.addEventListener('focus', () => i.select());
     i.addEventListener('keydown', e => {
       e.stopPropagation();
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow(f, i, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' ? 1 : .01) : 1)); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow(f, i, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' ? 1 : .1) : 1)); }
       if (e.ctrlKey && e.keyCode === 90 && !nudge && i.value === i.dataset.was) { e.preventDefault(); i.blur(); cv.focus(); return history(e.shiftKey); }
       if (e.key === 'Escape') dropNudge();
       if (e.key === 'Enter') { i.dataset.go = 1; i.blur(); cv.focus(); } if (e.key === 'Escape') { i.value = i.dataset.was; i.blur(); } });
