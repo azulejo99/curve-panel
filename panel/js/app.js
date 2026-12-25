@@ -162,6 +162,19 @@
     const m = opt.margin / 100, f = m / (1 - 2 * m);
     V = { t0: a - (b - a) * f, t1: b + (b - a) * f, v0: lo - (hi - lo) * f, v1: hi + (hi - lo) * f }; dirty = true;
   }
+  // Time runs from the in to the out point; the height fits what the selected curves do in between
+  function fitWork() {
+    if (!S || !S.comp) return;
+    const [a, b] = S.work, list = count() ? [...selection().keys()] : shown; let lo = Infinity, hi = -Infinity;
+    list.forEach(c => { const r = range(c), keys = c.prop.keys, see = t => { const y = (C.valueAt(c, keys, t) - r.a) * r.m; lo = Math.min(lo, y); hi = Math.max(hi, y); }; if (!keys.length) return; for (let i = 0; i <= 200; i++) see(a + (b - a) * i / 200); keys.forEach(k => { if (k.t >= a && k.t <= b) see(k.t); }); });
+    if (lo === Infinity) { lo = V.v0; hi = V.v1; } else {
+      if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
+      const m = opt.margin / 100, f = (hi - lo) * m / (1 - 2 * m); lo -= f; hi += f;
+    }
+    const e = (b - a) * .02; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
+  }
+  $('zoomSel').onclick = () => { fit(true); ownView = true; cv.focus(); };
+  $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
     fx = C.clamp((V.t1 - V.t0) * fx, .01, 1e5) / (V.t1 - V.t0); fy = C.clamp((V.v1 - V.v0) * fy, 1e-5, 1e8) / (V.v1 - V.v0);
