@@ -201,6 +201,7 @@
   // ---------- drawing ----------
   const nice = x => { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; };
   const num = (x, d = 3) => String(+x.toFixed(d));
+  const SIDE = { i: '#f4ab63', o: '#58d3bd' }; // left and right handles, the same colours as their boxes in style.css
   function handles(c, w, k, fn) {
     ['i', 'o'].forEach(side => { if (w.has(k, side) && w.ease(k, side).type === 'B') { const o = w.offset(k, side), y = scaleOf(c); fn(side, X(w.keys[k].t + o.t), y.y(w.val(k) + o.v)); } });
   }
@@ -260,7 +261,7 @@
         const x = X(key.t), yy = y.y(w.val(k)), on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
         if (on) handles(c, w, k, (side, hx, hy) => {
           g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
-          g.fillStyle = '#eee'; g.beginPath(); g.arc(hx, hy, 3.5, 0, 7); g.fill();
+          g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 4, 0, 7); g.fill();
         });
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
@@ -550,8 +551,9 @@
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
   const shownNum = x => num(Math.abs(x) < 5e-5 ? 0 : x).replace('-', '\u2212');
   C.FIELDS.forEach(f => {
-    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = NAMES[f]; if (/leftTime|rightTime/.test(f)) l.className = 'gap';
-    i.id = 'f_' + f; l.appendChild(i); $('fields').appendChild(l);
+    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : 'Value';
+    l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
+    i.id = 'f_' + f; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
     i.title = 'Drag up or down to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
     // Drag up or right to raise the number, down or left to lower it, like Cinema 4D. A plain click types instead.
     i.addEventListener('mousedown', e => {

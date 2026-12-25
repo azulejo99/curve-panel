@@ -144,7 +144,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     await pg.mouse.click(x1, y1); A.match(await n(), /^Mask, path, colour/); await pg.keyboard.press('Escape'); A.match(await n(), /^Select/);
     await pg.mouse.move(x1, y1); await pg.evaluate(() => addEventListener('wheel', e => { window.wheelBy = e.deltaY; }, { capture: true, once: true })); await pg.mouse.wheel(0, 300); await pg.waitForTimeout(250); const z = Math.pow(1.0015, await pg.evaluate(() => window.wheelBy)); A.ok(z > 1.1); await shot('mask-zoom'); await pg.mouse.click(x1 + (x0 - x1) / z, y1 + (y0 - y1) / z); A.match(await n(), /^Mask, path, colour/); A.equal(await pg.inputValue('#f_keyTime'), '0');
     await pg.keyboard.press('Escape'); await pg.keyboard.press('h'); await wait(); await pg.mouse.move(x1, y1); }
-  await pg.mouse.down(); await pg.mouse.move(gx(m(.5)), 440, { steps: 4 }); await pg.mouse.up(); await pg.waitForTimeout(250);
+  await pg.mouse.down(); await pg.mouse.move(gx(m(.48)), 440, { steps: 4 }); await pg.mouse.up(); await pg.waitForTimeout(250);
   A.deepEqual(await pg.evaluate(() => comp.L[0].kids[0].kids.find(p => p.name === 'Mask Path').k.map(k => [+k.t.toFixed(3), k.v])), [[0, 1], [.48, 2]].map((x, i) => i ? [x[0], 2] : x)); ok('mask keyframes zoom and move'); await pg.locator('.pr', { hasText: 'Mask Path' }).click(); await wait(); await shot('mask-all');
   // masks and colours ease with the same buttons; text is left alone
   { const mp = n => pg.evaluate(n => comp.L[0].kids[0].kids.find(p => p.name === n).k.map(k => [k.it, k.ot, k.ei[0].speed, k.v]), n), row = n => pg.locator('.pr', { hasText: n });
