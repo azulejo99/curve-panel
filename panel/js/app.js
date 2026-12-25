@@ -83,7 +83,7 @@
     busy = false; frozen = null; wanted = null;
     try { await read(ids()); } finally { settling = false; } preview = null;
     if (failed) Boot.say(failed.message, true); else if (opt.autozoom && !ownView) fit(false);
-    refresh();
+    refresh(); paint();
   }
   const timesAfter = edited => {
     const m = new Map();
@@ -125,6 +125,7 @@
         else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
         wanted = null; await read(lock ? ids() : null);
         if (opt.autozoom && !ownView) fit(false); refresh();
+        paint(); [60, 200, 500].forEach(ms => setTimeout(paint, ms));
         if (!typing()) { window.focus(); cv.focus(); }
       } catch (e) { Boot.note(name + ' failed: ' + e.message); Boot.say(e.message, true); }
       finally { settling = false; waiting--; }
@@ -212,7 +213,15 @@
     const cx = Math.round(X(S.t)) + .5;
     if (cx >= AXIS) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, H); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
   }
-  (function loop() { if (dirty) draw(); requestAnimationFrame(loop); })();
+  let frameAt = performance.now(), stalled = false;
+  (function loop() { frameAt = performance.now(); stalled = false; if (dirty) draw(); requestAnimationFrame(loop); })();
+  // Inside After Effects the browser can stop handing out frames, for example while only the keyboard is used. Draw anyway.
+  function paint() { draw(); cv.style.opacity = cv.style.opacity === '1' ? '0.999' : '1'; } // the tiny change makes the browser show the new picture
+  setInterval(() => {
+    if (!dirty || performance.now() - frameAt < 80) return;
+    if (!stalled) { stalled = true; Boot.note('screen updates paused, drawing directly'); }
+    paint();
+  }, 40);
 
   // ---------- hit testing ----------
   function hitHandle(x, y) {

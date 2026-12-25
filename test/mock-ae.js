@@ -1,5 +1,7 @@
 // A stand-in for After Effects: enough of its scripting model to run the real host.jsx in a browser.
 (() => {
+  const raf = window.requestAnimationFrame.bind(window), held = []; window.requestAnimationFrame = f => window.stall ? held.push(f) : raf(f); // lets a test freeze screen updates
+  window.release = () => { window.stall = false; held.splice(0).forEach(f => raf(f)); };
   const en = (...n) => Object.fromEntries(n.map((x, i) => [x, 6000 + i]));
   window.KeyframeInterpolationType = en('LINEAR', 'BEZIER', 'HOLD'); const K = KeyframeInterpolationType;
   window.PropertyType = en('PROPERTY', 'INDEXED_GROUP', 'NAMED_GROUP');
