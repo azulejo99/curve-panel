@@ -154,3 +154,14 @@ test('timing-only keyframes move, duplicate, flip and delete, and ignore value e
   A.equal(C.makeOp(1, c.prop, C.flipTime(S).get(c.uid)).move.length, 2); A.deepEqual(C.makeOp(1, c.prop, C.removeKeys(one).get(c.uid)).del, [2]); A.equal(C.copy(S), null); A.equal(C.setType(S, 'smooth').size, 0);
   const both = new Map([[a, [1]], [c, [1]]]), r = C.dragKeys(both, a, .2, 9); near(r.get(a.uid)[1].v[0], 99); near(r.get(c.uid)[1].t, 1.2); C.dragHandles(both, { curve: a, k: 1, side: 'i' }, 5, 5, 'free', false); C.splitKeys(both, .2, .04); C.flipValues(both, 'mid'); C.setField(both, 'keyValue', { rel: true, x: 3 }, .04); C.setField(both, 'leftTime', { rel: false, x: -5 }, .04);
 });
+test('masks and colours ease: buttons, handles, boxes, flip, and unknown speeds survive', () => {
+  const T = (o, t, s = 0) => ({ o, t, it: 'L', ot: 'L', ei: [[s, 20]], eo: [[s, 20]] }), mkT = keys => C.buildCurves(80, { path: [1], chain: [], label: 'm', kind: 't', dims: 1, keys })[0];
+  const c = mkT([T(0, 0), T(1, 1), T(2, 2)]), S = new Map([[c, [0, 1, 2]]]), k = C.setType(S, 'smooth').get(c.uid), op = C.makeOp(1, c.prop, k);
+  A.equal(op.set.length, 3); A.ok(op.set.every(r => r.it === 'B' && r.ot === 'B' && r.v === undefined && r.ei[0][0] === 0)); near(C.valueAt(c, k, .5), 1.5); A.ok(C.valueAt(c, k, .1) < 1.05); near(C.valueAt(c, c.prop.keys, .1), 1.1);
+  A.deepEqual(C.makeOp(1, c.prop, C.setType(S, 'step').get(c.uid)).set.map(r => r.ot), ['H', 'H', 'H']);
+  k.forEach((x, i) => { x.o = i; }); const e = mkT(k), E = new Map([[e, [0, 1]]]), d = C.dragHandles(E, { curve: e, k: 0, side: 'o' }, 20, 9, 'free', false).get(e.uid);
+  near(d[0].eo[0][1], 100 / 3 + 20); near(d[1].ei[0][1], 100 / 3 + 20); A.equal(d[0].eo[0][0], 0); A.equal(C.readField(e, 0, 'rightValue', .04), null); near(C.readField(e, 0, 'rightTime', .04), 25 / 3); near(C.setField(new Map([[e, [0]]]), 'rightTime', { rel: false, x: 10 }, .04).get(e.uid)[0].eo[0][1], 40);
+  const m = mkT([T(0, 0, 7), T(1, 1, 7)]); m.prop.keys.forEach(x => { x.it = x.ot = 'B'; }); const l = C.dragHandles(new Map([[m, [0]]]), { curve: m, k: 0, side: 'o' }, 10, 3, 'free', false).get(m.uid); A.deepEqual(l[0].eo[0], [7, 30]);
+  const h = mkT([T(0, 0), T(1, 1), T(2, 2)]); h.prop.keys[0].ot = 'H'; const f = C.makeOp(1, h.prop, C.flipTime(new Map([[h, [0, 1, 2]]])).get(h.uid)); A.ok(f.set.some(r => r.ot === 'H'));
+  A.equal(C.dragHandles(new Map([[e, [0]], [up(), [0]]]), { curve: e, k: 0, side: 'o' }, 5, 5, 'free', false).size, 2);
+});

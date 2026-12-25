@@ -391,7 +391,8 @@
     let sel = selection();
     if (!sel.size && focus.size) sel = new Map(shown.map(c => [c, c.prop.keys.map((_, i) => i)]));
     if (!sel.size) return Boot.say('Select some keyframes, or click a property on the left.');
-    write(C.setType(sel, type), type[0].toUpperCase() + type.slice(1), null);
+    const r = C.setType(sel, type); if (!r.size) return Boot.say('Text keyframes always hold in After Effects, so they cannot be eased.');
+    write(r, type[0].toUpperCase() + type.slice(1), null);
   }
   ['linear', 'smooth', 'step'].forEach(t => { $(t).onclick = () => { shape(t); cv.focus(); }; });
   let clip = null;
@@ -502,7 +503,7 @@
       el.value = text; el.dataset.was = text;
     });
     const anyS = shown.some(c => c.kind === 's');
-    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, colour and text keyframes: only their timing can be changed here. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
+    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, colour and text keyframes: you can change their timing here, and the easing of masks and colours. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {

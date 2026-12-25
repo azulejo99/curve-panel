@@ -5,15 +5,16 @@
   const en = (...n) => Object.fromEntries(n.map((x, i) => [x, 6000 + i]));
   window.KeyframeInterpolationType = en('LINEAR', 'BEZIER', 'HOLD'); const K = KeyframeInterpolationType;
   window.PropertyType = en('PROPERTY', 'INDEXED_GROUP', 'NAMED_GROUP');
-  window.PropertyValueType = en('NO_VALUE', 'ThreeD_SPATIAL', 'ThreeD', 'TwoD_SPATIAL', 'TwoD', 'OneD', 'COLOR', 'SHAPE', 'CUSTOM_VALUE');
+  window.PropertyValueType = en('NO_VALUE', 'ThreeD_SPATIAL', 'ThreeD', 'TwoD_SPATIAL', 'TwoD', 'OneD', 'COLOR', 'SHAPE', 'CUSTOM_VALUE', 'TEXT_DOCUMENT');
   window.KeyframeEase = class { constructor(s, i) { if (!(i >= .1 && i <= 100) || !isFinite(s)) throw new Error('bad ease ' + s + ' ' + i); this.speed = s; this.influence = i; } };
   let rev = 1, id = 1, group = null; window.undo = [];
   const need = c => { if (!c) throw new Error('index out of range'); };
   class Prop {
     constructor(name, type, keys, x = {}) { Object.assign(this, { name, matchName: name, propertyType: PropertyType.PROPERTY, propertyValueType: PropertyValueType[type], isSeparationLeader: false, isSeparationFollower: false, hasMin: false, hasMax: false }, x); this.k = []; this.type = type; this.canVaryOverTime = true; this.rest = /3|Three/.test(type) ? [500, 0, 0] : /Two/.test(type) ? [0, 0] : 5; keys.forEach(([t, v]) => this.setValueAtTime(t, v)); }
-    get n() { return /SPATIAL/.test(this.type) || ['OneD', 'SHAPE', 'COLOR'].includes(this.type) ? 1 : this.type === 'TwoD' ? 2 : 3; }
+    get n() { return /SPATIAL/.test(this.type) || ['OneD', 'SHAPE', 'COLOR', 'TEXT_DOCUMENT'].includes(this.type) ? 1 : this.type === 'TwoD' ? 2 : 3; }
     e() { return Array.from({ length: this.n }, () => new KeyframeEase(0, 100 / 6)); }
     g(k) { const x = this.k[k - 1]; need(x); return x; }
+    isInterpolationTypeValid(t) { return this.type !== 'TEXT_DOCUMENT' || t === K.HOLD; }
     get numKeys() { return this.k.length; }
     keyTime(k) { return this.g(k).t; } keyValue(k) { return this.g(k).v; }
     keyInInterpolationType(k) { return this.g(k).it; } keyOutInterpolationType(k) { return this.g(k).ot; }
@@ -31,7 +32,7 @@
     removeKey(k) { this.g(k); this.k.splice(k - 1, 1); rev++; }
     setValueAtTime(t, v) { const o = this.k.find(x => Math.abs(x.t - t) < 1e-4); if (o) o.v = v; else { const z = Array.isArray(v) ? v.map(() => 0) : [0]; this.k.push({ t, v, it: K.LINEAR, ot: K.LINEAR, ei: this.e(), eo: this.e(), si: z, so: z }); this.k.sort((a, b) => a.t - b.t); } rev++; }
     setValueAtKey(k, v) { this.g(k).v = v; rev++; }
-    setInterpolationTypeAtKey(k, a, b) { Object.assign(this.g(k), { it: a, ot: b }); rev++; }
+    setInterpolationTypeAtKey(k, a, b) { if (!this.isInterpolationTypeValid(a) || !this.isInterpolationTypeValid(b)) throw new Error('type not allowed'); Object.assign(this.g(k), { it: a, ot: b }); rev++; }
     setTemporalEaseAtKey(k, a, b) { if (a.length !== this.n || b.length !== this.n) throw new Error('wrong ease count'); Object.assign(this.g(k), { ei: a, eo: b, it: K.BEZIER, ot: K.BEZIER }); rev++; }
   }
   class Group { constructor(name, kids) { this.name = this.matchName = name; this.propertyType = PropertyType.NAMED_GROUP; this.kids = kids; kids.forEach(c => { c.parentProperty = this; }); } get propertyIndex() { return this.parentProperty ? this.parentProperty.kids.indexOf(this) + 1 : 1; } get numProperties() { return this.kids.length; } property(i) { return this.kids[i - 1]; } }

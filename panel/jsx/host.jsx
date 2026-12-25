@@ -94,6 +94,9 @@ $.global.CurvePanel = (function () {
                 o.eo = eases(p.keyOutTemporalEase(k));
                 dims = o.v.length;
             }
+            if (kind === "t") { // masks and colours can ease; text can only hold
+                try { if (p.isInterpolationTypeValid(KeyframeInterpolationType.BEZIER)) { o.ei = eases(p.keyInTemporalEase(k)); o.eo = eases(p.keyOutTemporalEase(k)); } } catch (e0) { delete o.ei; delete o.eo; }
+            }
             if (kind === "s") { o.si = arr(p.keyInSpatialTangent(k)); o.so = arr(p.keyOutSpatialTangent(k)); }
             keys.push(o);
         }
