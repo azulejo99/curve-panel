@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, live: true }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15 }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -90,9 +90,11 @@
     selection().forEach((ks, c) => m.set(c.id, edited.get(c.uid).filter((k, _, all) => C.isPicked(all, k, ks)).map(k => k.t)));
     return m;
   };
-  let polls = 0, polling = false;
+  let polls = 0, polling = false, resting = 0;
+  Boot.state = () => 'checks ' + polls + (polling ? ' (waiting)' : '') + ', hidden ' + document.hidden + ', busy ' + [busy, settling, reading, !!drag].map(Number).join('') + ', read ' + Math.round(readMs) + ' ms, lock ' + lock;
   async function tick() {
-    if (polling || busy || settling || drag || reading || document.hidden || !opt.live) return;
+    if (polling || busy || settling || drag || reading) return;
+    if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     try {
       const p = await Host.call('poll'); polls++;
@@ -455,7 +457,6 @@
   ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
-  $('live').checked = opt.live; $('live').onchange = () => { opt.live = $('live').checked; save(); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
     const mv = m => { el.style.width = C.clamp(w + q * (m.clientX - x), 110, 500) + 'px'; size(); }, up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };

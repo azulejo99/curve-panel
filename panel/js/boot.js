@@ -70,7 +70,7 @@
   $('gear').onclick = () => { $('settings').hidden = !$('settings').hidden; };
   $('report').onclick = () => {
     const t = document.createElement('textarea');
-    t.value = 'Curve Panel ' + Boot.version + '\nAfter Effects: ' + JSON.stringify(Boot.host) + '\n' + navigator.userAgent + '\nUpdates: ' + (fs ? 'ready' : 'no file access') + '\n\n' + (log.join('\n') || 'No errors recorded.');
+    t.value = 'Curve Panel ' + Boot.version + '\nAfter Effects: ' + JSON.stringify(Boot.host) + '\n' + navigator.userAgent + '\nUpdates: ' + (fs ? 'ready' : 'no file access') + (Boot.state ? '\nState: ' + Boot.state() : '') + '\n\n' + (log.join('\n') || 'No errors recorded.');
     document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); say('Error report copied. Paste it into the chat.');
   };
   $('repo').value = localStorage.repo || '';

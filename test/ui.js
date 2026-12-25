@@ -4,7 +4,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
   const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1100, height: 460 }, deviceScaleFactor: 2 }), errs = [];
   pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) errs.push(m.text()); });
-  pg.setDefaultTimeout(3000); await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') }); await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
+  pg.setDefaultTimeout(3000); await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') }); await pg.addInitScript(() => { localStorage.opt = '{"live":false}'; }); await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
   const prop = (l, i) => pg.evaluate(([l, i]) => comp.L[l].kids[0].kids[i].k.map(k => ({ t: +k.t.toFixed(4), v: k.v, it: k.it, ot: k.ot, ei: k.ei.map(e => [e.speed, e.influence]), eo: k.eo.map(e => [e.speed, e.influence]) })), [l, i]);
   const undo = () => pg.evaluate(() => undo.slice()), wait = () => pg.waitForTimeout(120), ok = m => console.log('ok', m);
   const out = process.argv[2], shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
@@ -101,6 +101,12 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   // the graph must follow undo even when the browser stops handing out frames, as it can in After Effects
   await pg.click('#smooth'); await pg.waitForTimeout(300); const curveA = await pic(); await pg.click('#linear'); await pg.waitForTimeout(300); const curveB = await pic(); A.notEqual(curveA, curveB);
   await pg.evaluate(() => { window.stall = true; }); await pg.waitForTimeout(50); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(700); A.equal(await pic(), curveA); await pg.evaluate(() => release()); ok('graph redraws after undo while frames are frozen');
+  // as recorded in the real After Effects: the first undo moves the keyboard to AE, later ones happen there, and the panel must follow
+  { const shots = []; for (const b of ['smooth', 'linear', 'step', 'smooth']) { await pg.click('#' + b); await pg.waitForTimeout(250); shots.push(await pic()); }
+    await pg.keyboard.press('Control+z'); await pg.waitForTimeout(400); A.equal(await pic(), shots[2]);
+    await pg.evaluate(() => app.executeCommand(16)); await pg.waitForTimeout(500); A.equal(await pic(), shots[1]);
+    await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); app.executeCommand(16); }); await pg.waitForTimeout(1500); A.equal(await pic(), shots[0]); await pg.evaluate(() => { delete document.hidden; }); }
+  ok('graph follows undos made after the keyboard moved to After Effects');
   // separate a smoothed Position: X and Y keep the smoothing
   await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
   await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr', { hasText: 'distance' }).count(), 0);
