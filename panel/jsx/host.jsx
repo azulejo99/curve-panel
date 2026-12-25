@@ -173,6 +173,15 @@ $.global.CurvePanel = (function () {
         }
     }
     var calib = [], angles = true;
+    function labelOf(p, path) {
+        var g = p.parentProperty;
+        return g && g.matchName !== "ADBE Transform Group" && path.length > 1 ? g.name + " > " + p.name : p.name;
+    }
+    // Just enough to know what a property will be called; only the ones that may split into X, Y and Z need their keyframes
+    function brief(p, path, layer) {
+        var kind = kindOf(p);
+        return kind === "n" && p.propertyValueType !== PropertyValueType.OneD ? readProp(p, path, layer) : { label: labelOf(p, path), kind: kind, dims: 1 };
+    }
     function readProp(p, path, layer) {
         var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;
         for (k = 1; k <= p.numKeys; k++) {
@@ -194,25 +203,25 @@ $.global.CurvePanel = (function () {
         try { if (p.hasMax) { hi = p.maxValue; } } catch (e2) {}
         try { lead = !!p.isSeparationLeader; } catch (e3) {}
         if (p.matchName === "ADBE Scale" && !layer.threeDLayer) { dims = Math.min(dims, 2); }
-        if (p.parentProperty && p.parentProperty.matchName !== "ADBE Transform Group" && path.length > 1) {
-            label = p.parentProperty.name + " > " + p.name;
-        }
+        label = labelOf(p, path);
         var chain = [], q = p;
         while (q && q.parentProperty) { chain.unshift([q.matchName, q.name]); q = q.parentProperty; }
         return { path: path, chain: chain, name: p.name, is3d: !!layer.threeDLayer, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
     }
-    function walk(g, path, layer, out, anyOnly) {
+    // how: false reads everything, true stops at the first animated property, "names" is brief
+    function walk(g, path, layer, out, how) {
+        var anyOnly = how === true;
         for (var i = 1; i <= g.numProperties; i++) {
             var p = g.property(i), here;
             if (!p) { continue; }
             here = path.concat([i]);
             if (p.propertyType === PropertyType.PROPERTY) {
                 if (p.numKeys > 0 && p.matchName !== "ADBE Marker" && !inactive(p)) {
-                    out.push(anyOnly ? 1 : readProp(p, here, layer));
+                    out.push(anyOnly ? 1 : how ? brief(p, here, layer) : readProp(p, here, layer));
                     if (anyOnly) { return; }
                 }
             } else {
-                walk(p, here, layer, out, anyOnly);
+                walk(p, here, layer, out, how);
                 if (anyOnly && out.length) { return; }
             }
         }
@@ -246,6 +255,12 @@ $.global.CurvePanel = (function () {
             if (L) { walk(L, [], L, f, true); }
             out.push(f.length > 0);
         }
+        return out;
+    }
+    function names(req) { // the animated properties of each layer, for the filter
+        var c = getComp(), out = [], i, L, f;
+        if (!c) { return out; }
+        for (i = 0; i < req.ids.length; i++) { L = layerById(c, req.ids[i]); f = []; if (L) { walk(L, [], L, f, "names"); } out.push(f); }
         return out;
     }
     function setTime(req) { var c = getComp(); if (c && Math.abs(c.time - req.t) > 0.000001) { c.time = req.t; } return true; }
@@ -448,7 +463,7 @@ $.global.CurvePanel = (function () {
     }
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
-    return { poll: guard(poll), read: guard(read), scan: guard(scan), setTime: guard(setTime), history: guard(history), select: guard(select),
+    return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
              apply: guard(apply), paste: guard(paste), separate: guard(separate), info: guard(info) };
 }());
 "loaded";

@@ -586,6 +586,7 @@
      Commas mean "or": "rotation, scale" finds both. */
   const words = text => String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const terms = text => String(text).split(',').map(t => words(t).join(' ')).filter(Boolean);
+  const hasTerms = filter => terms(filter).length > 0;
   function nameMatches(name, filter) {
     const want = terms(filter), have = words(name);
     return !want.length || want.some(t => t.split(' ').every(w => have.some(h => h.startsWith(w))));
@@ -632,6 +633,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, valueGrid, autoStep, nameMatches, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, valueGrid, autoStep, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

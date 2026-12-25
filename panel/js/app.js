@@ -57,6 +57,7 @@
       p.keys.forEach((k, i) => { k.o = i; });
       C.buildCurves(L.id, p).forEach(c => curves.push(c));
     }));
+    S.data.forEach(L => { called[L.id] = namesOf(L.props); }); learnNames();
     colourCurves();
     const ids = new Set(curves.map(c => c.id));
     focus = new Set([...focus].filter(id => ids.has(id)));
@@ -64,6 +65,19 @@
     const sig = S.comp + '|' + shown.map(c => c.id).join();
     if (sig !== viewSig) { viewSig = sig; ownView = false; if (opt.autozoom) fit(false); }
     layersUI(); refresh();
+  }
+  // What the animated parameters of each layer are called. Selected layers are known already; the filter asks After Effects about the rest.
+  let called = {}, learning = false;
+  const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => c.name) : [p.label]; });
+  async function learnNames() {
+    if (learning || !C.hasTerms(filter) || !S || !S.comp) return; learning = true;
+    try {
+      for (;;) {
+        const part = C.hasTerms(filter) && S.comp ? S.layers.filter(L => !called[L.id]).slice(0, 5).map(L => L.id) : []; if (!part.length) break;
+        if (busy || settling || drag) { await new Promise(r => setTimeout(r, 60)); continue; }
+        const r = await Host.call('names', { ids: part }); part.forEach((id, i) => { called[id] = namesOf(r[i] || []); }); layersUI(); refresh();
+      }
+    } catch (e) { Boot.note('NAMES ' + e.message); } finally { learning = false; }
   }
   let filter = ''; // only parameters with a matching name are listed and drawn; never saved, so nothing stays hidden by surprise
   function applyFocus() {
@@ -184,16 +198,18 @@
   // Time runs from the in to the out point; the height fits what the selected curves do in between
   function fitWork() {
     if (!S || !S.comp) return;
-    const [a, b] = S.work, list = count() ? [...selection().keys()] : shown; let lo = Infinity, hi = -Infinity;
+    const [a, b] = S.work, m = opt.margin / 100, list = count() ? [...selection().keys()] : shown; let lo = Infinity, hi = -Infinity;
     list.forEach(c => { const r = range(c), keys = c.prop.keys, see = t => { const y = (C.valueAt(c, keys, t) - r.a) * r.m; lo = Math.min(lo, y); hi = Math.max(hi, y); }; if (!keys.length) return; for (let i = 0; i <= 200; i++) see(a + (b - a) * i / 200); keys.forEach(k => { if (k.t >= a && k.t <= b) see(k.t); }); });
+    if (opt.relative) { lo = 0; hi = 100; } // every curve fills this, whatever part of it lies between in and out
     if (lo === Infinity) { lo = V.v0; hi = V.v1; } else {
       if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
-      const m = opt.margin / 100, f = (hi - lo) * m / (1 - 2 * m); lo -= f; hi += f;
+      const f = (hi - lo) * m / (1 - 2 * m); lo -= f; hi += f;
     }
     const e = (b - a) * .08; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
   }
   const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
+  $('zoomAll').onclick = () => { ownView = false; fit(false); cv.focus(); };
   $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
@@ -648,6 +664,7 @@
       const on = new Set(ids());
       S.layers.forEach(L => {
         if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
+        if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), open = mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
         if (!open) return;
@@ -660,7 +677,9 @@
     box.appendChild(f); box.scrollTop = top;
   }
   // Filter: the search box above the layers
-  function setFilter(text) { filter = text; if ($('find').value !== text) $('find').value = text; refilter(); }
+  function setFilter(text) {
+    if (C.hasTerms(text) && !C.hasTerms(filter)) { called = {}; if (S && S.data) S.data.forEach(L => { called[L.id] = namesOf(L.props); }); } // start fresh, layers may have changed since
+    filter = text; if ($('find').value !== text) $('find').value = text; refilter(); }
   let later = 0;
   function refilter() { clearTimeout(later); if (busy || settling || drag || reading) { later = setTimeout(refilter, 40); return; } if (S && S.comp) accept(S); }
   $('find').addEventListener('input', () => setFilter($('find').value));
@@ -752,7 +771,7 @@
   function size() { W = $('graph').clientWidth; H = $('graph').clientHeight; dirty = true; }
   addEventListener('resize', size);
   function refresh() {
-    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
+    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
     fieldsUI(); dirty = true;
   }
 
