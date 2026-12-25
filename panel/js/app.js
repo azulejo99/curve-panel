@@ -659,16 +659,12 @@
     }
     box.appendChild(f); box.scrollTop = top;
   }
-  // Filter: the search box, and buttons that put a common name in it or take it out again
-  function setFilter(text, typed) {
-    filter = text; if (!typed) $('find').value = text; const on = C.terms(text);
-    $('chips').querySelectorAll('button').forEach(b => b.classList.toggle('on', on.includes(b.textContent.toLowerCase()))); refilter();
-  }
+  // Filter: the search box above the layers
+  function setFilter(text) { filter = text; if ($('find').value !== text) $('find').value = text; refilter(); }
   let later = 0;
   function refilter() { clearTimeout(later); if (busy || settling || drag || reading) { later = setTimeout(refilter, 40); return; } if (S && S.comp) accept(S); }
-  $('find').addEventListener('input', () => setFilter($('find').value, true));
+  $('find').addEventListener('input', () => setFilter($('find').value));
   $('find').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); setFilter(''); cv.focus(); } if (e.key === 'Enter') cv.focus(); });
-  $('chips').querySelectorAll('button').forEach(b => { b.onclick = () => { const name = b.textContent.toLowerCase(), on = C.terms(filter); setFilter((on.includes(name) ? on.filter(t => t !== name) : on.concat(name)).join(', ')); cv.focus(); }; });
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   function choose(ids2) { focus = new Set(); return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
