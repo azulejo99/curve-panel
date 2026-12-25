@@ -1,0 +1,386 @@
+(function () {
+  'use strict';
+  const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
+  const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
+  const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, animated: false, margin: 15, live: true }, JSON.parse(localStorage.opt || '{}'));
+  const save = () => { localStorage.opt = JSON.stringify(opt); };
+
+  let S = null;               // latest read from After Effects
+  let curves = [], shown = [], focus = new Set(), picked = new Map(); // picked: curve id -> key times
+  let preview = null;         // uid -> keys while dragging or writing
+  let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false;
+  let W = 0, H = 0, lock = false, drag = null, busy = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
+
+  // ---------- geometry ----------
+  const keysOf = c => preview && preview.get(c.uid) || c.prop.keys;
+  const X = t => AXIS + (t - V.t0) / (V.t1 - V.t0) * (W - AXIS), T = x => V.t0 + (x - AXIS) / (W - AXIS) * (V.t1 - V.t0);
+  const range = c => {
+    if (!opt.relative) return { a: 0, m: 1 };
+    if (frozen && frozen.has(c.id)) return frozen.get(c.id);
+    const w = C.view(c, c.prop.keys); let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < w.n; k++) { const v = w.val(k); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (hi - lo < 1e-9) { const u = Math.max(1, Math.abs(hi) * .1); lo -= u / 2; hi = lo + u; }
+    return { a: lo, m: 100 / (hi - lo) };
+  };
+  const scaleOf = c => {
+    const r = range(c), px = (H - RULER) / (V.v1 - V.v0);
+    return { y: v => H - ((v - r.a) * r.m - V.v0) * px, v: y => ((H - y) / px + V.v0) / r.m + r.a, per: -1 / (px * r.m) };
+  };
+  const selIdx = c => (picked.get(c.id) || []).map(t => c.prop.keys.findIndex(k => Math.abs(k.t - t) < 5e-4)).filter(i => i >= 0).sort((a, b) => a - b);
+  const selection = () => { const m = new Map(); shown.forEach(c => { const k = selIdx(c); if (k.length) m.set(c, k); }); return m; };
+  const count = () => { let n = 0; selection().forEach(k => { n += k.length; }); return n; };
+
+  // ---------- data ----------
+  function accept(data) {
+    S = data;
+    if (!S.comp) { curves = []; shown = []; layersUI(); refresh(); return; }
+    curves = []; let n = 0;
+    S.data.forEach(L => L.props.forEach(p => {
+      p.keys.forEach((k, i) => { k.o = i; });
+      C.buildCurves(L.id, p).forEach(c => { c.color = COLORS[n++ % COLORS.length]; curves.push(c); });
+    }));
+    const ids = new Set(curves.map(c => c.id));
+    focus = new Set([...focus].filter(id => ids.has(id)));
+    applyFocus();
+    const sig = S.comp + '|' + shown.map(c => c.id).join();
+    if (sig !== viewSig) { viewSig = sig; ownView = false; if (opt.autozoom) fit(false); }
+    layersUI(); refresh();
+  }
+  function applyFocus() {
+    shown = focus.size ? curves.filter(c => focus.has(c.id)) : curves;
+    // Never keep keyframes selected on curves that are out of sight
+    const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
+  }
+  const ids = () => S && S.data ? S.data.map(d => d.id) : [];
+  let reading = false, wanted = null;
+  async function read(list) { // list null: follow After Effects' selection
+    if (reading) { wanted = { list }; return; }
+    reading = true;
+    try { const d = await Host.call('read', { ids: list }); if (!drag && !busy) { preview = null; accept(d); } else wanted = wanted || { list }; }
+    finally { reading = false; }
+    if (wanted && !drag && !busy) { const w = wanted; wanted = null; await read(w.list); }
+  }
+  async function write(edited, label, pickedAfter) {
+    const ops = [];
+    edited.forEach((keys, uid) => {
+      const c = curves.find(x => x.uid === uid), op = C.makeOp(c.layer, c.prop, keys);
+      if (op) ops.push(op);
+    });
+    if (!ops.length) { preview = null; frozen = null; refresh(); return; }
+    preview = edited; busy = true; dirty = true;
+    let failed = null;
+    try { await Host.call('apply', { comp: S.comp, ops, label }); if (pickedAfter) picked = pickedAfter; }
+    catch (e) { failed = e; }
+    busy = false; frozen = null; wanted = null;
+    await read(ids()); preview = null;
+    if (failed) Boot.say(failed.message, true); else if (opt.autozoom && !ownView) fit(false);
+    refresh();
+  }
+  const timesAfter = edited => {
+    const m = new Map();
+    selection().forEach((ks, c) => m.set(c.id, edited.get(c.uid).filter(k => ks.includes(k.o)).map(k => k.t)));
+    return m;
+  };
+  let polls = 0, polling = false;
+  async function tick() {
+    if (polling || busy || drag || reading || document.hidden || !opt.live) return;
+    polling = true;
+    try {
+      const p = await Host.call('poll'); polls++;
+      if (drag || busy || reading) return;
+      if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; toggles(); await read(null); } return; }
+      if (!p.comp) return;
+      const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? polls % 6 === 0 : p.rev !== S.rev;
+      if (p.t !== S.t) { S.t = p.t; dirty = true; }
+      if (moved && !lock) await read(null);
+      else if (moved || changed || p.n !== S.n) await read(ids());
+    } catch (e) { Boot.note('POLL ' + e.message); }
+    finally { polling = false; }
+  }
+  let timeWanted = null, timeBusy = false;
+  async function sendTime(t) {
+    S.t = t; dirty = true; timeWanted = t; if (timeBusy) return;
+    timeBusy = true;
+    try { while (timeWanted !== null) { const x = timeWanted; timeWanted = null; await Host.call('setTime', { t: x }); } } finally { timeBusy = false; }
+  }
+
+  // ---------- view ----------
+  function fit(onlySel) {
+    let a = Infinity, b = -Infinity, lo = Infinity, hi = -Infinity;
+    const add = (t, y) => { a = Math.min(a, t); b = Math.max(b, t); lo = Math.min(lo, y); hi = Math.max(hi, y); };
+    const from = onlySel && count() ? selection() : new Map(shown.map(c => [c, null]));
+    from.forEach((ks, c) => {
+      const w = C.view(c, c.prop.keys), r = range(c), d = v => (v - r.a) * r.m;
+      for (let k = 0; k < w.n; k++) {
+        if (ks && !ks.includes(k)) continue;
+        add(w.keys[k].t, d(w.val(k)));
+        ['i', 'o'].forEach(s => { if (w.has(k, s) && w.ease(k, s).type === 'B') { const o = w.offset(k, s); add(w.keys[k].t + o.t, d(w.val(k) + o.v)); } });
+      }
+    });
+    if (a === Infinity) { if (S && S.comp) V = { t0: 0, t1: S.dur, v0: 0, v1: 100 }; dirty = true; return; }
+    if (b - a < 1e-6) { const p = 10 * S.fd; a -= p; b += p; }
+    if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
+    const m = opt.margin / 100, f = m / (1 - 2 * m);
+    V = { t0: a - (b - a) * f, t1: b + (b - a) * f, v0: lo - (hi - lo) * f, v1: hi + (hi - lo) * f }; dirty = true;
+  }
+  function zoom(x, y, fx, fy) {
+    const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
+    fx = C.clamp((V.t1 - V.t0) * fx, .01, 1e5) / (V.t1 - V.t0); fy = C.clamp((V.v1 - V.v0) * fy, 1e-5, 1e8) / (V.v1 - V.v0);
+    V = { t0: t - (t - V.t0) * fx, t1: t + (V.t1 - t) * fx, v0: v - (v - V.v0) * fy, v1: v + (V.v1 - v) * fy }; ownView = true; dirty = true;
+  }
+
+  // ---------- drawing ----------
+  const nice = x => { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; };
+  const num = (x, d = 3) => String(+x.toFixed(d));
+  function handles(c, w, k, fn) {
+    ['i', 'o'].forEach(side => { if (w.has(k, side) && w.ease(k, side).type === 'B') { const o = w.offset(k, side), y = scaleOf(c); fn(side, X(w.keys[k].t + o.t), y.y(w.val(k) + o.v)); } });
+  }
+  function draw() {
+    dirty = false; const r = devicePixelRatio || 1;
+    if (cv.width !== Math.round(W * r) || cv.height !== Math.round(H * r)) { cv.width = Math.round(W * r); cv.height = Math.round(H * r); }
+    g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = '#1b1b1b'; g.fillRect(0, 0, W, H); g.font = '11px "Segoe UI",sans-serif'; g.textBaseline = 'middle';
+    if (!S || !S.comp) return;
+    const fd = S.fd, off = S.start || 0, fr = Math.max(1, nice((V.t1 - V.t0) / fd * 70 / (W - AXIS)));
+    g.lineWidth = 1; g.strokeStyle = '#2a2a2a'; g.beginPath();
+    const vs = nice((V.v1 - V.v0) * 45 / (H - RULER)), labels = [];
+    for (let i = Math.ceil(V.v0 / vs); i * vs <= V.v1; i++) { const y = Math.round(H - (i * vs - V.v0) / (V.v1 - V.v0) * (H - RULER)) + .5; g.moveTo(AXIS, y); g.lineTo(W, y); labels.push([num(i * vs, 4) + (opt.relative ? '%' : ''), y]); }
+    const ticks = []; for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
+    g.stroke();
+    g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
+    const sel = selection();
+    shown.forEach(c => {
+      const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
+      g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
+      g.moveTo(X(w.keys[last].t), y.y(w.val(last))); g.lineTo(W, y.y(w.val(last))); g.stroke();
+      g.globalAlpha = 1; g.lineWidth = 1.6; g.beginPath(); g.moveTo(X(w.keys[0].t), y.y(w.val(0)));
+      for (let k = 0; k < last; k++) {
+        const b = w.bezier(k), x1 = X(w.keys[k + 1].t), y1 = y.y(w.val(k + 1));
+        if (b) g.bezierCurveTo(X(b[2]), y.y(b[3]), X(b[4]), y.y(b[5]), x1, y1); else { g.lineTo(x1, y.y(w.val(k))); g.lineTo(x1, y1); }
+      }
+      g.stroke(); g.lineWidth = 1;
+    });
+    shown.forEach(c => {
+      const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
+      keys.forEach((key, k) => {
+        const x = X(key.t), yy = y.y(w.val(k)), on = idx.includes(key.o); if (x < AXIS - 400 || x > W + 400) return;
+        if (on) handles(c, w, k, (side, hx, hy) => {
+          g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
+          g.fillStyle = '#eee'; g.beginPath(); g.arc(hx, hy, 3.5, 0, 7); g.fill();
+        });
+        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
+      });
+    });
+    if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
+    g.restore();
+    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); g.fillStyle = '#999';
+    g.textAlign = 'right'; labels.forEach(([s, y]) => { if (y > RULER + 6) g.fillText(s, AXIS - 6, y); });
+    g.textAlign = 'left'; ticks.forEach(([f, x]) => { if (x >= AXIS) { g.fillText(Math.round(f), x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); } });
+    const cx = Math.round(X(S.t)) + .5;
+    if (cx >= AXIS) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, H); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
+  }
+  (function loop() { if (dirty) draw(); requestAnimationFrame(loop); })();
+
+  // ---------- hit testing ----------
+  function hitHandle(x, y) {
+    let best = null, d = 9;
+    selection().forEach((ks, c) => { const w = C.view(c, c.prop.keys); ks.forEach(k => handles(c, w, k, (side, hx, hy) => { const q = Math.hypot(hx - x, hy - y); if (q < d) { d = q; best = { curve: c, k, side }; } })); });
+    return best && { hit: best, d };
+  }
+  function hitKey(x, y) {
+    let best = null, d = 9;
+    shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), on = selIdx(c); w.keys.forEach((key, k) => { const q = Math.hypot(X(key.t) - x, s.y(w.val(k)) - y) - (on.includes(k) ? .5 : 0); if (q < d) { d = q; best = { curve: c, k }; } }); });
+    return best && { hit: best, d };
+  }
+  const has = h => (picked.get(h.curve.id) || []).some(t => Math.abs(t - h.curve.prop.keys[h.k].t) < 5e-4);
+  function pick(h, add) {
+    const t = h.curve.prop.keys[h.k].t, on = has(h);
+    if (!add) picked = new Map();
+    const list = (picked.get(h.curve.id) || []).filter(x => Math.abs(x - t) >= 5e-4);
+    if (!(add && on)) list.push(t);
+    picked.set(h.curve.id, list);
+  }
+
+  // ---------- mouse ----------
+  const at = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('wheel', e => { e.preventDefault(); if (!S || !S.comp || drag) return; const p = at(e), f = Math.pow(1.0015, C.clamp(e.deltaY, -300, 300)); zoom(p.x, p.y, f, f); }, { passive: false });
+  cv.addEventListener('mousedown', e => {
+    if (!S || !S.comp || busy || drag) return;
+    e.preventDefault(); cv.focus(); closePop(); mouse = at(e); const { x, y } = mouse;
+    if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
+    if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
+    if (e.button !== 0) return;
+    if (y < RULER) { drag = { type: 'time' }; scrub(x); return; }
+    const hk = hitKey(x, y), hh = hitHandle(x, y);
+    if (hh && (!hk || hh.d < hk.d)) {
+      const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys), sc = scaleOf(h.curve), o = w.offset(h.k, h.side), key = w.keys[h.k];
+      drag = { type: 'handle', h, x, y, sc, w, vx: X(key.t + o.t) - X(key.t), vy: sc.y(w.val(h.k) + o.v) - sc.y(w.val(h.k)), i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
+    } else if (hk) {
+      const add = e.shiftKey; if (!has(hk.hit) || add) pick(hk.hit, add);
+      drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, sc: scaleOf(hk.hit.curve), was: add } : null;
+    } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
+    if (drag && (drag.type === 'key' || drag.type === 'handle')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, range(c)])); }
+    refresh();
+  });
+  function scrub(x) {
+    let t = Math.round((T(x) + S.start) / S.fd) * S.fd - S.start, d = 7;
+    shown.forEach(c => c.prop.keys.forEach(k => { const q = Math.abs(X(k.t) - x); if (q < d) { d = q; t = k.t; } }));
+    sendTime(C.clamp(t, 0, S.dur - S.fd));
+  }
+  window.addEventListener('mousemove', e => {
+    if (!drag) return; const p = at(e), last = mouse; mouse = p; const d = drag;
+    if (d.type === 'pan') { const kx = (V.t1 - V.t0) / (W - AXIS) * (p.x - last.x), ky = (V.v1 - V.v0) / (H - RULER) * (p.y - last.y); V = { t0: V.t0 - kx, t1: V.t1 - kx, v0: V.v0 + ky, v1: V.v1 + ky }; ownView = true; }
+    else if (d.type === 'zoom') zoom(d.x, d.y, Math.exp(-(p.x - last.x) / 150), Math.exp((p.y - last.y) / 150));
+    else if (d.type === 'time') scrub(p.x);
+    else if (d.type === 'handle') {
+      const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
+      const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
+      const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
+      preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey, opt.same);
+    } else if (d.type === 'key') {
+      let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return; d.go = true;
+      if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
+      preview = C.dragKeys(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
+    }
+    dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
+  });
+  window.addEventListener('mouseup', async () => {
+    const d = drag; if (!d) return; drag = null;
+    if (d.type === 'box') {
+      if (!d.add) picked = new Map();
+      const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
+      if (x1 - x0 > 3 || y1 - y0 > 3) shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), l = picked.get(c.id) || []; w.keys.forEach((k, i) => { const x = X(k.t), y = s.y(w.val(i)); if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !l.includes(k.t)) l.push(k.t); }); picked.set(c.id, l); });
+    }
+    if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? 'Move keyframes' : 'Adjust handles', timesAfter(preview));
+    frozen = null; refresh();
+  });
+  cv.addEventListener('dblclick', e => {
+    const p = at(e), h = hitKey(p.x, p.y); if (!h || p.y < RULER || busy) return;
+    if (h.hit.curve.kind === 's') return Boot.say('Separate X and Y first to type a Position value.');
+    const c = h.hit.curve, key = c.prop.keys[h.hit.k], el = $('pop');
+    if (!has(h.hit)) { pick(h.hit, false); refresh(); }
+    el.value = shownNum(C.view(c, c.prop.keys).val(h.hit.k)); el.dataset.was = el.value; el.hidden = false;
+    el.style.left = C.clamp(X(key.t) + 8, AXIS, W - 96) + 'px'; el.style.top = C.clamp(scaleOf(c).y(C.view(c, c.prop.keys).val(h.hit.k)) - 32, RULER, H - 28) + 'px'; el.focus(); el.select();
+  });
+  function closePop() { $('pop').hidden = true; }
+  $('pop').addEventListener('keydown', e => {
+    e.stopPropagation(); if (e.key === 'Escape') { closePop(); cv.focus(); }
+    if (e.key === 'Enter') { const el = $('pop'); closePop(); cv.focus(); if (el.value !== el.dataset.was) enter('keyValue', el.value); }
+  });
+  $('pop').addEventListener('blur', closePop);
+
+  // ---------- keys ----------
+  const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  window.addEventListener('keydown', e => {
+    if (typing()) return;
+    const k = e.keyCode;
+    if (e.altKey && k === 69) { e.preventDefault(); return shape('smooth'); }
+    if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
+    if (e.ctrlKey || e.altKey) return;
+    if (k === 49 || k === 50) held[k - 48] = true;
+    else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
+    else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
+    else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; } else picked = new Map(); refresh(); }
+  });
+  window.addEventListener('keyup', e => { if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
+  window.addEventListener('blur', () => { held = {}; });
+
+  // ---------- edits from buttons and boxes ----------
+  function shape(type) {
+    if (busy || drag) return;
+    let sel = selection();
+    if (!sel.size && focus.size) sel = new Map(shown.map(c => [c, c.prop.keys.map((_, i) => i)]));
+    if (!sel.size) return Boot.say('Select some keyframes, or click a property on the left.');
+    write(C.setType(sel, type), type[0].toUpperCase() + type.slice(1), null);
+  }
+  ['linear', 'smooth', 'step'].forEach(t => { $(t).onclick = () => { shape(t); cv.focus(); }; });
+  function enter(field, text) {
+    const x = C.parseEntry(text), sel = selection();
+    if (!x) { Boot.say('Type a number, such as 12, +5 or =-5.'); return refresh(); }
+    if (!sel.size || busy) return refresh();
+    const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', timesAfter(r));
+  }
+  const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
+  const shownNum = x => num(Math.abs(x) < 5e-5 ? 0 : x).replace('-', '\u2212');
+  C.FIELDS.forEach(f => {
+    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = NAMES[f]; if (/leftTime|rightTime/.test(f)) l.className = 'gap';
+    i.id = 'f_' + f; l.appendChild(i); $('fields').appendChild(l);
+    i.addEventListener('focus', () => i.select());
+    i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { i.dataset.go = 1; i.blur(); cv.focus(); } if (e.key === 'Escape') { i.value = i.dataset.was; i.blur(); } });
+    i.addEventListener('blur', () => { const go = i.dataset.go; delete i.dataset.go; if (go && i.value !== i.dataset.was) enter(f, i.value); else fieldsUI(); });
+  });
+  function fieldsUI() {
+    const sel = selection(); let spatial = false;
+    C.FIELDS.forEach(f => {
+      const el = $('f_' + f), vals = [];
+      sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; const keys = keysOf(c), live = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (ks.includes(key.o)) { const v = C.readField(live, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
+      if (document.activeElement === el) return;
+      el.disabled = !vals.length || (f === 'keyValue' && spatial && sel.size === 1);
+      el.value = !vals.length ? '' : vals.every(v => v === vals[0]) ? vals[0] : 'mixed'; el.dataset.was = el.value;
+    });
+    const anyS = shown.some(c => c.kind === 's');
+    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
+    $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
+  }
+  $('separate').onclick = async () => {
+    const list = shown.filter(c => c.kind === 's' && c.prop.lead).map(c => ({ layer: c.layer, path: c.prop.path, name: c.prop.name, n: c.prop.keys.length }));
+    focus = new Set(); try { await Host.call('separate', { ops: list }); } catch (e) { Boot.say(e.message, true); } read(ids());
+  };
+
+  // ---------- layer list ----------
+  function layersUI() {
+    const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
+    if (S && S.comp) {
+      const on = new Set(ids());
+      S.layers.forEach(L => {
+        if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
+        const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.append(n, s); f.appendChild(r);
+        const d = on.has(L.id) && S.data.find(x => x.id === L.id); if (!d) return;
+        d.props.forEach(p => {
+          const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.background = c ? c.color : '#444'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
+          if (cs.length) cs.forEach(c => row(c.name, c)); else row(p.label + ' (no curve)', null);
+        });
+      });
+    }
+    box.appendChild(f); box.scrollTop = top;
+  }
+  $('layers').addEventListener('mousedown', async e => {
+    const r = e.target.closest('.ly,.pr'); if (!r || busy) return; e.preventDefault(); cv.focus();
+    if (r.dataset.curve) { const id = r.dataset.curve; if (e.ctrlKey) { focus.has(id) ? focus.delete(id) : focus.add(id); } else focus = focus.size === 1 && focus.has(id) ? new Set() : new Set([id]); return accept(S); }
+    if (!r.dataset.id) return;
+    const id = +r.dataset.id; let next = ids();
+    if (e.shiftKey && anchor !== null) { const all = [...document.querySelectorAll('.ly')].map(x => +x.dataset.id), a = all.indexOf(anchor), b = all.indexOf(id); if (a >= 0) next = all.slice(Math.min(a, b), Math.max(a, b) + 1); }
+    else { anchor = id; next = e.ctrlKey ? next.includes(id) ? next.filter(x => x !== id) : next.concat(id) : [id]; }
+    focus = new Set(); if (!lock) await Host.call('select', { ids: next }); read(next);
+  });
+  async function scanLayers() {
+    if (!opt.animated || !S || !S.comp) return; const comp = S.comp, all = S.layers.map(l => l.id);
+    for (let i = 0; i < all.length; i += 10) { const part = all.slice(i, i + 10), r = await Host.call('scan', { ids: part }); if (S.comp !== comp) return; part.forEach((id, j) => { hasKeys[id] = r[j]; }); }
+    layersUI();
+  }
+
+  // ---------- switches ----------
+  function toggles() { ['relative', 'same', 'autozoom', 'side', 'animated'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['relative', 'same', 'autozoom', 'side', 'animated'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
+  $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
+  $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
+  $('live').checked = opt.live; $('live').onchange = () => { opt.live = $('live').checked; save(); };
+  document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
+    e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
+    const mv = m => { el.style.width = C.clamp(w + q * (m.clientX - x), 110, 500) + 'px'; size(); }, up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  }));
+  function size() { W = $('graph').clientWidth; H = $('graph').clientHeight; dirty = true; }
+  addEventListener('resize', size);
+  function refresh() {
+    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
+    fieldsUI(); dirty = true;
+  }
+
+  toggles(); size();
+  Host.start().then(() => read(null)).then(() => { setInterval(tick, 250); scanLayers(); Boot.note('Started'); })
+    .catch(e => { Boot.note('START ' + e.message); $('empty').textContent = e.message; });
+})();

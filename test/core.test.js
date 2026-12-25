@@ -1,0 +1,65 @@
+const C = require('../panel/js/core.js'), A = require('assert'), test = require('node:test');
+const near = (a, b, e = 1e-6) => A.ok(Math.abs(a - b) < e, `${a} != ${b}`);
+const key = (o, t, v, s = 0, i = 100 / 3, ty = 'B') => ({ o, t, v: [v], it: ty, ot: ty, ei: [[s, i]], eo: [[s, i]] });
+let n = 1; const mk = (keys, x = {}) => C.buildCurves(n++, Object.assign({ path: [1], name: 'p', label: 'p', kind: 'n', dims: 1, keys }, x))[0];
+const up = () => mk([key(0, 0, 0), key(1, 1, 90)]), down = () => mk([key(0, 0, 100), key(1, 2, 50)]);
+test('easing matches known formula: midpoint of symmetric ease', () => { const c = up(); near(C.valueAt(c, c.prop.keys, .5), 45); });
+test('speed at a key equals the stored speed', () => { const c = mk([key(0, 0, 0, 40, 50), key(1, 1, 90, 10, 70)]); near(C.valueAt(c, c.prop.keys, 1e-5) / 1e-5, 40, .05); });
+test('handles follow direction and size', () => {
+  const a = up(), b = down(), r = C.dragHandles(new Map([[a, [0]], [b, [0]]]), { curve: a, k: 0, side: 'o' }, 0, 9, 'free', false, false);
+  near(C.view(a, r.get(a.uid)).offset(0, 'o').v, 9); near(C.view(b, r.get(b.uid)).offset(0, 'o').v, -5);
+  const s = C.dragHandles(new Map([[a, [0]], [b, [0]]]), { curve: a, k: 0, side: 'o' }, 0, 9, 'free', false, true);
+  near(C.view(b, s.get(b.uid)).offset(0, 'o').v, 9); near(a.prop.keys[0].eo[0][0], 0);
+});
+test('linked, single, length and angle modes', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 50, 50), key(2, 2, 100)]), S = new Map([[c, [1]]]), g = { curve: c, k: 1, side: 'o' }, e = (r, s) => C.view(c, r.get(c.uid)).ease(1, s);
+  let r = C.dragHandles(S, g, 10, 5, 'free', false); near(e(r, 'i').s, e(r, 'o').s); near(e(r, 'i').i, 100 / 3);
+  r = C.dragHandles(S, g, 10, 9, 'free', true); near(e(r, 'i').s, 50); A.ok(e(r, 'o').s !== 50);
+  r = C.dragHandles(S, g, 10, 5, 'length', false); near(e(r, 'i').i, 100 / 3 + 10); near(e(r, 'o').s, 50);
+  r = C.dragHandles(S, g, 10, 5, 'length', true); near(e(r, 'i').i, 100 / 3);
+  r = C.dragHandles(S, g, 10, 5, 'angle', false); near(e(r, 'o').i, 100 / 3);
+  r = C.dragHandles(S, g, 500, 0, 'length', true); near(e(r, 'o').i, 100);
+});
+test('keyframes mirror; whole curve shifts together', () => {
+  const a = up(), b = down(); let r = C.dragKeys(new Map([[a, [1]], [b, [1]]]), a, 0, 9);
+  near(r.get(a.uid)[1].v[0], 99); near(r.get(b.uid)[1].v[0], 45);
+  const p = mk([key(0, 0, 0), key(1, 1, 50), key(2, 2, 10)]); r = C.dragKeys(new Map([[p, [0, 1, 2]]]), p, 0, 5);
+  A.deepEqual(r.get(p.uid).map(k => k.v[0]), [5, 55, 15]);
+});
+test('retime reorders, replaces, and produces minimal ops', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 50), key(2, 2, 10)]);
+  let r = C.dragKeys(new Map([[c, [0]]]), c, 1, 0).get(c.uid); A.deepEqual(r.map(k => k.o), [0, 2]);
+  let op = C.makeOp(1, c.prop, r); A.deepEqual(op.del, [2]); A.deepEqual(op.move, [{ k: 1, t: 1 }]);
+  r = C.dragKeys(new Map([[c, [0]]]), c, 1.5, 0).get(c.uid); A.deepEqual(r.map(k => k.o), [1, 0, 2]);
+  A.equal(C.makeOp(1, c.prop, c.prop.keys), null);
+});
+test('smooth flows, stops at peaks, never overshoots', () => {
+  const c = mk([key(0, 0, 0, 0, 16, 'L'), key(1, 1, 1, 0, 16, 'L'), key(2, 2, 100, 0, 16, 'L'), key(3, 3, 50, 0, 16, 'L')]);
+  const k = C.setType(new Map([[c, [0, 1, 2, 3]]]), 'smooth').get(c.uid), w = C.view(c, k);
+  A.ok(w.ease(1, 'o').s > 0); near(w.ease(2, 'o').s, 0); near(w.ease(0, 'o').s, 0); A.ok(k.every(x => x.it === 'B' && !('pend' in x)));
+  let last = -1; for (let t = 0; t <= 2; t += .01) { const v = C.valueAt(c, k, t); A.ok(v >= last - 1e-6); last = v; }
+});
+test('step and linear', () => {
+  const c = up(), S = new Map([[c, [0, 1]]]); let k = C.setType(S, 'step').get(c.uid); near(C.valueAt(c, k, .99), 0);
+  k = C.setType(S, 'linear').get(c.uid); near(C.valueAt(c, k, .25), 22.5, 1e-5);
+});
+test('mixed XYZ smooth leaves other dimension shape alone', () => {
+  const P = (o, t, v) => ({ o, t, v, it: 'L', ot: 'L', ei: [[0, 16], [0, 16]], eo: [[0, 16], [0, 16]] });
+  const cs = C.buildCurves(99, { path: [1], name: 's', label: 's', kind: 'n', dims: 2, keys: [P(0, 0, [0, 0]), P(1, 1, [10, 40])] });
+  A.equal(cs.length, 2); const k = C.setType(new Map([[cs[0], [0, 1]]]), 'smooth').get(cs[0].uid); near(C.valueAt(cs[1], k, .25), 10, 1e-4);
+});
+test('number boxes', () => {
+  A.deepEqual(C.parseEntry('+10'), { rel: true, x: 10 }); A.deepEqual(C.parseEntry('-10'), { rel: true, x: -10 });
+  A.deepEqual(C.parseEntry('=-10'), { rel: false, x: -10 }); A.deepEqual(C.parseEntry('\u221212'), { rel: false, x: -12 }); A.equal(C.parseEntry('abc'), null);
+  const c = up(), S = new Map([[c, [0]]]), fd = 1 / 25, r = C.setField(S, 'rightTime', C.parseEntry('10'), fd).get(c.uid);
+  near(C.view(c, r).offset(0, 'o').t / fd, 10);
+  const m = C.setField(S, 'rightValue', C.parseEntry('20'), fd).get(c.uid); near(C.view(c, m).offset(0, 'o').v, 20);
+});
+test('position distance follows curved path length', () => {
+  const h = 4 / 3 * (Math.SQRT2 - 1) * 100; near(C.distances([{ v: [100, 0], so: [0, h] }, { v: [0, 100], si: [h, 0] }])[1], Math.PI * 50, .1);
+});
+test('smoothing X and Y together smooths both', () => {
+  const P = (o, t, v) => ({ o, t, v, it: 'L', ot: 'L', ei: [[0, 16], [0, 16]], eo: [[0, 16], [0, 16]] });
+  const cs = C.buildCurves(98, { path: [1], name: 's', label: 's', kind: 'n', dims: 2, keys: [P(0, 0, [0, 0]), P(1, 1, [10, 40])] });
+  const k = C.setType(new Map(cs.map(c => [c, [0, 1]])), 'smooth').get(cs[0].uid); cs.forEach(c => near(C.view(c, k).ease(0, 'o').s, 0));
+});

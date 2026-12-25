@@ -1,0 +1,45 @@
+// A stand-in for After Effects: enough of its scripting model to run the real host.jsx in a browser.
+(() => {
+  const en = (...n) => Object.fromEntries(n.map((x, i) => [x, 6000 + i]));
+  window.KeyframeInterpolationType = en('LINEAR', 'BEZIER', 'HOLD'); const K = KeyframeInterpolationType;
+  window.PropertyType = en('PROPERTY', 'INDEXED_GROUP', 'NAMED_GROUP');
+  window.PropertyValueType = en('NO_VALUE', 'ThreeD_SPATIAL', 'ThreeD', 'TwoD_SPATIAL', 'TwoD', 'OneD', 'COLOR', 'SHAPE');
+  window.KeyframeEase = class { constructor(s, i) { if (!(i >= .1 && i <= 100) || !isFinite(s)) throw new Error('bad ease ' + s + ' ' + i); this.speed = s; this.influence = i; } };
+  let rev = 1, id = 1, group = null; window.undo = [];
+  const need = c => { if (!c) throw new Error('index out of range'); };
+  class Prop {
+    constructor(name, type, keys, x = {}) { Object.assign(this, { name, matchName: name, propertyType: PropertyType.PROPERTY, propertyValueType: PropertyValueType[type], isSeparationLeader: false, isSeparationFollower: false, hasMin: false, hasMax: false }, x); this.k = []; this.type = type; keys.forEach(([t, v]) => this.setValueAtTime(t, v)); }
+    get n() { return /SPATIAL/.test(this.type) || this.type === 'OneD' ? 1 : this.type === 'TwoD' ? 2 : 3; }
+    e() { return Array.from({ length: this.n }, () => new KeyframeEase(0, 100 / 6)); }
+    g(k) { const x = this.k[k - 1]; need(x); return x; }
+    get numKeys() { return this.k.length; }
+    keyTime(k) { return this.g(k).t; } keyValue(k) { return this.g(k).v; }
+    keyInInterpolationType(k) { return this.g(k).it; } keyOutInterpolationType(k) { return this.g(k).ot; }
+    keyInTemporalEase(k) { return this.g(k).ei; } keyOutTemporalEase(k) { return this.g(k).eo; }
+    keyInSpatialTangent(k) { return this.g(k).si; } keyOutSpatialTangent(k) { return this.g(k).so; }
+    keySpatialContinuous() { return false; } keySpatialAutoBezier() { return false; } keyRoving() { return false; } keyLabel() { return 0; }
+    setLabelAtKey() {} setSpatialAutoBezierAtKey() {} setSpatialContinuousAtKey() {} setTemporalAutoBezierAtKey() {} setTemporalContinuousAtKey() {}
+    setSpatialTangentsAtKey(k, a, b) { Object.assign(this.g(k), { si: a, so: b }); }
+    nearestKeyIndex(t) { let b = 0; this.k.forEach((x, i) => { if (Math.abs(x.t - t) < Math.abs(this.k[b].t - t)) b = i; }); return b + 1; }
+    removeKey(k) { this.g(k); this.k.splice(k - 1, 1); rev++; }
+    setValueAtTime(t, v) { const o = this.k.find(x => Math.abs(x.t - t) < 1e-4); if (o) o.v = v; else { const z = Array.isArray(v) ? v.map(() => 0) : [0]; this.k.push({ t, v, it: K.LINEAR, ot: K.LINEAR, ei: this.e(), eo: this.e(), si: z, so: z }); this.k.sort((a, b) => a.t - b.t); } rev++; }
+    setValueAtKey(k, v) { this.g(k).v = v; rev++; }
+    setInterpolationTypeAtKey(k, a, b) { Object.assign(this.g(k), { it: a, ot: b }); rev++; }
+    setTemporalEaseAtKey(k, a, b) { if (a.length !== this.n || b.length !== this.n) throw new Error('wrong ease count'); Object.assign(this.g(k), { ei: a, eo: b, it: K.BEZIER, ot: K.BEZIER }); rev++; }
+  }
+  class Group { constructor(name, kids) { this.name = this.matchName = name; this.propertyType = PropertyType.NAMED_GROUP; this.kids = kids; kids.forEach(c => { c.parentProperty = this; }); } get numProperties() { return this.kids.length; } property(i) { return this.kids[i - 1]; } }
+  class Layer extends Group { constructor(name, kids) { super(name, kids); this.id = id++; this.selected = false; this.locked = false; this.threeDLayer = false; } }
+  window.CompItem = class { constructor(name, L) { Object.assign(this, { name, id: 900, L, frameDuration: 1 / 25, duration: 10, displayStartTime: 0, time: 0 }); } get numLayers() { return this.L.length; } layer(i) { return this.L[i - 1]; } get selectedLayers() { return this.L.filter(l => l.selected); } };
+  const T = kids => new Group('ADBE Transform Group', kids);
+  const comp = new CompItem('Main', [
+    new Layer('Logo', [T([new Prop('Position', 'ThreeD_SPATIAL', [[0, [100, 100, 0]], [2, [500, 400, 0]]], { isSeparationLeader: true }), new Prop('ADBE Scale', 'ThreeD', [[0, [100, 100, 100]], [2, [50, 50, 100]]], { name: 'Scale' }), new Prop('Rotation', 'OneD', [[0, 0], [1, 45], [2, 90]]), new Prop('Opacity', 'OneD', [[0, 0], [1, 100]], { hasMin: true, hasMax: true, minValue: 0, maxValue: 100 })])]),
+    new Layer('Título ✓', [T([new Prop('Rotation', 'OneD', [[.4, 2000], [2.4, 0]])])]),
+    new Layer('Background', [T([new Prop('Opacity', 'OneD', [])])])]);
+  comp.L[0].selected = true;
+  window.app = { version: 'mock', project: { activeItem: comp, get revision() { return rev; } }, beginUndoGroup(n) { if (group) throw new Error('nested'); group = n; }, endUndoGroup() { undo.push(group); group = null; } };
+  window.$ = { global: {}, os: 'mock' }; window.comp = comp; const ae = window.$;
+  let hostSrc; window.calls = 0;
+  window.__adobe_cep__ = { registerKeyEventsInterest(s) { window.keysAsked = JSON.parse(s); }, evalScript(s, cb) {
+    window.calls++; setTimeout(async () => { let r; try { if (/evalFile/.test(s)) { hostSrc = await (await fetch('jsx/host.jsx')).text(); r = new Function('$', 'return eval(arguments[1])')(ae, hostSrc); } else r = new Function('$', 'return ' + s)(ae); } catch (e) { console.error(e); r = 'EvalScript error.'; } cb(String(r)); }, 2);
+  } };
+})();

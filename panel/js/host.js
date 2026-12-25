@@ -1,0 +1,27 @@
+// The bridge to After Effects. A UXP version would replace this file and host.jsx.
+(function () {
+  'use strict';
+  const cep = window.__adobe_cep__;
+  const raw = script => new Promise((ok, no) => {
+    const t = setTimeout(() => no(new Error('After Effects is busy.')), 60000);
+    cep.evalScript(script, r => { clearTimeout(t); ok(r); });
+  });
+  async function call(name, arg) {
+    const json = JSON.stringify(arg === undefined ? null : arg).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
+    const r = await raw('$.global.CurvePanel.' + name + '(' + json + ')');
+    let x; try { x = JSON.parse(r); } catch (e) { throw new Error('After Effects did not answer (' + name + ').'); }
+    if (!x.ok) { Boot.note('HOST ' + name + ' line ' + x.line + ': ' + x.error); throw new Error(x.error); }
+    return x.data;
+  }
+  async function start() {
+    if (!cep) throw new Error('This page only works inside After Effects.');
+    const file = (Boot.dir || '').replace(/\\/g, '/') + '/jsx/host.jsx';
+    const r = await raw('$.evalFile(' + JSON.stringify(file).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4)) + ')');
+    if (r !== 'loaded') throw new Error('The After Effects script did not load: ' + r);
+    Boot.host = await call('info');
+    // Ask for these keys, otherwise After Effects handles them itself
+    if (cep.registerKeyEventsInterest) cep.registerKeyEventsInterest(JSON.stringify([
+      { keyCode: 69, altKey: true }, { keyCode: 72 }, { keyCode: 83 }, { keyCode: 49 }, { keyCode: 50 }, { keyCode: 46 }, { keyCode: 8 }, { keyCode: 27 }]));
+  }
+  window.Host = { call, start };
+})();

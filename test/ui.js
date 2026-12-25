@@ -1,0 +1,64 @@
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), p = require('path'), A = require('assert');
+(async () => {
+  const root = p.join(__dirname, '../panel'), mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
+  const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
+  const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1100, height: 460 }, deviceScaleFactor: 2 }), errs = [];
+  pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) errs.push(m.text()); });
+  pg.setDefaultTimeout(3000); await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') }); await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
+  const prop = (l, i) => pg.evaluate(([l, i]) => comp.L[l].kids[0].kids[i].k.map(k => ({ t: +k.t.toFixed(4), v: k.v, it: k.it, ot: k.ot, ei: k.ei.map(e => [e.speed, e.influence]), eo: k.eo.map(e => [e.speed, e.influence]) })), [l, i]);
+  const undo = () => pg.evaluate(() => undo.slice()), wait = () => pg.waitForTimeout(120), ok = m => console.log('ok', m);
+  const out = process.argv[2], shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
+  A.equal(await pg.locator('.pr').count(), 4); ok('layer list shows 4 animated properties');
+  // Focus Rotation, smooth the whole curve
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.keyboard.press('Alt+e'); await wait();
+  let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.ok(Math.abs(r[1].eo[0][0] - 45) < 1e-6); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
+  // Key positions from auto zoom: 15% margin inside graph area
+  const box = await pg.locator('#cv').boundingBox(), gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, m = f => .15 + .7 * f;
+  await pg.mouse.click(gx(m(.5)), gy(m(.5))); A.equal(await pg.inputValue('#f_keyValue'), '45'); A.equal(await pg.inputValue('#f_keyTime'), '25'); ok('click selects key; 15% margin exact');
+  // drag key by (5 frames, up)
+  await pg.mouse.move(gx(m(.5)), gy(m(.5))); await pg.mouse.down(); await pg.mouse.move(gx(m(.6)), gy(m(.7)), { steps: 5 }); await pg.mouse.up(); await wait();
+  r = await prop(0, 2); A.equal(r[1].t, 1.2); A.ok(Math.abs(r[1].v - 63) < .5, r[1].v); A.equal((await undo()).length, 2); ok('drag key moves time and value once');
+  A.equal(await pg.inputValue('#f_keyTime'), '30'); ok('selection survives a move');
+  // boxes
+  await pg.fill('#f_rightTime', '10'); await pg.press('#f_rightTime', 'Enter'); await wait(); A.equal(await pg.inputValue('#f_rightTime'), '10'); r = await prop(0, 2); A.ok(Math.abs(r[1].eo[0][1] - 50) < 1e-6); ok('Right Time box');
+  await pg.fill('#f_keyValue', '-3'); await pg.press('#f_keyValue', 'Enter'); await wait(); r = await prop(0, 2); A.ok(Math.abs(r[1].v - 60) < .5); ok('-3 adjusts');
+  await shot('rotation');
+  // handles: Alt keeps length, Ctrl keeps angle, Shift breaks
+  const hnd = () => pg.evaluate(() => { const k = comp.L[0].kids[0].kids[2].k[1]; return [k.ei[0].speed, k.ei[0].influence, k.eo[0].speed, k.eo[0].influence]; });
+  const grab = async (mods, dx, dy) => { // locate the right handle from the drawn white dot by asking the maths
+    await pg.keyboard.press('h'); await wait();
+    const at = await pg.evaluate(() => { const ks = comp.L[0].kids[0].kids[2].k, k = ks[1], n = ks[2], C = Core, c = { dims: [0], kind: 'n' };
+      const keys = ks.map(x => ({ t: x.t, v: [x.v], it: 'B', ot: 'B', ei: x.ei.map(e => [e.speed, e.influence]), eo: x.eo.map(e => [e.speed, e.influence]) })), w = C.view(c, keys);
+      let a = 1e9, b = -1e9, lo = 1e9, hi = -1e9; const add = (t, v) => { a = Math.min(a, t); b = Math.max(b, t); lo = Math.min(lo, v); hi = Math.max(hi, v); };
+      keys.forEach((q, i) => { add(q.t, q.v[0]); ['i', 'o'].forEach(s => { if (w.has(i, s)) { const o = w.offset(i, s); add(q.t + o.t, q.v[0] + o.v); } }); });
+      const o = w.offset(1, 'o'); return [(k.t + o.t - a) / (b - a), (k.v + o.v - lo) / (hi - lo)]; });
+    const x = gx(m(at[0])), y = gy(m(at[1])); for (const k of mods) await pg.keyboard.down(k);
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + dx, y + dy, { steps: 4 }); await pg.mouse.up(); for (const k of mods) await pg.keyboard.up(k); await wait();
+  };
+  const close = (a, b) => A.ok(Math.abs(a - b) < 1e-6, a + ' vs ' + b);
+  let h0 = await hnd(); await grab(['Alt'], 20, -15); let h1 = await hnd(); close(h1[3], h0[3]); A.ok(h1[2] > h0[2]); close(h1[0], h1[2]); ok('Alt changes angle only');
+  h0 = h1; await grab(['Control'], 25, 0); h1 = await hnd(); close(h1[2], h0[2]); A.ok(h1[3] > h0[3] && h1[1] > h0[1]); ok('Ctrl changes both lengths only');
+  h0 = h1; await grab(['Control', 'Shift'], -30, 0); h1 = await hnd(); close(h1[1], h0[1]); close(h1[2], h0[2]); A.ok(h1[3] < h0[3]); ok('Ctrl+Shift changes one length');
+  h0 = h1; await grab(['Shift'], 0, 40); h1 = await hnd(); close(h1[0], h0[0]); A.ok(h1[2] < h0[2]); ok('Shift breaks the angle');
+  // two layers, mirrored end keys, relative view
+  await pg.locator('.ly', { hasText: 'Título' }).click({ modifiers: ['Control'] }); await wait(); A.deepEqual(await pg.evaluate(() => comp.selectedLayers.length), 2); ok('panel selection reaches AE');
+  await pg.click('#relative'); await wait(); await pg.keyboard.press('h');
+  await pg.mouse.move(gx(.1), gy(.97)); await pg.mouse.down(); await pg.mouse.move(gx(.97), gy(.03), { steps: 4 }); await pg.mouse.up(); await pg.click('#smooth'); await wait(); await shot('relative');
+  // scale written with all three dimensions
+  const sc = await prop(0, 1); A.equal(sc[0].ei.length, 3); A.deepEqual(sc[1].v, [50, 50, 100]); ok('linked Scale keeps Z');
+  // AE -> panel
+  await pg.evaluate(() => { comp.time = 1; comp.L.forEach((l, i) => { l.selected = i === 1; }); }); await pg.waitForTimeout(500); A.equal(await pg.locator('.pr').count(), 1); ok('AE selection reaches panel');
+  await pg.click('#lock'); await pg.evaluate(() => { comp.L.forEach((l, i) => { l.selected = i === 0; }); }); await pg.waitForTimeout(500); A.equal(await pg.locator('.pr').count(), 1); ok('lock holds'); await pg.click('#lock'); await wait();
+  // ruler sets time
+  await pg.mouse.click(gx(.6), box.y + 10); await wait(); A.ok(await pg.evaluate(() => comp.time > 1)); ok('ruler sets time');
+  // animated only, dblclick box, delete, error path
+  await pg.click('#animated'); await wait(); A.equal(await pg.locator('.ly').count(), 2); ok('animated only');
+  await pg.click('#relative'); await pg.locator('.pr', { hasText: 'Opacity' }).click(); await wait();
+  await pg.mouse.dblclick(gx(m(1)), gy(m(1))); await pg.fill('#pop', '250'); await pg.press('#pop', 'Enter'); await wait(); A.equal((await prop(0, 3))[1].v, 100);
+  await pg.mouse.dblclick(gx(m(1)), gy(m(1))); await pg.fill('#pop', '80'); await pg.press('#pop', 'Enter'); await wait(); A.equal((await prop(0, 3))[1].v, 80); ok('double-click value, limited to 0-100');
+  await pg.keyboard.press('Delete'); await wait(); A.equal((await prop(0, 3)).length, 1); ok('delete');
+  await pg.evaluate(() => { comp.L[0].locked = true; }); await pg.click('#linear'); await wait(); A.match(await pg.textContent('#msg'), /locked/); ok('locked layer explained');
+  await pg.click('#gear'); await shot('settings');
+  const c0 = await pg.evaluate(() => calls); await pg.waitForTimeout(1000); console.log('idle calls/s', await pg.evaluate(() => calls) - c0);
+  A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();
+})().catch(e => { console.error(e); process.exit(1); });

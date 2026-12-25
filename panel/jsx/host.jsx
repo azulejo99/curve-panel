@@ -1,0 +1,264 @@
+// Runs inside After Effects (ExtendScript, ES3). The only file that touches the project.
+$.global.CurvePanel = (function () {
+    var lastComp = null;
+
+    function str(s) {
+        s = String(s);
+        var out = '"', i, c, h;
+        for (i = 0; i < s.length; i++) {
+            c = s.charCodeAt(i);
+            if (c === 34 || c === 92) { out += "\\" + s.charAt(i); }
+            else if (c < 32 || c > 126) { h = c.toString(16); while (h.length < 4) { h = "0" + h; } out += "\\u" + h; }
+            else { out += s.charAt(i); }
+        }
+        return out + '"';
+    }
+    function ser(x) {
+        var a = [], i, k;
+        if (x === null || x === undefined) { return "null"; }
+        if (typeof x === "number") { return isFinite(x) ? String(x) : "null"; }
+        if (typeof x === "boolean") { return x ? "true" : "false"; }
+        if (typeof x === "string") { return str(x); }
+        if (x instanceof Array) {
+            for (i = 0; i < x.length; i++) { a.push(ser(x[i])); }
+            return "[" + a.join(",") + "]";
+        }
+        for (k in x) { if (x.hasOwnProperty(k)) { a.push(str(k) + ":" + ser(x[k])); } }
+        return "{" + a.join(",") + "}";
+    }
+    function guard(fn) {
+        return function (arg) {
+            try { return ser({ ok: true, data: fn(arg) }); }
+            catch (e) { return ser({ ok: false, error: String(e.message || e), line: e.line || 0 }); }
+        };
+    }
+
+    function getComp() {
+        var it = app.project ? app.project.activeItem : null;
+        if (it && it instanceof CompItem) { lastComp = it; return it; }
+        try { if (lastComp && lastComp.numLayers >= 0) { return lastComp; } } catch (e) { lastComp = null; }
+        return null;
+    }
+    function revision() {
+        var r = app.project.revision;
+        return r === undefined ? null : r;
+    }
+    function layerById(comp, id) {
+        for (var i = 1; i <= comp.numLayers; i++) { if (comp.layer(i).id === id) { return comp.layer(i); } }
+        return null;
+    }
+    function selectedIds(comp) {
+        var s = comp.selectedLayers, out = [];
+        for (var i = 0; i < s.length; i++) { out.push(s[i].id); }
+        return out;
+    }
+
+    function typeToCode(t) {
+        if (t === KeyframeInterpolationType.HOLD) { return "H"; }
+        if (t === KeyframeInterpolationType.BEZIER) { return "B"; }
+        return "L";
+    }
+    function codeToType(c) {
+        if (c === "H") { return KeyframeInterpolationType.HOLD; }
+        if (c === "B") { return KeyframeInterpolationType.BEZIER; }
+        return KeyframeInterpolationType.LINEAR;
+    }
+    function arr(v) { return v instanceof Array ? v.slice(0) : [v]; }
+    function eases(list) {
+        var o = [];
+        for (var i = 0; i < list.length; i++) { o.push([list[i].speed, list[i].influence]); }
+        return o;
+    }
+    function kindOf(p) {
+        var v = p.propertyValueType;
+        if (v === PropertyValueType.OneD || v === PropertyValueType.TwoD || v === PropertyValueType.ThreeD) { return "n"; }
+        if (v === PropertyValueType.TwoD_SPATIAL || v === PropertyValueType.ThreeD_SPATIAL) { return "s"; }
+        return "t";
+    }
+    // Position exists twice in After Effects: joined, and split into X/Y/Z. Only one is in use.
+    function inactive(p) {
+        try {
+            if (p.isSeparationLeader && p.dimensionsSeparated) { return true; }
+            if (p.isSeparationFollower && !p.separationLeader.dimensionsSeparated) { return true; }
+        } catch (e) {}
+        return false;
+    }
+    function readProp(p, path, layer) {
+        var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;
+        for (k = 1; k <= p.numKeys; k++) {
+            o = { t: p.keyTime(k), it: typeToCode(p.keyInInterpolationType(k)), ot: typeToCode(p.keyOutInterpolationType(k)) };
+            if (kind !== "t") {
+                o.v = arr(p.keyValue(k));
+                o.ei = eases(p.keyInTemporalEase(k));
+                o.eo = eases(p.keyOutTemporalEase(k));
+                dims = o.v.length;
+            }
+            if (kind === "s") { o.si = arr(p.keyInSpatialTangent(k)); o.so = arr(p.keyOutSpatialTangent(k)); }
+            keys.push(o);
+        }
+        try { if (p.hasMin) { lo = p.minValue; } } catch (e1) {}
+        try { if (p.hasMax) { hi = p.maxValue; } } catch (e2) {}
+        try { lead = !!p.isSeparationLeader; } catch (e3) {}
+        if (p.matchName === "ADBE Scale" && !layer.threeDLayer) { dims = Math.min(dims, 2); }
+        if (p.parentProperty && p.parentProperty.matchName !== "ADBE Transform Group" && path.length > 1) {
+            label = p.parentProperty.name + " > " + p.name;
+        }
+        return { path: path, name: p.name, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
+    }
+    function walk(g, path, layer, out, anyOnly) {
+        for (var i = 1; i <= g.numProperties; i++) {
+            var p = g.property(i), here;
+            if (!p) { continue; }
+            here = path.concat([i]);
+            if (p.propertyType === PropertyType.PROPERTY) {
+                if (p.numKeys > 0 && p.matchName !== "ADBE Marker" && !inactive(p)) {
+                    out.push(anyOnly ? 1 : readProp(p, here, layer));
+                    if (anyOnly) { return; }
+                }
+            } else {
+                walk(p, here, layer, out, anyOnly);
+                if (anyOnly && out.length) { return; }
+            }
+        }
+    }
+
+    function poll() {
+        var c = getComp();
+        if (!c) { return { comp: 0 }; }
+        return { comp: c.id, t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers };
+    }
+    // req.ids: layers to read; null means whatever is selected in After Effects
+    function read(req) {
+        var c = getComp(), i, L, ids, out, props;
+        if (!c) { return { comp: 0 }; }
+        ids = req.ids || selectedIds(c);
+        out = { comp: c.id, name: c.name, fd: c.frameDuration, dur: c.duration, start: c.displayStartTime,
+                t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, layers: [], data: [] };
+        for (i = 1; i <= c.numLayers; i++) { L = c.layer(i); out.layers.push({ id: L.id, i: i, name: L.name, locked: L.locked }); }
+        for (i = 0; i < ids.length; i++) {
+            L = layerById(c, ids[i]);
+            if (L) { props = []; walk(L, [], L, props, false); out.data.push({ id: ids[i], props: props }); }
+        }
+        return out;
+    }
+    function scan(req) {
+        var c = getComp(), out = [], i, L, f;
+        if (!c) { return out; }
+        for (i = 0; i < req.ids.length; i++) {
+            L = layerById(c, req.ids[i]); f = [];
+            if (L) { walk(L, [], L, f, true); }
+            out.push(f.length > 0);
+        }
+        return out;
+    }
+    function setTime(req) { var c = getComp(); if (c) { c.time = req.t; } return true; }
+    function select(req) {
+        var c = getComp(), want = {}, i, L;
+        if (!c) { return false; }
+        for (i = 0; i < req.ids.length; i++) { want[req.ids[i]] = true; }
+        for (i = 1; i <= c.numLayers; i++) { L = c.layer(i); if (L.selected !== !!want[L.id]) { L.selected = !!want[L.id]; } }
+        return selectedIds(c);
+    }
+
+    function findProp(c, op) {
+        var L = layerById(c, op.layer), p = L, i;
+        if (!L) { throw new Error("That layer no longer exists."); }
+        if (L.locked) { throw new Error("Layer \"" + L.name + "\" is locked in After Effects."); }
+        for (i = 0; i < op.path.length; i++) { p = p ? p.property(op.path[i]) : null; }
+        if (!p || p.name !== op.name || (op.n !== undefined && p.numKeys !== op.n)) {
+            throw new Error("The animation changed in After Effects. Reloaded, please try again.");
+        }
+        return p;
+    }
+    function snapshot(p, k, kind) {
+        var s = { value: p.keyValue(k), it: p.keyInInterpolationType(k), ot: p.keyOutInterpolationType(k),
+                  ei: p.keyInTemporalEase(k), eo: p.keyOutTemporalEase(k) };
+        try { s.label = p.keyLabel(k); } catch (e) {}
+        if (kind === "s") {
+            s.sc = p.keySpatialContinuous(k); s.sa = p.keySpatialAutoBezier(k); s.rov = p.keyRoving(k);
+            s.si = p.keyInSpatialTangent(k); s.so = p.keyOutSpatialTangent(k);
+        }
+        return s;
+    }
+    function toEase(list) {
+        var o = [];
+        for (var i = 0; i < list.length; i++) { o.push(new KeyframeEase(list[i][0], Math.max(0.1, Math.min(100, list[i][1])))); }
+        return o;
+    }
+    function applyEase(p, k, it, ot, ei, eo) {
+        var B = KeyframeInterpolationType.BEZIER, same = true, i;
+        if (it === B || ot === B) {
+            p.setInterpolationTypeAtKey(k, B, B);
+            try { p.setTemporalAutoBezierAtKey(k, false); p.setTemporalContinuousAtKey(k, false); } catch (e) {}
+            p.setTemporalEaseAtKey(k, ei, eo);
+        }
+        if (it !== B || ot !== B) { p.setInterpolationTypeAtKey(k, it, ot); }
+        else {
+            for (i = 0; i < ei.length; i++) { if (Math.abs(ei[i].speed - eo[i].speed) > 0.000001) { same = false; } }
+            if (same) { try { p.setTemporalContinuousAtKey(k, true); } catch (e2) {} }
+        }
+    }
+    function applyOp(c, op) {
+        var p = findProp(c, op), kind = kindOf(p), sets = {}, moved = [], stay = [], kill = [], i, k, s, d;
+        for (i = 0; i < op.set.length; i++) { sets[op.set[i].k] = op.set[i]; }
+        for (i = 0; i < op.move.length; i++) {
+            k = op.move[i].k;
+            s = snapshot(p, k, kind); s.t = op.move[i].t; s.set = sets[k];
+            delete sets[k];
+            moved.push(s); kill.push(k);
+        }
+        for (i = 0; i < op.del.length; i++) { kill.push(op.del[i]); delete sets[op.del[i]]; }
+        for (k in sets) { if (sets.hasOwnProperty(k)) { stay.push({ t: p.keyTime(Number(k)), set: sets[k] }); } }
+
+        kill.sort(function (a, b) { return b - a; });
+        for (i = 0; i < kill.length; i++) { p.removeKey(kill[i]); }
+
+        for (i = 0; i < moved.length; i++) {
+            s = moved[i]; d = s.set;
+            p.setValueAtTime(s.t, d && d.v ? (d.v.length > 1 ? d.v : d.v[0]) : s.value);
+        }
+        for (i = 0; i < stay.length; i++) {
+            d = stay[i].set;
+            if (d.v) { p.setValueAtKey(p.nearestKeyIndex(stay[i].t), d.v.length > 1 ? d.v : d.v[0]); }
+        }
+        for (i = 0; i < moved.length; i++) {
+            s = moved[i]; d = s.set; k = p.nearestKeyIndex(s.t);
+            if (kind === "s") {
+                p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
+                p.setSpatialTangentsAtKey(k, s.si, s.so);
+                if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
+                if (s.sa) { p.setSpatialAutoBezierAtKey(k, true); }
+            }
+            if (d) { applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo)); }
+            else { applyEase(p, k, s.it, s.ot, s.ei, s.eo); }
+            if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
+        }
+        for (i = 0; i < stay.length; i++) {
+            d = stay[i].set;
+            applyEase(p, p.nearestKeyIndex(stay[i].t), codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo));
+        }
+        // Roving must come last: roving keys cannot be first or last
+        for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
+    }
+    function apply(req) {
+        var c = getComp(), i;
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        for (i = 0; i < req.ops.length; i++) { findProp(c, req.ops[i]); } // check everything before changing anything
+        app.beginUndoGroup("Curve Panel: " + req.label);
+        try { for (i = 0; i < req.ops.length; i++) { applyOp(c, req.ops[i]); } }
+        finally { app.endUndoGroup(); }
+        return true;
+    }
+    function separate(req) {
+        var c = getComp(), i, p;
+        app.beginUndoGroup("Curve Panel: Separate dimensions");
+        try { for (i = 0; i < req.ops.length; i++) { p = findProp(c, req.ops[i]); p.dimensionsSeparated = true; } }
+        finally { app.endUndoGroup(); }
+        return true;
+    }
+    function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
+
+    return { poll: guard(poll), read: guard(read), scan: guard(scan), setTime: guard(setTime), select: guard(select),
+             apply: guard(apply), separate: guard(separate), info: guard(info) };
+}());
+"loaded";
