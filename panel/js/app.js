@@ -334,7 +334,6 @@
       const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .1 : e.shiftKey ? 10 : 1);
       const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
       preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start) : null;
-      if (d.el === $('pop')) d.el.value = popText();
       dirty = true; fieldsUI(); return;
     }
     const p = at(e), last = mouse; mouse = p; const d = drag;
@@ -369,12 +368,7 @@
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null;
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
-      if (!d.go) { frozen = null; d.el.focus(); d.el.select(); return; }
-      if (d.el === $('pop')) { // stay open, ready for more
-        const again = () => { if (d.el.hidden) return; d.el.value = d.el.dataset.was = popText(); d.el.focus(); d.el.select(); };
-        if (preview) { await write(preview, 'Set value', timesAfter(preview)); return again(); }
-        frozen = null; refresh(); return again();
-      }
+      if (!d.go) { frozen = null; d.el.focus(); return; }
       cv.focus(); if (preview) return write(preview, 'Set value', timesAfter(preview));
       frozen = null; return refresh();
     }
@@ -401,22 +395,17 @@
     el.style.left = C.clamp(X(key.t) + 8, AXIS, W - 96) + 'px'; el.style.top = C.clamp(scaleOf(c).y(C.view(c, c.prop.keys).val(h.hit.k)) - 32, RULER, H - 28) + 'px'; el.focus(); el.select();
   });
   function closePop() { $('pop').hidden = true; }
-  // The box on the keyframe works like the boxes on the right: type, arrow keys, or drag. It always shows the keyframe it belongs to.
+  // The box on the keyframe takes typing and arrow keys. It always shows the keyframe it belongs to.
   let popKey = null;
   const popText = () => { const c = popKey && curves.find(x => x.id === popKey.id), keys = c && keysOf(c); return keys && keys[popKey.k] ? shownNum(C.view(c, keys).val(popKey.k)) : ''; };
   const boxText = (el, f, sel) => el === $('pop') ? popText() : fieldText(f, sel);
-  $('pop').title = 'Drag up or down to change. Alt: tiny steps. Shift: big steps. Or type, or use the arrow keys.';
-  $('pop').addEventListener('mousedown', e => {
-    if (e.button) return; e.preventDefault(); if (busy || settling || drag || nudge) return;
-    drag = { type: 'field', field: 'keyValue', el: $('pop'), x: e.clientX, y: e.clientY, total: 0, sel: selection() };
-    frozen = new Map(shown.map(c => [c.id, range(c)]));
-  });
+  $('pop').title = 'Type a value, or use the arrow keys. Alt: tiny steps. Shift: big steps.';
   $('pop').addEventListener('keydown', e => {
     const el = $('pop'); e.stopPropagation();
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); if (!drag || drag.type === 'nudge') arrow('keyValue', el, arrowStep(e, 'keyValue')); return; }
-    if (e.ctrlKey && e.keyCode === 90 && !nudge && !drag && el.value === el.dataset.was) { e.preventDefault(); closePop(); cv.focus(); return history(e.shiftKey); }
-    if (e.key === 'Escape') { dropNudge(); if (drag && drag.type === 'field') { drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); } closePop(); cv.focus(); refresh(); }
-    if (e.key === 'Enter') { const pending = !!nudge || !!drag; if (drag && drag.type === 'field') return; closePop(); cv.focus(); if (!pending && el.value !== el.dataset.was) enter('keyValue', el.value); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow('keyValue', el, arrowStep(e, 'keyValue')); }
+    if (e.ctrlKey && e.keyCode === 90 && !nudge && el.value === el.dataset.was) { e.preventDefault(); closePop(); cv.focus(); return history(e.shiftKey); }
+    if (e.key === 'Escape') { dropNudge(); closePop(); cv.focus(); refresh(); }
+    if (e.key === 'Enter') { const pending = !!nudge; closePop(); cv.focus(); if (!pending && el.value !== el.dataset.was) enter('keyValue', el.value); }
   });
   $('pop').addEventListener('blur', () => { closePop(); if (nudge && nudge.el === $('pop')) endNudge(); });
 
