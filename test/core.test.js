@@ -33,10 +33,10 @@ test('retime reorders, replaces, and produces minimal ops', () => {
   r = C.dragKeys(new Map([[c, [0]]]), c, 1.5, 0).get(c.uid); A.deepEqual(r.map(k => k.o), [1, 0, 2]);
   A.equal(C.makeOp(1, c.prop, c.prop.keys), null);
 });
-test('smooth flows, stops at peaks, never overshoots', () => {
+test('smooth stops at every keyframe and never overshoots', () => {
   const c = mk([key(0, 0, 0, 0, 16, 'L'), key(1, 1, 1, 0, 16, 'L'), key(2, 2, 100, 0, 16, 'L'), key(3, 3, 50, 0, 16, 'L')]);
   const k = C.setType(new Map([[c, [0, 1, 2, 3]]]), 'smooth').get(c.uid), w = C.view(c, k);
-  A.ok(w.ease(1, 'o').s > 0); near(w.ease(2, 'o').s, 0); near(w.ease(0, 'o').s, 0); A.ok(k.every(x => x.it === 'B' && !('pend' in x)));
+  [0, 1, 2, 3].forEach(i => { near(k[i].ei[0][0], 0); near(k[i].eo[0][0], 0); near(k[i].eo[0][1], 100 / 3); }); A.ok(k.every(x => x.it === 'B' && !('pend' in x)));
   let last = -1; for (let t = 0; t <= 2; t += .01) { const v = C.valueAt(c, k, t); A.ok(v >= last - 1e-6); last = v; }
 });
 test('step and linear', () => {

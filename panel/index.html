@@ -2,17 +2,16 @@
 <html lang="en"><head><meta charset="utf-8"><title>Curve Panel</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <header id="bar">
-  <span class="grp"><button id="linear" title="Straight lines">Linear</button><button id="smooth" title="Soft curves (Alt+E)">Smooth</button><button id="step" title="Hold each value (Hold)">Step</button></span>
+  <span class="grp"><button id="linear" title="Straight lines">Linear</button><button id="smooth" title="Ease to a stop at every keyframe (Alt+E)">Smooth</button><button id="step" title="Hold each value (Hold)">Step</button></span>
   <span class="grp"><button id="copy" title="Copy the selected keyframes (Ctrl+C)">Copy</button><button id="pasteV" title="Paste values onto the selected keyframes, or as new keyframes at the playhead">Paste values</button><button id="pasteE" title="Paste only the easing onto the selected keyframes">Paste easing</button><button id="pasteRel" class="tog" title="Paste values starting from the value already there">Paste relative</button></span>
   <span class="grp"><button id="relative" class="tog" title="Scale every curve to the same height">Relative</button><button id="same" class="tog" title="Move everything by the same amount instead of in proportion">Same amount</button><button id="autozoom" class="tog" title="Fit the curves whenever the selection changes">Auto zoom</button></span>
   <span class="grp"><button id="side" class="tog" title="Show or hide the key values">Values</button></span>
-  <span id="msg" role="status"></span>
   <span class="grp right"><span id="ver"></span><button id="update">Update</button><button id="gear" title="Settings">Settings</button></span>
 </header>
 <main>
   <aside id="left"><div class="head"><button id="lock" class="tog" title="Keep these layers while you click elsewhere">Lock</button><button id="animated" class="tog" title="Hide layers without keyframes">Animated only</button></div><div id="layers"></div></aside>
   <div class="split" data-for="left"></div>
-  <section id="graph"><canvas id="cv" tabindex="0"></canvas><div id="empty"></div><input id="pop" hidden></section>
+  <section id="graph"><canvas id="cv" tabindex="0"></canvas><div id="empty"></div><div id="msg" role="status" title="Click to dismiss"></div><input id="pop" hidden></section>
   <div class="split" data-for="right"></div>
   <aside id="right"><div id="fields"></div><div id="note"></div><button id="separate" hidden>Separate X and Y</button></aside>
 </main>

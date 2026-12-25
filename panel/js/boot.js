@@ -4,7 +4,9 @@
   const $ = id => document.getElementById(id), log = [];
   const note = m => { log.push(new Date().toISOString().slice(11, 19) + ' ' + m); if (log.length > 60) log.shift(); };
   let timer;
-  const say = (m, keep) => { $('msg').textContent = m; $('msg').title = m; clearTimeout(timer); if (!keep) timer = setTimeout(() => { $('msg').textContent = ''; }, 6000); };
+  // keep: true for problems (stays longer), 'stay' until clicked
+  const say = (m, keep) => { $('msg').textContent = m; clearTimeout(timer); if (keep !== 'stay') timer = setTimeout(() => { $('msg').textContent = ''; }, keep ? 12000 : 4000); };
+  $('msg').onclick = () => say('');
   window.Boot = { note, say, version: '?', host: null };
   window.addEventListener('error', e => { note('ERROR ' + e.message + ' @' + String(e.filename).split('/').pop() + ':' + e.lineno); say('Something went wrong. Settings > Copy error report.', true); });
   window.addEventListener('unhandledrejection', e => { note('ERROR ' + (e.reason && e.reason.stack || e.reason)); say(String(e.reason && e.reason.message || e.reason), true); });
@@ -29,7 +31,7 @@
     const restart = files[m] && old[m] && !Buffer.from(files[m]).equals(Buffer.from(old[m]));
     store(saveDir, old);
     try { store(dir, files); } catch (e) { store(dir, old); throw e; }
-    if (restart) say('Updated. Please restart After Effects to finish.', true); else location.reload();
+    if (restart) say('Updated. Please restart After Effects to finish.', 'stay'); else location.reload();
   }
   async function get(url) {
     const r = await fetch(url, { cache: 'no-store' });
@@ -40,7 +42,7 @@
     const repo = $('repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '');
     if (!fs) return say('Updating only works inside After Effects.');
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { $('settings').hidden = false; return say('Add your GitHub project in Settings first.'); }
-    $('update').disabled = true; say('Checking for a new version...', true);
+    $('update').disabled = true; say('Checking for a new version...', 'stay');
     try {
       // Pin one commit so files from two versions can never mix
       const sha = (await (await get('https://api.github.com/repos/' + repo + '/commits/HEAD')).json()).sha;

@@ -11,7 +11,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   A.equal(await pg.locator('.pr').count(), 4); ok('layer list shows 4 animated properties');
   // Focus Rotation, smooth the whole curve
   await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.keyboard.press('Alt+e'); await wait();
-  let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.ok(Math.abs(r[1].eo[0][0] - 45) < 1e-6); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
+  let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.equal(r[1].eo[0][0], 0); A.equal(r[1].ei[0][0], 0); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
   // Key positions from auto zoom: 15% margin inside graph area
   const box = await pg.locator('#cv').boundingBox(), gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, m = f => .15 + .7 * f;
   await pg.mouse.click(gx(m(.5)), gy(m(.5))); A.equal(await pg.inputValue('#f_keyValue'), '45'); A.equal(await pg.inputValue('#f_keyTime'), '25'); ok('click selects key; 15% margin exact');
@@ -62,7 +62,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     await pg.evaluate(i => { const p = comp.L[0].kids[0].kids[i], z = [[100, 100, 0], [300, 300, 0]], s = [[50, 50, 100], [90, 90, 100]]; while (p.numKeys) p.removeKey(1); [0, 1].forEach(t => p.setValueAtTime(t, i === 2 ? t * 90 : i === 1 ? s[t] : z[t])); }, i); await pg.waitForTimeout(400);
     const row = pg.locator('.pr', { hasText: name }); if (!/ on/.test(await row.getAttribute('class'))) await row.click(); await wait(); await pg.keyboard.press('h'); await wait();
     const a = await prop(0, i); await pg.mouse.move(gx(m(1)), gy(m(1))); await pg.mouse.down(); await pg.mouse.move(gx(m(1)), gy(m(.5)), { steps: 5 }); await pg.mouse.up(); await wait(); const b = await prop(0, i);
-    A.equal(b[1].t, a[1].t); if (i) A.ok([b[1].v].flat()[0] < [a[1].v].flat()[0]); else { A.deepEqual(b, a); A.match(await pg.textContent('#msg'), /Separate X and Y/); } ok('vertical drag: ' + name);
+    A.equal(b[1].t, a[1].t); if (i) A.ok([b[1].v].flat()[0] < [a[1].v].flat()[0]); else { A.deepEqual(b, a); A.match(await pg.textContent('#msg'), /Separate X and Y/); await shot('message'); A.ok(await pg.evaluate(() => { const m = document.getElementById('msg'); return m.scrollWidth <= m.clientWidth; })); await pg.click('#msg'); A.equal(await pg.textContent('#msg'), ''); } ok('vertical drag: ' + name);
   }
   // two keyframes selected: dragging one handle mirrors on the other key
   await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [1, 90]].forEach(k => p.setValueAtTime(...k)); }); await pg.waitForTimeout(400);

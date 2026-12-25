@@ -6,7 +6,7 @@ button:hover{background:#3a3a3a}button.on{background:#2b5c96;color:#fff}button:d
 input{background:#151515;border-color:#3a3a3a;user-select:text}button:focus-visible,input:focus{outline:1px solid #4a90e2}
 #bar{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:5px 6px;background:#262626;border-bottom:1px solid #111}
 .grp{display:flex;gap:2px;align-items:center}.right{margin-left:auto}#ver{color:#8a8a8a;margin-right:6px}
-#msg{flex:1 1 60px;min-width:0;color:#e0b45c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#msg{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);z-index:4;padding:7px 12px;background:#333;color:#f0c36a;border:1px solid #111;border-radius:4px;line-height:1.4;box-shadow:0 2px 8px #0008}#msg:empty{display:none}
 main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-direction:column;flex:none;min-width:0}
 #left{width:210px}#right{width:190px;padding:8px;overflow:auto}
 .head{display:flex;gap:2px;padding:4px}#layers{overflow:auto;flex:1}

@@ -345,15 +345,8 @@
       if (type === 'step') return each((c, base, keys, k) => { keys[k].ot = 'H'; });
       each((c, base, keys, k) => storeLook(c, keys[k], k));
       each((c, base, keys, k) => { keys[k].it = 'B'; keys[k].ot = 'B'; });
-      each((c, base, keys, k) => {
-        let s = 0;
-        if (base.has(k, 'i') && base.has(k, 'o') && base.keys[k - 1].ot !== 'H') {
-          const a = base.seg(k, 'i'), b = base.seg(k, 'o'), sa = a.dv / a.dt, sb = b.dv / b.dt;
-          // Flow through, but never so steep that the curve overshoots its keyframes
-          if (sa * sb > 0) s = Math.sign(sa) * Math.min(Math.abs((a.dv + b.dv) / (a.dt + b.dt)), 3 * Math.abs(sa), 3 * Math.abs(sb));
-        }
-        const w = view(c, keys); w.setEase(k, 'i', s, 100 / 3); w.setEase(k, 'o', s, 100 / 3);
-      });
+      // Flat handles: every keyframe eases in to a stop and eases out again, like Easy Ease
+      each((c, base, keys, k) => { const w = view(c, keys); w.setEase(k, 'i', 0, 100 / 3); w.setEase(k, 'o', 0, 100 / 3); });
     });
   }
 
