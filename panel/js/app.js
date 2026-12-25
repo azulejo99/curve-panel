@@ -237,8 +237,10 @@
     el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
     // While rotating it sits still in the corner farthest from the pair, so it never covers what is turning
     if (drag.type === 'rotate') { el.style.transform = 'translate(' + (drag.mx > (AXIS + W) / 2 ? AXIS + 10 : W - el.offsetWidth - 10) + 'px,' + (drag.my > (RULER + H) / 2 ? RULER + 10 : H - el.offsetHeight - 10) + 'px)'; return; }
-    const x = mouse.x + 18, y = mouse.y - el.offsetHeight - 14;
-    el.style.transform = 'translate(' + Math.round(x + el.offsetWidth > W - 4 ? mouse.x - el.offsetWidth - 18 : x) + 'px,' + Math.round(C.clamp(y < RULER + 4 ? mouse.y + 20 : y, 0, H - el.offsetHeight)) + 'px)';
+    // Otherwise it waits in the top right corner, and in the bottom right one when the drag comes close to it
+    const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
+    if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
+    el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
   function keyTip(d, dT, split) {
     const c = d.h.curve, key = c.prop.keys[d.h.k], n = Math.round(dT / S.fd), many = count(), rows = [];
