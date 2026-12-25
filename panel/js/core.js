@@ -29,7 +29,8 @@
   function buildCurves(layerId, prop) {
     const uid = layerId + ':' + prop.path.join('.');
     const mk = (dims, name) => ({ id: uid + '/' + dims.join(''), uid, layer: layerId, prop, dims, name, kind: prop.kind });
-    if (prop.kind === 't') return [];
+    if (prop.kind === 'x') return [];
+    if (prop.kind === 't') return [mk([], prop.label)]; // timing only: masks, colours and text have no single number to draw
     if (prop.kind === 's') return [mk([0], prop.label + ' (distance)')];
     if (prop.dims === 1) return [mk([0], prop.label)];
     const all = Array.from({ length: prop.dims }, (_, i) => i), near = (a, b) => Math.abs(a - b) < 1e-4;
@@ -41,7 +42,7 @@
   // View of one curve over a key list: value and easing at any key
   function view(curve, keys) {
     const d = curve.dims[0], dist = curve.kind === 's' ? distances(keys) : null;
-    const val = k => dist ? dist[k] : keys[k].v[d];
+    const timing = curve.kind === 't', val = k => timing ? 0 : dist ? dist[k] : keys[k].v[d];
     const has = (k, side) => side === 'o' ? k < keys.length - 1 : k > 0;
     function seg(k, side) {
       const a = side === 'o' ? k : k - 1;
@@ -49,6 +50,7 @@
     }
     function ease(k, side) {
       const key = keys[k], type = side === 'o' ? key.ot : key.it;
+      if (timing) return { type: type === 'H' ? 'H' : 'L', s: 0, i: 100 / 6 };
       if (type === 'L' && has(k, side)) { const g = seg(k, side); return { type, s: g.dv / g.dt, i: 100 / 6 }; }
       const e = (side === 'o' ? key.eo : key.ei)[d];
       return { type, s: e[0], i: e[1] };
@@ -180,7 +182,7 @@
   function splitKeys(sel, dT, fd) {
     return edit(sel, out => {
       const picked = new Map();
-      sel.forEach((ks, c) => { if (c.kind === 's') return; if (!picked.has(c.uid)) picked.set(c.uid, { prop: c.prop, set: new Set() }); ks.forEach(k => picked.get(c.uid).set.add(k)); });
+      sel.forEach((ks, c) => { if (c.kind !== 'n') return; if (!picked.has(c.uid)) picked.set(c.uid, { prop: c.prop, set: new Set() }); ks.forEach(k => picked.get(c.uid).set.add(k)); });
       picked.forEach(({ prop, set }, uid) => {
         const old = prop.keys, list = [];
         out.get(uid).forEach((key, k) => {
@@ -265,7 +267,7 @@
     const old = curve.prop.keys, kind = curve.prop.kind, n = old.length;
     if (old.some(k => Math.abs(k.t - t) < 1e-3)) return null;
     const keys = cloneKeys(old), k = old.filter(x => x.t < t).length - 1, flat = () => [0, 100 / 3];
-    const near = keys[Math.max(0, k)], fresh = Object.assign(cloneKeys([near])[0], { t, dup: true, mark: true, ei: near.ei.map(flat), eo: near.eo.map(flat) });
+    const near = keys[Math.max(0, k)], fresh = Object.assign(cloneKeys([near])[0], { t, dup: true, mark: true, ins: true, ei: near.ei.map(flat), eo: near.eo.map(flat) });
     const zero = v => v.map(() => 0);
     if (kind === 's') { fresh.sp = true; fresh.si = zero(near.v); fresh.so = zero(near.v); }
     if (k < 0 || k === n - 1) { // beyond the ends: hold the end value, and make sure the end key does not lead away from it
@@ -305,6 +307,7 @@
   // ---------- copy and paste ----------
   const propKey = prop => prop.chain.map(x => x[0]).join('/') + '|' + prop.chain.map(x => x[1]).join('/');
   function copy(sel) {
+    sel = graphable(sel); if (!sel.size) return null;
     const items = [];
     sel.forEach((ks, c) => {
       const w = view(c, c.prop.keys);
@@ -324,6 +327,7 @@
   const sourceFor = (clip, targets, layer) => clip.layers.includes(layer) && targets.every(t => clip.layers.includes(t)) ? layer : clip.layers[targets.indexOf(layer) % clip.layers.length];
 
   function pasteValues(clip, sel, relative) {
+    sel = graphable(sel); if (!sel.size) return null;
     const targets = [...new Set([...sel.keys()].map(c => c.layer))]; let hits = 0;
     const res = edit(sel, out => sel.forEach((ks, c) => {
       const from = sourceFor(clip, targets, c.layer), items = clip.items.filter(x => x.layer === from && x.key === propKey(c.prop));
@@ -337,6 +341,7 @@
     return hits ? res : null;
   }
   function pasteEasing(clip, sel) {
+    sel = graphable(sel);
     const targets = [...new Set([...sel.keys()].map(c => c.layer))]; let n = 0;
     return edit(sel, out => {
       const jobs = [];
@@ -365,11 +370,41 @@
     });
   }
 
+  // ---------- flipping ----------
+  function flipTime(sel) { // plays the selected keyframes backwards, within the same stretch of time
+    let a = Infinity, b = -Infinity; sel.forEach((ks, c) => ks.forEach(k => { const t = c.prop.keys[k].t; a = Math.min(a, t); b = Math.max(b, t); }));
+    if (b - a < 1e-6) return null;
+    return edit(sel, out => {
+      const done = new Set();
+      sel.forEach((ks, c) => ks.forEach(k => {
+        const tag = c.uid + '#' + k; if (done.has(tag)) return; done.add(tag);
+        const old = c.prop.keys, was = old[k], key = out.get(c.uid)[k];
+        key.ot = k > 0 && old[k - 1].ot === 'H' ? 'H' : was.it === 'H' ? 'L' : was.it; key.it = was.ot === 'H' ? 'L' : was.ot;
+        if (!was.v) return;
+        const back = c.kind === 's' ? 1 : -1; // backwards in time means the opposite speed, but distance along a path only ever grows
+        key.ei = was.eo.map(e => [back * e[0], e[1]]); key.eo = was.ei.map(e => [back * e[0], e[1]]);
+        if (c.kind === 's') { const zero = was.v.map(() => 0); key.si = was.so || zero; key.so = was.si || zero; key.sp = true; }
+      }));
+      retime(out, sel, t => a + b - t);
+    });
+  }
+  function flipValues(sel, pivot) { // turns the selected keyframes upside down around their middle, lowest or highest value
+    let clipped = false; sel = new Map([...sel].filter(([c]) => c.kind === 'n')); if (!sel.size) return null;
+    const res = edit(sel, out => sel.forEach((ks, c) => c.dims.forEach(d => {
+      const vs = ks.map(k => c.prop.keys[k].v[d]), lo = Math.min(...vs), hi = Math.max(...vs), p = pivot === 'low' ? lo : pivot === 'high' ? hi : (lo + hi) / 2;
+      ks.forEach(k => {
+        const key = out.get(c.uid)[k], v = 2 * p - key.v[d]; key.v[d] = limit(c.prop, v); if (Math.abs(key.v[d] - v) > 1e-6) clipped = true;
+        key.ei[d][0] *= -1; key.eo[d][0] *= -1;
+      });
+    })));
+    res.clipped = clipped; return res;
+  }
+
   function dragKeys(sel, grab, dT, dV, same) {
     const ref = reference(grab, sel.get(grab)), frac = same || isFlat(ref) ? null : dV / ref;
     return edit(sel, out => {
       sel.forEach((ks, c) => {
-        if (c.kind === 's' || grab.kind === 's') return;
+        if (c.kind !== 'n' || grab.kind !== 'n') return;
         const r = reference(c, ks), move = c === grab || frac === null || isFlat(r) ? dV : frac * r, keys = out.get(c.uid);
         ks.forEach(k => c.dims.forEach(d => { keys[k].v[d] = limit(c.prop, c.prop.keys[k].v[d] + move); }));
       });
@@ -385,7 +420,9 @@
       [['i', 'ei'], ['o', 'eo']].forEach(([side, list]) => { if (v.has(k, side)) { const e = v.ease(k, side); key[list][d] = e.type === 'H' ? [0, 100 / 3] : [e.s, e.i]; } });
     });
   }
+  const graphable = sel => new Map([...sel].filter(([c]) => c.kind !== 't'));
   function setType(sel, type) {
+    sel = graphable(sel);
     return edit(sel, out => {
       const each = fn => sel.forEach((ks, c) => { const base = view(c, c.prop.keys), keys = out.get(c.uid); ks.forEach(k => fn(c, base, keys, k)); });
       if (type === 'linear') return each((c, base, keys, k) => { keys[k].it = 'L'; keys[k].ot = 'L'; });
@@ -410,6 +447,7 @@
   function readField(c, k, field, fd, start) {
     const w = view(c, c.prop.keys);
     if (field === 'keyTime') return (w.keys[k].t + (start || 0)) / fd;
+    if (c.kind === 't') return null;
     if (field === 'keyValue') return w.val(k);
     const side = field[0] === 'l' ? 'i' : 'o';
     if (!w.has(k, side) || w.ease(k, side).type !== 'B') return null;
@@ -424,7 +462,7 @@
         const base = view(c, c.prop.keys), w = view(c, out.get(c.uid));
         ks.forEach(k => {
           if (field === 'keyValue') {
-            if (c.kind !== 's') c.dims.forEach(d => { w.keys[k].v[d] = limit(c.prop, next(c.prop.keys[k].v[d])); });
+            if (c.kind === 'n') c.dims.forEach(d => { w.keys[k].v[d] = limit(c.prop, next(c.prop.keys[k].v[d])); });
             return;
           }
           const cur = readField(c, k, field, fd, start); if (cur === null) return;
@@ -465,7 +503,7 @@
       const E = k.ei.map((_, d) => full(d));
       const rec = { k: k.o + 1, it: k.it, ot: k.ot, ei: E.map(e => e.i), eo: E.map(e => e.o) };
       if (dv) rec.v = k.v;
-      if (k.sp) { rec.si = k.si; rec.so = k.so; }
+      if (k.sp) { rec.si = k.si; rec.so = k.so; rec.fresh = !!k.ins; }
       if (k.dup) op.add.push({ k: k.o + 1, t: k.t, set: rec }); else op.set.push(rec);
     });
     function side(d, s, i) {
@@ -475,6 +513,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

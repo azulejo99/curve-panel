@@ -24,7 +24,9 @@
     if (hi - lo < 1e-9) { const u = Math.max(1, Math.abs(hi) * .1); lo -= u / 2; hi = lo + u; }
     return { a: lo, m: 100 / (hi - lo) };
   };
+  const RAIL = 18, rails = () => shown.filter(c => c.kind === 't'); // timing-only keyframes sit in rows at the bottom of the graph
   const scaleOf = c => {
+    if (c.kind === 't') { const y = H - 12 - RAIL * (rails().length - 1 - rails().indexOf(c)); return { y: () => y, v: () => 0, per: 0 }; }
     const r = range(c), px = (H - RULER) / (V.v1 - V.v0);
     return { y: v => H - ((v - r.a) * r.m - V.v0) * px, v: y => ((H - y) / px + V.v0) / r.m + r.a, per: -1 / (px * r.m) };
   };
@@ -151,12 +153,14 @@
       const w = C.view(c, c.prop.keys), r = range(c), d = v => (v - r.a) * r.m;
       for (let k = 0; k < w.n; k++) {
         if (ks && !ks.includes(k)) continue;
+        if (c.kind === 't') { a = Math.min(a, w.keys[k].t); b = Math.max(b, w.keys[k].t); continue; }
         add(w.keys[k].t, d(w.val(k)));
         ['i', 'o'].forEach(s => { if (w.has(k, s) && w.ease(k, s).type === 'B') { const o = w.offset(k, s); add(w.keys[k].t + o.t, d(w.val(k) + o.v)); } });
       }
     });
     if (a === Infinity) { if (S && S.comp) V = { t0: 0, t1: S.dur, v0: 0, v1: 100 }; dirty = true; return; }
     if (b - a < 1e-6) { const p = 10 * S.fd; a -= p; b += p; }
+    if (lo === Infinity) { lo = 0; hi = 100; }
     if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
     const m = opt.margin / 100, f = m / (1 - 2 * m);
     V = { t0: a - (b - a) * f, t1: b + (b - a) * f, v0: lo - (hi - lo) * f, v1: hi + (hi - lo) * f }; dirty = true;
@@ -185,7 +189,8 @@
     const ticks = []; for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
     g.stroke();
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
-    const sel = selection();
+    const sel = selection(), low = rails().length;
+    if (low) { g.fillStyle = '#222'; g.fillRect(AXIS, H - low * RAIL - 4, W, low * RAIL + 4); }
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
       g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
@@ -240,7 +245,7 @@
   function hitCurve(x, y) { // nearest point on any visible curve, for adding a keyframe
     let best = null, d = 8;
     if (x < AXIS || y < RULER) return null;
-    shown.forEach(c => { const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
+    shown.forEach(c => { if (c.kind === 't') return; const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
     return best;
   }
   cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
@@ -287,7 +292,7 @@
     sendTime(C.clamp(t, 0, S.dur - S.fd));
   }
   window.addEventListener('mousemove', e => {
-    if (!drag) return;
+    if (!drag || drag.type === 'nudge') return;
     if (drag.type === 'field') {
       const d = drag, step = (e.clientX - d.x) - (e.clientY - d.y);
       if (!d.go && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return;
@@ -318,14 +323,14 @@
       const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
       d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
       if (e.altKey) {
-        if ([...d.sel.keys()].every(c => c.kind === 's')) Boot.say('Separate X and Y first to split a Position keyframe.');
+        if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
         preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
       } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
     }
     dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
-    const d = drag; if (!d) return; drag = null;
+    const d = drag; if (!d || d.type === 'nudge') return; drag = null;
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
@@ -344,6 +349,7 @@
   });
   cv.addEventListener('dblclick', e => {
     const p = at(e), h = hitKey(p.x, p.y); if (!h || p.y < RULER || busy) return;
+    if (h.hit.curve.kind === 't') return Boot.say('This keyframe has no single number. Edit its value in After Effects.');
     if (h.hit.curve.kind === 's') return Boot.say('Separate X and Y first to type a Position value.');
     const c = h.hit.curve, key = c.prop.keys[h.hit.k], el = $('pop');
     // Typing a value reaches every keyframe you chose yourself, but never a whole curve picked from the list
@@ -396,7 +402,8 @@
   let clip = null;
   function copy() {
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to copy first.');
-    clip = C.copy(sel); const n = count(); Boot.say(n + (n === 1 ? ' keyframe' : ' keyframes') + ' copied.');
+    const next = C.copy(sel); if (!next) return Boot.say('Mask, colour and text keyframes cannot be copied here yet. Use After Effects for those.');
+    clip = next; const n = next.items.reduce((q, x) => q + x.keys.length, 0); Boot.say(n + (n === 1 ? ' keyframe' : ' keyframes') + ' copied.');
   }
   async function pasteValues() {
     if (busy || settling || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
@@ -420,6 +427,18 @@
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes that should get the easing.');
     write(C.pasteEasing(clip, sel), 'Paste easing', null);
   }
+  function flip(time) {
+    if (busy || settling || drag) return;
+    const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to flip first.');
+    const r = time ? C.flipTime(sel) : C.flipValues(sel, $('pivot').value);
+    if (!r) return Boot.say(time ? 'Select at least two keyframes at different times.' : 'Separate X and Y first to flip Position values.');
+    if (r.clipped) Boot.say('Some values went past what After Effects allows, so they stop at the limit.');
+    let map = null;
+    if (time) { let a = Infinity, b = -Infinity; picked.forEach(l => l.forEach(t => { a = Math.min(a, t); b = Math.max(b, t); })); map = new Map([...picked].map(([id, l]) => [id, l.map(t => a + b - t)])); }
+    write(r, time ? 'Flip time' : 'Flip values', map);
+  }
+  $('flipT').onclick = () => { cv.focus(); flip(true); }; $('flipV').onclick = () => { cv.focus(); flip(false); };
+  $('pivot').value = opt.pivot || 'mid'; $('pivot').onchange = () => { opt.pivot = $('pivot').value; save(); cv.focus(); };
   $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
   function enter(field, text) {
     const x = C.parseEntry(text), sel = selection();
@@ -432,7 +451,7 @@
   C.FIELDS.forEach(f => {
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = NAMES[f]; if (/leftTime|rightTime/.test(f)) l.className = 'gap';
     i.id = 'f_' + f; l.appendChild(i); $('fields').appendChild(l);
-    i.title = 'Drag up or down to change. Alt: tiny steps. Shift: big steps. Click to type.';
+    i.title = 'Drag up or down to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
     // Drag up or right to raise the number, down or left to lower it, like Cinema 4D. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
@@ -442,20 +461,53 @@
       frozen = new Map(shown.map(c => [c.id, range(c)]));
     });
     i.addEventListener('focus', () => i.select());
-    i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { i.dataset.go = 1; i.blur(); cv.focus(); } if (e.key === 'Escape') { i.value = i.dataset.was; i.blur(); } });
-    i.addEventListener('blur', () => { const go = i.dataset.go; delete i.dataset.go; if (go && i.value !== i.dataset.was) enter(f, i.value); else fieldsUI(); });
+    i.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow(f, i, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' ? 1 : .01) : 1)); }
+      if (e.ctrlKey && e.keyCode === 90 && !nudge && i.value === i.dataset.was) { e.preventDefault(); i.blur(); cv.focus(); return history(e.shiftKey); }
+      if (e.key === 'Escape') dropNudge();
+      if (e.key === 'Enter') { i.dataset.go = 1; i.blur(); cv.focus(); } if (e.key === 'Escape') { i.value = i.dataset.was; i.blur(); } });
+    i.addEventListener('blur', () => { if (nudge && nudge.el === i) { delete i.dataset.go; return endNudge(); } const go = i.dataset.go; delete i.dataset.go; if (go && i.value !== i.dataset.was) enter(f, i.value); else fieldsUI(); });
   });
+  function fieldText(f, sel) {
+    const vals = [];
+    sel.forEach((ks, c) => { const keys = keysOf(c), now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (C.isPicked(keys, key, ks)) { const v = C.readField(now, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
+    return !vals.length ? '' : vals.every(v => v === vals[0]) ? vals[0] : 'mixed';
+  }
+  // Arrow keys in a box: the graph follows at once, and a run of presses is written as one undo step
+  let nudge = null;
+  function arrow(f, el, step) {
+    if (!nudge) nudge = { f, el, total: 0, sel: null, typed: el.value !== el.dataset.was ? C.parseEntry(el.value) : null };
+    nudge.total += step; clearTimeout(nudge.timer); showNudge();
+  }
+  function showNudge() {
+    const n = nudge; if (!n) return;
+    if (!n.sel) {
+      if (busy || settling || drag) { n.timer = setTimeout(showNudge, 25); return; }
+      n.sel = selection(); drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, range(c)]));
+    }
+    const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
+    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start);
+    n.el.value = fieldText(n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
+  }
+  async function endNudge() {
+    const n = nudge; if (!n) return; clearTimeout(n.timer);
+    if (!n.sel) { n.timer = setTimeout(endNudge, 25); return; }
+    nudge = null; drag = null; const r = preview; await write(r, 'Set value', timesAfter(r));
+    if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = fieldText(n.f, selection()); n.el.select(); }
+  }
+  function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
   function fieldsUI() {
     const sel = selection(); let spatial = false;
+    sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; });
     C.FIELDS.forEach(f => {
-      const el = $('f_' + f), vals = [];
-      sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; const keys = keysOf(c), live = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (C.isPicked(keys, key, ks)) { const v = C.readField(live, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
+      const el = $('f_' + f), text = fieldText(f, sel);
       if (document.activeElement === el) return;
-      el.disabled = !vals.length || (f === 'keyValue' && spatial && sel.size === 1);
-      el.value = !vals.length ? '' : vals.every(v => v === vals[0]) ? vals[0] : 'mixed'; el.dataset.was = el.value;
+      el.disabled = !text || (f === 'keyValue' && spatial && sel.size === 1);
+      el.value = text; el.dataset.was = text;
     });
     const anyS = shown.some(c => c.kind === 's');
-    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
+    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, colour and text keyframes: only their timing can be changed here.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {
@@ -479,7 +531,7 @@
         const d = on.has(L.id) && S.data.find(x => x.id === L.id); if (!d) return;
         d.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.background = c ? c.color : '#444'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
-          if (cs.length) cs.forEach(c => row(c.name, c)); else row(p.label + ' (no curve)', null);
+          if (cs.length) cs.forEach(c => row(c.name, c)); else row(p.label + ' (not editable here)', null);
         });
       });
     }

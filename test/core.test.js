@@ -133,3 +133,24 @@ test('adding to a joined, curved Position keeps path and timing', () => {
   const k = C.insertKey(c, .8).get(c.uid); near(Math.hypot(...k[1].v), 500, .3); for (let t = 0; t <= 2; t += .05) near(C.valueAt(c, k, t), C.valueAt(c, keys, t), .05);
   const op = C.makeOp(1, c.prop, k); A.ok(op.add[0].set.si && op.set.every(x => x.si && x.so));
 });
+test('flip time plays the curve backwards exactly', () => {
+  const c = mk([key(0, 0, 0, 30, 80), key(1, .6, 40, 50, 30), key(2, 2, 90, -10, 60)]), k = C.flipTime(new Map([[c, [0, 1, 2]]])).get(c.uid);
+  A.deepEqual(k.map(x => +x.t.toFixed(6)), [0, 1.4, 2]); for (let t = 0; t <= 2; t += .05) near(C.valueAt(c, k, t), C.valueAt(c, c.prop.keys, 2 - t), 1e-4);
+  const h = mk([key(0, 0, 1, 0, 16, 'H'), key(1, 1, 2, 0, 16, 'L'), key(2, 2, 3, 0, 16, 'L')]), r = C.flipTime(new Map([[h, [0, 1, 2]]])).get(h.uid); A.equal(r[0].ot, 'L'); A.equal(r[1].ot, 'H');
+  A.equal(C.flipTime(new Map([[c, [1]]])), null);
+});
+test('flip time on a curved joined Position retraces the path', () => {
+  const h = 4 / 3 * (Math.SQRT2 - 1) * 500, keys = [pos(0, 0, [500, 0, 0], 0, 60, { so: [0, h, 0] }), pos(1, 2, [0, 500, 0], 100, 40, { si: [h, 0, 0] })], c = C.buildCurves(78, { path: [1], chain: [], label: 'p', kind: 's', dims: 3, keys })[0];
+  const k = C.flipTime(new Map([[c, [0, 1]]])).get(c.uid), L = C.valueAt(c, keys, 2); for (let t = 0; t <= 2; t += .1) near(C.valueAt(c, k, t), L - C.valueAt(c, keys, 2 - t), 1e-3); A.ok(C.makeOp(1, c.prop, k).set.every(x => x.so && !x.fresh));
+});
+test('flip values around middle, lowest and highest', () => {
+  const c = mk([key(0, 0, 10, 30, 80), key(1, 1, 90, -10, 60)]), S = new Map([[c, [0, 1]]]);
+  for (const [p, q] of [['mid', 50], ['low', 10], ['high', 90]]) { const k = C.flipValues(S, p).get(c.uid); for (let t = 0; t <= 1; t += .1) near(C.valueAt(c, k, t), 2 * q - C.valueAt(c, c.prop.keys, t), 1e-4); }
+  const o = mk([key(0, 0, 0), key(1, 1, 100)], { lo: 0, hi: 100 }); A.equal(C.flipValues(new Map([[o, [0, 1]]]), 'mid').clipped, false); A.equal(C.flipValues(new Map([[o, [0, 1]]]), 'high').clipped, true);
+});
+test('timing-only keyframes move, duplicate, flip and delete, and ignore value edits', () => {
+  const T = (o, t) => ({ o, t, it: 'L', ot: 'L' }), c = C.buildCurves(79, { path: [1], chain: [], label: 'm', kind: 't', dims: 1, keys: [T(0, 0), T(1, 1)] })[0], S = new Map([[c, [0, 1]]]), one = new Map([[c, [1]]]), a = up();
+  A.deepEqual(C.makeOp(1, c.prop, C.dragKeys(one, c, .4, 9).get(c.uid)).move, [{ k: 2, t: 1.4 }]); A.equal(C.makeOp(1, c.prop, C.duplicateKeys(one, c, .4, 0).get(c.uid)).add[0].set, null);
+  A.equal(C.makeOp(1, c.prop, C.flipTime(S).get(c.uid)).move.length, 2); A.deepEqual(C.makeOp(1, c.prop, C.removeKeys(one).get(c.uid)).del, [2]); A.equal(C.copy(S), null); A.equal(C.setType(S, 'smooth').size, 0);
+  const both = new Map([[a, [1]], [c, [1]]]), r = C.dragKeys(both, a, .2, 9); near(r.get(a.uid)[1].v[0], 99); near(r.get(c.uid)[1].t, 1.2); C.dragHandles(both, { curve: a, k: 1, side: 'i' }, 5, 5, 'free', false); C.splitKeys(both, .2, .04); C.flipValues(both, 'mid'); C.setField(both, 'keyValue', { rel: true, x: 3 }, .04); C.setField(both, 'leftTime', { rel: false, x: -5 }, .04);
+});

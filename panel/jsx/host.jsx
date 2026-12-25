@@ -73,6 +73,7 @@ $.global.CurvePanel = (function () {
         var v = p.propertyValueType;
         if (v === PropertyValueType.OneD || v === PropertyValueType.TwoD || v === PropertyValueType.ThreeD) { return "n"; }
         if (v === PropertyValueType.TwoD_SPATIAL || v === PropertyValueType.ThreeD_SPATIAL) { return "s"; }
+        if (v === PropertyValueType.NO_VALUE || v === PropertyValueType.CUSTOM_VALUE) { return "x"; }
         return "t";
     }
     // Position exists twice in After Effects: joined, and split into X/Y/Z. Only one is in use.
@@ -87,7 +88,7 @@ $.global.CurvePanel = (function () {
         var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;
         for (k = 1; k <= p.numKeys; k++) {
             o = { t: p.keyTime(k), it: typeToCode(p.keyInInterpolationType(k)), ot: typeToCode(p.keyOutInterpolationType(k)) };
-            if (kind !== "t") {
+            if (kind === "n" || kind === "s") {
                 o.v = arr(p.keyValue(k));
                 o.ei = eases(p.keyInTemporalEase(k));
                 o.eo = eases(p.keyOutTemporalEase(k));
@@ -176,8 +177,8 @@ $.global.CurvePanel = (function () {
         return p;
     }
     function snapshot(p, k, kind) {
-        var s = { value: p.keyValue(k), it: p.keyInInterpolationType(k), ot: p.keyOutInterpolationType(k),
-                  ei: p.keyInTemporalEase(k), eo: p.keyOutTemporalEase(k) };
+        var s = { value: p.keyValue(k), it: p.keyInInterpolationType(k), ot: p.keyOutInterpolationType(k), ei: null, eo: null };
+        try { s.ei = p.keyInTemporalEase(k); s.eo = p.keyOutTemporalEase(k); } catch (e0) { if (kind !== "t") { throw e0; } }
         try { s.label = p.keyLabel(k); } catch (e) {}
         if (kind === "s") {
             s.sc = p.keySpatialContinuous(k); s.sa = p.keySpatialAutoBezier(k); s.rov = p.keyRoving(k);
@@ -230,14 +231,14 @@ $.global.CurvePanel = (function () {
         for (i = 0; i < moved.length; i++) {
             s = moved[i]; d = s.set; k = p.nearestKeyIndex(s.t);
             if (kind === "s") {
-                if (d && d.si) { s.si = d.si; s.so = d.so; s.sa = false; s.sc = true; s.rov = false; }
+                if (d && d.si) { s.si = d.si; s.so = d.so; if (d.fresh) { s.sa = false; s.sc = true; s.rov = false; } }
                 p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
                 p.setSpatialTangentsAtKey(k, s.si, s.so);
                 if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
                 if (s.sa) { p.setSpatialAutoBezierAtKey(k, true); }
             }
             if (d) { applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo)); }
-            else { applyEase(p, k, s.it, s.ot, s.ei, s.eo); }
+            else { try { applyEase(p, k, s.it, s.ot, s.ei, s.eo); } catch (e4) { if (kind !== "t") { throw e4; } } } // text only knows hold
             if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
         }
         for (i = 0; i < stay.length; i++) {

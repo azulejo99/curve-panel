@@ -21,7 +21,8 @@
     Boot.host = await call('info');
     // Ask for these keys, otherwise After Effects handles them itself
     if (cep.registerKeyEventsInterest) cep.registerKeyEventsInterest(JSON.stringify([
-      { keyCode: 69, altKey: true }, { keyCode: 69 }, { keyCode: 72 }, { keyCode: 83 }, { keyCode: 49 }, { keyCode: 50 }, { keyCode: 46 }, { keyCode: 8 }, { keyCode: 27 }, { keyCode: 67, ctrlKey: true }, { keyCode: 86, ctrlKey: true },
+      { keyCode: 69, altKey: true }, { keyCode: 69 }, { keyCode: 72 }, { keyCode: 83 }, { keyCode: 49 }, { keyCode: 50 }, { keyCode: 46 }, { keyCode: 8 }, { keyCode: 27 }, { keyCode: 38 }, { keyCode: 40 }, { keyCode: 38, shiftKey: true }, { keyCode: 40, shiftKey: true },
+      { keyCode: 38, altKey: true }, { keyCode: 40, altKey: true }, { keyCode: 67, ctrlKey: true }, { keyCode: 86, ctrlKey: true },
       { keyCode: 90, ctrlKey: true }, { keyCode: 90, ctrlKey: true, shiftKey: true }]));
   }
   window.Host = { call, start };
