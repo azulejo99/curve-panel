@@ -60,6 +60,10 @@
     S.data.forEach(L => { called[L.id] = namesOf(L.props); }); learnNames();
     colourCurves();
     const ids = new Set(curves.map(c => c.id));
+    if (aim && aim.whole.every(id => S.data.some(L => L.id === id))) {
+      const a = aim; aim = null; focus = new Set(a.rows.concat(curves.filter(c => a.whole.includes(c.layer) && C.nameMatches(c.name, filter)).map(c => c.id)).filter(id => ids.has(id)));
+      picked = new Map([...focus].map(id => [id, allKeys(id)])); byList = true;
+    }
     focus = new Set([...focus].filter(id => ids.has(id)));
     applyFocus();
     const sig = S.comp + '|' + shown.map(c => c.id).join();
@@ -690,7 +694,8 @@
   $('find').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); setFilter(''); cv.focus(); } if (e.key === 'Enter') cv.focus(); });
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
-  function choose(ids2) { focus = new Set(); return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
+  let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts }
+  function choose(ids2, then) { focus = new Set(); aim = then || null; return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
   // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
   let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
   function selectAll() {
@@ -707,15 +712,19 @@
       closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
     }
     if (r && r.classList.contains('dim')) return;
-    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, kind: r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve]' : r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
     const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
       if (drag !== d) return clearInterval(d.timer);
       const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
     }, 30);
   });
+  const layerOf = id => curves.find(c => c.id === id).layer;
   function band(d) {
     const to = listY(d.y), a = Math.min(d.from, to), b = Math.max(d.from, to); d.hit = [];
-    list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; r.classList.toggle('pick', on); if (on) d.hit.push(r); });
+    list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; if (on) d.hit.push(r); });
+    // While filtering, parameters are what gets selected: a layer's name only counts when none of its own parameters were touched
+    if (d.find) { const own = new Set(d.hit.filter(r => r.dataset.curve).map(r => layerOf(r.dataset.curve))); d.hit = d.hit.filter(r => r.dataset.curve || !own.has(+r.dataset.id)); }
+    list.querySelectorAll('.ly,.pr').forEach(r => r.classList.toggle('pick', d.hit.includes(r)));
     // The box itself, kept inside the visible part of the list
     if (!d.box) { d.box = document.createElement('div'); d.box.className = 'band'; list.append(d.box); }
     const r = list.getBoundingClientRect(), x = v => C.clamp(v - r.left, 0, list.clientWidth), y = v => C.clamp(v, list.scrollTop, list.scrollTop + list.clientHeight), l = x(Math.min(d.x0, d.x)), t = y(a);
@@ -725,6 +734,12 @@
   window.addEventListener('mouseup', () => {
     const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row;
     list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
+    if (d.go && d.find) {
+      if (!d.hit.length) return;
+      const rows = d.hit.filter(x => x.dataset.curve).map(x => x.dataset.curve), whole = d.hit.filter(x => !x.dataset.curve).map(x => +x.dataset.id), got = [...new Set(rows.map(layerOf).concat(whole))], want = { rows: d.ctrl ? [...focus, ...rows] : rows, whole };
+      anchor = got[0]; if (got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
+      return choose(d.ctrl ? [...new Set(ids().concat(got))] : got, want);
+    }
     if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
       if (!d.hit.length) return;
       if (d.kind === '.ly') { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(d.ctrl ? [...new Set(ids().concat(got))] : got); }
