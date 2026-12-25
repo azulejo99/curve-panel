@@ -15,7 +15,7 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #empty{position:absolute;left:0;right:0;top:45%;text-align:center;color:#8a8a8a;pointer-events:none}
 .ly,.pr{display:flex;align-items:center;height:22px;padding:0 6px;gap:6px;white-space:nowrap;cursor:default}
 .ly span,.pr span{overflow:hidden;text-overflow:ellipsis}.ly .n{color:#8a8a8a;width:20px;text-align:right;flex:none}
-.ly:hover,.pr:hover{background:#2a2a2a}.ly.on{background:#31475f;color:#fff}.pr{padding-left:32px}.pr.on{background:#2b3a4a}.pr.dim{color:#777}
+.ly:hover,.pr:hover{background:#2a2a2a}.ly.on{background:#31475f;color:#fff}.pr{padding-left:46px}.pr.on{background:#2b3a4a}.pr.dim{color:#777}
 .sw{width:10px;height:10px;border-radius:2px;flex:none}
 #fields label{display:flex;justify-content:space-between;align-items:center;margin-bottom:5px}#fields input{width:90px}#fields label.gap{margin-top:12px}
 #note{color:#8a8a8a;margin:10px 0;line-height:1.4;white-space:normal}
@@ -26,3 +26,6 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #separate.hint{background:#2b5c96;color:#fff;outline:2px solid #4aa3ff}
 #fields input:not(:disabled):not(:focus){cursor:ns-resize}body.scrub,body.scrub *{cursor:ns-resize!important}
 select{font:inherit;color:inherit;background:#2e2e2e;border:1px solid #111;border-radius:3px;height:24px}
+.ly.pick,.pr.pick{background:#3d5f86;color:#fff}.tw{flex:none;width:14px;margin-right:-4px;text-align:center;font-weight:400;font-size:13px;color:#999}.tw:hover{color:#fff}
+button{display:inline-flex;align-items:center;justify-content:center;gap:5px}svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}svg .f{fill:currentColor;stroke:none}
+#tip{position:absolute;left:0;top:0;z-index:3;pointer-events:none;padding:5px 8px;background:#141414;border:1px solid #4a90e2;border-radius:4px;color:#eee;line-height:1.5;white-space:nowrap}#tip div{display:flex;justify-content:space-between;gap:12px}#tip b{font-weight:600}#tip i{font-style:normal;color:#9a9a9a}

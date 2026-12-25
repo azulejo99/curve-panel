@@ -104,6 +104,7 @@
       if (!p.comp) return;
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? polls % 6 === 0 : p.rev !== S.rev;
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
+      if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; }
       if (moved && !lock) await read(null);
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await read(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
@@ -113,7 +114,7 @@
   }
   // Undo and redo run in order, even when pressed quickly or while an edit is still being written.
   // After Effects sometimes reacts to the same key press itself, so first see whether it already did the job.
-  const pause = ms => new Promise(r => setTimeout(r, ms)), animation = d => JSON.stringify([d.comp, d.data]);
+  const pause = ms => new Promise(r => setTimeout(r, ms)), animation = d => JSON.stringify([d.comp, d.data, d.work]);
   let line = Promise.resolve(), known = '', waiting = 0; // known: the animation as the panel last saw it
   function history(redo, button) { // button: After Effects cannot have seen a click, so no need to check
     const name = redo ? 'REDO' : 'UNDO', idle = !waiting++, editing = busy || !!drag, pressed = known; Boot.note(name + (button ? ' button' : ' key'));
@@ -173,11 +174,35 @@
   function handles(c, w, k, fn) {
     ['i', 'o'].forEach(side => { if (w.has(k, side) && w.ease(k, side).type === 'B') { const o = w.offset(k, side), y = scaleOf(c); fn(side, X(w.keys[k].t + o.t), y.y(w.val(k) + o.v)); } });
   }
+  // The box beside the pointer while dragging: what has changed, and where it is now
+  const signed = x => { const r = +x.toFixed(2); return (r > 0 ? '+' : r < 0 ? '\u2212' : '') + Math.abs(r); }, plain = x => signed(x).replace('+', ''), frames = n => ' frame' + (Math.abs(n) === 1 ? '' : 's');
+  function tipUI() {
+    const el = $('tip'), rows = drag && preview && drag.tip; el.hidden = !rows; if (!rows) return;
+    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
+    const x = mouse.x + 18, y = mouse.y - el.offsetHeight - 14;
+    el.style.transform = 'translate(' + Math.round(x + el.offsetWidth > W - 4 ? mouse.x - el.offsetWidth - 18 : x) + 'px,' + Math.round(C.clamp(y < RULER + 4 ? mouse.y + 20 : y, 0, H - el.offsetHeight)) + 'px)';
+  }
+  function keyTip(d, dT, split) {
+    const c = d.h.curve, key = c.prop.keys[d.h.k], n = Math.round(dT / S.fd), many = count(), rows = [];
+    if (split) return [['Split', '\u00B1' + Math.abs(n) + frames(n)]];
+    rows.push(['Time', signed(n) + frames(n), 'now ' + plain(Math.round((key.t + dT + S.start) / S.fd))]);
+    const to = c.kind === 'n' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - dT) < 1e-4 && (!k.dup || k.mark));
+    if (to) rows.push(['Value', signed(to.v[c.dims[0]] - key.v[c.dims[0]]), 'now ' + plain(to.v[c.dims[0]])]);
+    if (many > 1) rows.push(['Moving', many + ' keyframes']);
+    return rows;
+  }
+  function handleTip(d) {
+    const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
+    return [['Influence', plain(C.view(now, now.prop.keys).ease(k, d.h.side).i) + '%'], ['Time', signed(f('Time')) + ' frames'], ['Value', signed(f('Value'))]];
+  }
   function draw() {
-    dirty = false; const r = devicePixelRatio || 1;
+    dirty = false; tipUI(); const r = devicePixelRatio || 1;
     if (cv.width !== Math.round(W * r) || cv.height !== Math.round(H * r)) { cv.width = Math.round(W * r); cv.height = Math.round(H * r); }
     g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = '#1b1b1b'; g.fillRect(0, 0, W, H); g.font = '11px "Segoe UI",sans-serif'; g.textBaseline = 'middle';
     if (!S || !S.comp) return;
+    // The work area (in and out points) is lighter, everything outside it darker
+    const inOut = (y, h, out, inside) => { const a = C.clamp(X(S.work[0]), AXIS, W), b = C.clamp(X(S.work[1]), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
+    inOut(RULER, H - RULER, '#131313', '#212121');
     const fd = S.fd, off = S.start || 0, fr = Math.max(1, nice((V.t1 - V.t0) / fd * 70 / (W - AXIS)));
     g.lineWidth = 1; g.strokeStyle = '#2a2a2a'; g.beginPath();
     const vs = nice((V.v1 - V.v0) * 45 / (H - RULER)), labels = [];
@@ -210,7 +235,7 @@
     });
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
-    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); g.fillStyle = '#999';
+    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#303030'); g.fillStyle = '#999';
     g.textAlign = 'right'; labels.forEach(([s, y]) => { if (y > RULER + 6) g.fillText(s, AXIS - 6, y); });
     g.textAlign = 'left'; ticks.forEach(([f, x]) => { if (x >= AXIS) { g.fillText(Math.round(f), x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); } });
     const cx = Math.round(X(S.t)) + .5;
@@ -287,7 +312,7 @@
     sendTime(C.clamp(t, 0, S.dur - S.fd));
   }
   window.addEventListener('mousemove', e => {
-    if (!drag || drag.type === 'nudge') return;
+    if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
     if (drag.type === 'field') {
       const d = drag, step = (e.clientX - d.x) - (e.clientY - d.y);
       if (!d.go && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return;
@@ -306,7 +331,7 @@
       const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
       const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
       const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-      preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey, opt.same);
+      preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey, opt.same); d.tip = handleTip(d);
     } else if (d.type === 'key') {
       let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return; d.go = true;
       if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
@@ -321,11 +346,13 @@
         if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
         preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
       } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
+      const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
+      d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
     }
     dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
-    const d = drag; if (!d || d.type === 'nudge') return; drag = null;
+    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null;
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
@@ -376,7 +403,7 @@
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
-    else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); } else picked = new Map(); refresh(); }
+    else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
   // Windows plays an alert when an Alt+letter press is left unhandled
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
@@ -517,6 +544,7 @@
   };
 
   // ---------- layer list ----------
+  const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   function layersUI() {
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
     if (S && S.comp) {
@@ -524,9 +552,9 @@
       S.layers.forEach(L => {
         if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.append(n, s); f.appendChild(r);
-        const d = on.has(L.id) && S.data.find(x => x.id === L.id); if (!d) return;
-        d.props.forEach(p => {
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), open = mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.append(tw, n, s); f.appendChild(r);
+        if (!open) return;
+        mine.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.background = c ? c.color : '#444'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
           if (cs.length) cs.forEach(c => row(c.name, c)); else row(p.label + ' (not editable here)', null);
         });
@@ -534,19 +562,48 @@
     }
     box.appendChild(f); box.scrollTop = top;
   }
-  $('layers').addEventListener('mousedown', async e => {
-    const r = e.target.closest('.ly,.pr'); if (!r || busy) return; e.preventDefault(); cv.focus();
+  // Everything here happens on release, so a press can still turn into a drag over several rows
+  const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
+  function choose(ids2) { focus = new Set(); return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
+  const allKeys = id => curves.find(x => x.id === id).prop.keys.map(k => k.t);
+  list.addEventListener('mousedown', e => {
+    if (e.button || busy || settling || drag || !S || !S.comp || e.clientX > list.getBoundingClientRect().left + list.clientWidth) return;
+    e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr');
+    if (r && e.target.className === 'tw' && e.target.textContent) {
+      const id = +r.dataset.id; if (!ids().includes(id)) { closed.delete(id); anchor = id; const keep = focus; choose(ids().concat(id)).then(() => { focus = keep; accept(S); }); return; }
+      closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
+    }
+    if (r && r.classList.contains('dim')) return;
+    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, kind: r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
+      if (drag !== d) return clearInterval(d.timer);
+      const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
+    }, 30);
+  });
+  function band(d) {
+    const to = listY(d.y), a = Math.min(d.from, to), b = Math.max(d.from, to); d.hit = [];
+    list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; r.classList.toggle('pick', on); if (on) d.hit.push(r); });
+  }
+  window.addEventListener('mousemove', e => { const d = drag; if (!d || d.type !== 'list') return; d.y = e.clientY; if (!d.go && Math.abs(listY(d.y) - d.from) < 5) return; d.go = true; band(d); });
+  window.addEventListener('mouseup', () => {
+    const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); const r = d.row;
+    if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
+      if (!d.hit.length) return;
+      if (d.kind === '.ly') { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(d.ctrl ? [...new Set(ids().concat(got))] : got); }
+      if (!d.ctrl) { focus = new Set(); picked = new Map(); }
+      d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
+    }
+    if (!r) return;
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
-      const id = r.dataset.curve, off = focus.has(id) && (e.ctrlKey || focus.size === 1), c = curves.find(x => x.id === id);
-      if (!e.ctrlKey) { focus = new Set(); picked = new Map(); }
-      if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, c.prop.keys.map(k => k.t)); }
+      const id = r.dataset.curve, off = focus.has(id) && (d.ctrl || focus.size === 1);
+      if (!d.ctrl) { focus = new Set(); picked = new Map(); }
+      if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, allKeys(id)); }
       byList = true; return accept(S);
     }
-    if (!r.dataset.id) return;
     const id = +r.dataset.id; let next = ids();
-    if (e.shiftKey && anchor !== null) { const all = [...document.querySelectorAll('.ly')].map(x => +x.dataset.id), a = all.indexOf(anchor), b = all.indexOf(id); if (a >= 0) next = all.slice(Math.min(a, b), Math.max(a, b) + 1); }
-    else { anchor = id; next = e.ctrlKey ? next.includes(id) ? next.filter(x => x !== id) : next.concat(id) : [id]; }
-    focus = new Set(); if (!lock) await Host.call('select', { ids: next }); read(next);
+    if (d.shift && anchor !== null) { const all = [...document.querySelectorAll('.ly')].map(x => +x.dataset.id), a = all.indexOf(anchor), b = all.indexOf(id); if (a >= 0) next = all.slice(Math.min(a, b), Math.max(a, b) + 1); }
+    else { anchor = id; next = d.ctrl ? next.includes(id) ? next.filter(x => x !== id) : next.concat(id) : [id]; }
+    choose(next);
   });
   async function scanLayers() {
     if (!opt.animated || !S || !S.comp) return; const comp = S.comp, all = S.layers.map(l => l.id);

@@ -218,10 +218,11 @@ $.global.CurvePanel = (function () {
         }
     }
 
+    function workArea(c) { return [c.workAreaStart, c.workAreaStart + c.workAreaDuration]; }
     function poll() {
         var c = getComp();
         if (!c) { return { comp: 0 }; }
-        return { comp: c.id, t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers };
+        return { comp: c.id, t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c) };
     }
     // req.ids: layers to read; null means whatever is selected in After Effects
     function read(req) {
@@ -229,7 +230,7 @@ $.global.CurvePanel = (function () {
         if (!c) { return { comp: 0 }; }
         ids = req.ids || selectedIds(c);
         out = { comp: c.id, name: c.name, fd: c.frameDuration, dur: c.duration, start: c.displayStartTime,
-                t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, layers: [], data: [] };
+                t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c), layers: [], data: [] };
         for (i = 1; i <= c.numLayers; i++) { L = c.layer(i); out.layers.push({ id: L.id, i: i, name: L.name, locked: L.locked }); }
         for (i = 0; i < ids.length; i++) {
             L = layerById(c, ids[i]);

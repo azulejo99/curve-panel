@@ -1,0 +1,22 @@
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), p = require('path'), A = require('assert');
+(async () => {
+  const root = p.join(__dirname, '../panel'), mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
+  const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
+  const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1100, height: 460 }, deviceScaleFactor: 2 }), errs = [];
+  pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) errs.push(m.text()); });
+  pg.setDefaultTimeout(3000); await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') }); await pg.addInitScript(() => { localStorage.opt = '{"live":false}'; }); await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
+  const prop = (l, i) => pg.evaluate(([l, i]) => comp.L[l].kids[0].kids[i].k.map(k => ({ t: +k.t.toFixed(4), v: k.v, it: k.it, ot: k.ot, ei: k.ei.map(e => [e.speed, e.influence]), eo: k.eo.map(e => [e.speed, e.influence]) })), [l, i]);
+  const undo = () => pg.evaluate(() => undo.slice()), wait = () => pg.waitForTimeout(120), ok = m => console.log('ok', m);
+  const out = process.argv[2], shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
+  // toolbar icons, and the box that shows how far a drag has gone
+  for (const id of ['undo', 'redo', 'linear', 'smooth', 'step', 'copy', 'flipT', 'flipV', 'gear', 'side']) { const b = await pg.locator('#' + id).boundingBox(); A.ok(b.width >= 24 && b.height === 24, id); A.equal(await pg.locator('#' + id + ' svg').count(), 1); A.ok(await pg.getAttribute('#' + id, 'title')); A.ok(await pg.getAttribute('#' + id, 'aria-label')); }
+  ok('icons with names and tooltips'); await shot('bar');
+  const box = await pg.locator('#cv').boundingBox(), m = f => .15 + .7 * f, gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, tip = () => pg.locator('#tip').evaluate(e => e.hidden ? '' : [...e.children].map(r => [...r.children].map(x => x.textContent).join(' ')).join(' | '));
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait(); await pg.mouse.click(gx(m(.5)), gy(m(.5))); await pg.waitForTimeout(700); A.equal(await tip(), ''); const n0 = (await undo()).length;
+  await pg.mouse.move(gx(m(.5)), gy(m(.5))); await pg.mouse.down(); await pg.mouse.move(gx(m(.6)), gy(m(.7)), { steps: 5 }); await wait(); const s = await tip(); A.match(s, /^Time \+5 frames now 30 \| Value \+1[78](\.\d+)? now 6[23](\.\d+)?$/); await shot('tip');
+  await pg.mouse.up(); await pg.waitForTimeout(250); A.equal(await tip(), ''); A.equal((await undo()).length, n0 + 1); const r = await prop(0, 2); A.equal(r[1].t, 1.2); A.ok(Math.abs(r[1].v - 63) < .5); ok('box shows time and value while dragging, and goes away');
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.click('#smooth'); await pg.waitForTimeout(250); await pg.mouse.move(gx(m(1)), gy(m(1))); await pg.mouse.down(); await pg.mouse.move(gx(.99), gy(m(1)), { steps: 4 }); await wait(); A.match(await tip(), /Moving 3 keyframes$/);
+  const e = await pg.evaluate(() => { const t = document.getElementById('tip').getBoundingClientRect(), g = document.getElementById('graph').getBoundingClientRect(); return t.left >= g.left && t.right <= g.right && t.top >= g.top && t.bottom <= g.bottom; }); A.ok(e); await pg.keyboard.press('Escape'); await pg.mouse.up(); await wait(); A.equal(await tip(), ''); ok('several keyframes, stays inside the graph, Escape hides it');
+  await pg.keyboard.press('h'); await wait(); await pg.mouse.click(gx(m(0)), gy(m(0))); await wait(); const hx = gx(m(0) + .7 * .6 / 3); await pg.mouse.move(hx, gy(m(0))); await pg.mouse.down(); await pg.mouse.move(hx + 40, gy(m(.2)), { steps: 4 }); await wait(); A.match(await tip(), /^Influence [\d.]+% \| Time \+[\d.]+ frames \| Value \+[\d.]+$/); await shot('tip-handle'); await pg.mouse.up(); ok('handles too');
+  A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();
+})().catch(e => { console.error(e); process.exit(1); });
