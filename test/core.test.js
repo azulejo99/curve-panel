@@ -117,3 +117,19 @@ test('mirroring keeps smooth middle keys smooth and splits peaks by direction', 
   const p = mk([key(0, 0, 0), key(1, 1, 50), key(2, 2, 0)]); w = C.view(p, C.dragHandles(new Map([[p, [0, 1, 2]]]), { curve: p, k: 0, side: 'o' }, 0, 5, 'free', false).get(p.uid));
   A.ok(w.ease(1, 'i').s > 0 && w.ease(1, 'o').s < 0);
 });
+test('adding a keyframe leaves the curve exactly as it was', () => {
+  const c = mk([key(0, 0, 0, 30, 80), key(1, 2, 90, -10, 60)]);
+  for (const t of [.2, 1, 1.72]) { const k = C.insertKey(c, t).get(c.uid); A.equal(k.length, 3); for (let x = 0; x <= 2; x += .05) near(C.valueAt(c, k, x), C.valueAt(c, c.prop.keys, x), 1e-4); }
+  A.equal(C.insertKey(c, 2), null);
+  const op = C.makeOp(1, c.prop, C.insertKey(c, 1).get(c.uid)); A.equal(op.add.length, 1); A.deepEqual(op.set.map(x => x.k), [1, 2]); A.equal(op.move.length + op.del.length, 0);
+});
+test('adding to linear, held and end stretches', () => {
+  const L = mk([key(0, 0, 0, 0, 16, 'L'), key(1, 1, 90, 0, 16, 'L')]); let k = C.insertKey(L, .5).get(L.uid); near(k[1].v[0], 45); A.equal(k[1].it + k[1].ot, 'LL');
+  const H = mk([key(0, 0, 7, 0, 16, 'H'), key(1, 1, 90, 0, 16, 'L')]); k = C.insertKey(H, .5).get(H.uid); near(k[1].v[0], 7); near(C.valueAt(H, k, .9), 7);
+  const e = mk([key(0, 1, 5, 60, 50), key(1, 2, 90, 60, 50)]); k = C.insertKey(e, 3).get(e.uid); near(C.valueAt(e, k, 2.5), 90); near(C.valueAt(e, k, 1.4), C.valueAt(e, e.prop.keys, 1.4)); k = C.insertKey(e, .5).get(e.uid); near(C.valueAt(e, k, .8), 5);
+});
+test('adding to a joined, curved Position keeps path and timing', () => {
+  const h = 4 / 3 * (Math.SQRT2 - 1) * 500, keys = [pos(0, 0, [500, 0, 0], 0, 60, { so: [0, h, 0] }), pos(1, 2, [0, 500, 0], 0, 40, { si: [h, 0, 0] })], c = C.buildCurves(77, { path: [1], chain: [], label: 'p', kind: 's', dims: 3, keys })[0];
+  const k = C.insertKey(c, .8).get(c.uid); near(Math.hypot(...k[1].v), 500, .3); for (let t = 0; t <= 2; t += .05) near(C.valueAt(c, k, t), C.valueAt(c, keys, t), .05);
+  const op = C.makeOp(1, c.prop, k); A.ok(op.add[0].set.si && op.set.every(x => x.si && x.so));
+});

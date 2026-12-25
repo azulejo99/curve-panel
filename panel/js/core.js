@@ -255,6 +255,53 @@
     return out;
   }
 
+  // ---------- adding a keyframe without changing the curve ----------
+  const mix = (a, b, u) => a.map((x, i) => x + (b[i] - x) * u);
+  function cut(P, u) { // splits a Bezier in two (de Casteljau); together they trace exactly the original
+    const [a, b, c, d] = P, ab = mix(a, b, u), bc = mix(b, c, u), cd = mix(c, d, u), l = mix(ab, bc, u), r = mix(bc, cd, u);
+    return { ab, l, m: mix(l, r, u), r, cd };
+  }
+  function insertKey(curve, t) {
+    const old = curve.prop.keys, kind = curve.prop.kind, n = old.length;
+    if (old.some(k => Math.abs(k.t - t) < 1e-3)) return null;
+    const keys = cloneKeys(old), k = old.filter(x => x.t < t).length - 1, flat = () => [0, 100 / 3];
+    const near = keys[Math.max(0, k)], fresh = Object.assign(cloneKeys([near])[0], { t, dup: true, mark: true, ei: near.ei.map(flat), eo: near.eo.map(flat) });
+    const zero = v => v.map(() => 0);
+    if (kind === 's') { fresh.sp = true; fresh.si = zero(near.v); fresh.so = zero(near.v); }
+    if (k < 0 || k === n - 1) { // beyond the ends: hold the end value, and make sure the end key does not lead away from it
+      const first = k < 0, list = first ? near.ei : near.eo; list.forEach((_, d) => { list[d] = flat(); });
+      if (kind === 's') { near.sp = true; near[first ? 'si' : 'so'] = zero(near.v); if (first) near.so = near.so || zero(near.v); else near.si = near.si || zero(near.v); }
+      const type = first ? near.it : near.ot; fresh.it = type === 'H' ? 'L' : type; fresh.ot = type;
+    } else if (old[k].ot === 'H') { fresh.it = 'L'; fresh.ot = 'H'; }
+    else {
+      const a = keys[k], b = keys[k + 1], straight = old[k].ot === 'L' && old[k + 1].it !== 'B', dt0 = t - a.t, dt1 = b.t - t;
+      fresh.it = fresh.ot = straight ? 'L' : 'B';
+      if (!straight) { a.ot = 'B'; if (b.it !== 'H') b.it = 'B'; }
+      a.eo.forEach((_, d) => {
+        const w = view({ dims: [d], kind }, old), z = w.bezier(k), P = [[z[0], z[1]], [z[2], z[3]], [z[4], z[5]], [z[6], z[7]]];
+        let lo = 0, hi = 1; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (cubic(z[0], z[2], z[4], z[6], m) < t) lo = m; else hi = m; }
+        const c = cut(P, (lo + hi) / 2), sp = (p, q) => Math.abs(q[0] - p[0]) > 1e-9 ? (q[1] - p[1]) / (q[0] - p[0]) : 0;
+        if (!straight) {
+          a.eo[d] = [sp(P[0], c.ab), clampInf((c.ab[0] - a.t) / dt0 * 100)]; fresh.ei[d] = [sp(c.l, c.m), clampInf((t - c.l[0]) / dt0 * 100)];
+          fresh.eo[d] = [sp(c.m, c.r), clampInf((c.r[0] - t) / dt1 * 100)]; b.ei[d] = [sp(c.cd, P[3]), clampInf((b.t - c.cd[0]) / dt1 * 100)];
+        }
+        if (kind !== 's') { fresh.v[d] = c.m[1]; return; }
+        // Joined Position: also find the spot on the motion path and split the path there
+        const so = old[k].so || zero(a.v), si = old[k + 1].si || zero(b.v), want = c.m[1] - w.val(k);
+        const Q = [a.v, a.v.map((x, i) => x + so[i]), b.v.map((x, i) => x + si[i]), b.v], pt = u => a.v.map((_, i) => cubic(Q[0][i], Q[1][i], Q[2][i], Q[3][i], u));
+        const total = w.val(k + 1) - w.val(k), line = so.concat(si).every(x => Math.abs(x) < 1e-9);
+        if (line) { fresh.v = mix(a.v, b.v, total ? want / total : 0); return; }
+        const N = 1000; let len = 0, prev = Q[0], u = 1;
+        for (let j = 1; j <= N; j++) { const q = pt(j / N), l = Math.hypot(...q.map((x, i) => x - prev[i])); if (len + l >= want) { u = (j - 1 + (l ? (want - len) / l : 0)) / N; break; } len += l; prev = q; }
+        const s = cut(Q, u), from = (p, q) => p.map((x, i) => x - q[i]);
+        fresh.v = s.m; fresh.si = from(s.l, s.m); fresh.so = from(s.r, s.m); a.so = from(s.ab, a.v); b.si = from(s.cd, b.v);
+        a.si = a.si || zero(a.v); b.so = b.so || zero(b.v); a.sp = b.sp = true;
+      });
+    }
+    keys.splice(k + 1, 0, fresh);
+    return new Map([[curve.uid, keys]]);
+  }
+
   // ---------- copy and paste ----------
   const propKey = prop => prop.chain.map(x => x[0]).join('/') + '|' + prop.chain.map(x => x[1]).join('/');
   function copy(sel) {
@@ -413,11 +460,12 @@
       if (!k.v) { if (k.dup) op.add.push({ k: k.o + 1, t: k.t, set: null }); return; }
       const dv = !near(k.v, old.v), de = k.it !== old.it || k.ot !== old.ot || !near(k.ei, old.ei) || !near(k.eo, old.eo);
       const beside = shape && (moved[i - 1] || moved[i + 1] || (i && keys[i - 1].o !== k.o - 1) || (i < keys.length - 1 && keys[i + 1].o !== k.o + 1));
-      if (!dv && !de && !moved[i] && !beside) return;
+      if (!dv && !de && !moved[i] && !beside && !k.sp) return;
       const full = d => ({ i: side(d, 'i', i), o: side(d, 'o', i) });
       const E = k.ei.map((_, d) => full(d));
       const rec = { k: k.o + 1, it: k.it, ot: k.ot, ei: E.map(e => e.i), eo: E.map(e => e.o) };
       if (dv) rec.v = k.v;
+      if (k.sp) { rec.si = k.si; rec.so = k.so; }
       if (k.dup) op.add.push({ k: k.o + 1, t: k.t, set: rec }); else op.set.push(rec);
     });
     function side(d, s, i) {
@@ -427,6 +475,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

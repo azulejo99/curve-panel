@@ -9,6 +9,13 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const undo = () => pg.evaluate(() => undo.slice()), wait = () => pg.waitForTimeout(120), ok = m => console.log('ok', m);
   const out = process.argv[2], shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
   A.equal(await pg.locator('.pr').count(), 4); ok('layer list shows 4 animated properties');
+  // clicking a property selects all its keyframes; clicking one narrows; double-click edits only that one
+  { const n = () => pg.textContent('#note'), row = t => pg.locator('.pr', { hasText: t }), b0 = await pg.locator('#cv').boundingBox(), px = f => b0.x + 52 + (b0.width - 52) * (.15 + .7 * f), py = f => b0.y + b0.height - (b0.height - 24) * (.15 + .7 * f);
+    await row('Rotation').click(); await wait(); A.match(await n(), /^3 keyframes selected/); await row('Opacity').click({ modifiers: ['Control'] }); A.match(await n(), /^5 keyframes selected/); await row('Opacity').click({ modifiers: ['Control'] }); A.match(await n(), /^3 keyframes/);
+    await wait(); await pg.mouse.click(px(.5), py(.5)); A.match(await n(), /^1 keyframe selected/); await row('Rotation').click(); A.match(await n(), /^Select keyframes/); await row('Rotation').click(); await wait(); A.match(await n(), /^3 keyframes/);
+    await pg.waitForTimeout(500); await pg.mouse.dblclick(px(.5), py(.5)); await pg.fill('#pop', '45.0'); await pg.press('#pop', 'Escape'); A.match(await n(), /^1 keyframe selected/);
+    await pg.waitForTimeout(500); await pg.keyboard.down('Shift'); await pg.mouse.click(px(1), py(1)); await pg.keyboard.up('Shift'); A.match(await n(), /^2 keyframes/); await pg.waitForTimeout(800); await pg.mouse.dblclick(px(1), py(1)); A.match(await n(), /^2 keyframes/); await pg.press('#pop', 'Escape');
+    await row('Rotation').click(); await wait(); ok('clicking a property selects all its keyframes'); }
   // Focus Rotation, smooth the whole curve
   await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.keyboard.press('Alt+e'); await wait();
   let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.equal(r[1].eo[0][0], 0); A.equal(r[1].ei[0][0], 0); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
@@ -60,7 +67,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   // straight up on every property: values move, except joined Position, which explains itself
   for (const [name, i] of [['Rotation', 2], ['Scale', 1], ['Position', 0]]) {
     await pg.evaluate(i => { const p = comp.L[0].kids[0].kids[i], z = [[100, 100, 0], [300, 300, 0]], s = [[50, 50, 100], [90, 90, 100]]; while (p.numKeys) p.removeKey(1); [0, 1].forEach(t => p.setValueAtTime(t, i === 2 ? t * 90 : i === 1 ? s[t] : z[t])); }, i); await pg.waitForTimeout(400);
-    const row = pg.locator('.pr', { hasText: name }); if (!/ on/.test(await row.getAttribute('class'))) await row.click(); await wait(); await pg.keyboard.press('h'); await wait();
+    const row = pg.locator('.pr', { hasText: name }); if (!/ on/.test(await row.getAttribute('class'))) await row.click(); await wait(); await pg.keyboard.press('Escape'); await pg.keyboard.press('h'); await wait();
     const a = await prop(0, i); await pg.mouse.move(gx(m(1)), gy(m(1))); await pg.mouse.down(); await pg.mouse.move(gx(m(1)), gy(m(.5)), { steps: 5 }); await pg.mouse.up(); await wait(); const b = await prop(0, i);
     A.equal(b[1].t, a[1].t); if (i) A.ok([b[1].v].flat()[0] < [a[1].v].flat()[0]); else { A.deepEqual(b, a); A.match(await pg.textContent('#msg'), /Separate X and Y/); await shot('message'); A.ok(await pg.evaluate(() => { const m = document.getElementById('msg'); return m.scrollWidth <= m.clientWidth; })); await pg.click('#msg'); A.equal(await pg.textContent('#msg'), ''); } ok('vertical drag: ' + name);
   }
@@ -72,7 +79,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   A.ok(Math.abs(r[0].eo[0][1] - 70) < 1); A.ok(Math.abs(r[1].ei[0][1] - r[0].eo[0][1]) < 1e-6); ok('dragging one handle mirrors on the other keyframe'); await shot('mirror'); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait();
   // duplicate, split, copy and paste on a fresh rotation curve
   await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [1, 50], [2, 100]].forEach(k => p.setValueAtTime(...k)); comp.time = 0; }); await pg.waitForTimeout(500);
-  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('h'); await wait(); let n0 = (await undo()).length;
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('Escape'); await pg.keyboard.press('h'); await wait(); let n0 = (await undo()).length;
   const dragKey = async (mod, f0, v0, f1) => { await pg.keyboard.down(mod); await pg.mouse.move(gx(m(f0)), gy(m(v0))); await pg.mouse.down(); await pg.mouse.move(gx(m(f1)), gy(m(v0)), { steps: 4 }); await pg.mouse.up(); await pg.keyboard.up(mod); await wait(); };
   await dragKey('Alt', .5, .5, .6); r = await prop(0, 2); A.deepEqual(r.map(k => k.t), [0, .8, 1.2, 2]); A.deepEqual(r.map(k => Math.round(k.v)), [0, 40, 60, 100]); A.equal((await undo()).length, n0 + 1); ok('Alt+drag splits in one undo step');
   await dragKey('Control', .4, .4, .35); r = await prop(0, 2); A.equal(r.length, 6); A.equal(r[1].v, r[2].v); A.ok(r[1].t < r[2].t); ok('Ctrl+drag duplicates every selected key: ' + r.map(k => k.t));
@@ -107,6 +114,11 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     await pg.evaluate(() => app.executeCommand(16)); await pg.waitForTimeout(500); A.equal(await pic(), shots[1]);
     await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); app.executeCommand(16); }); await pg.waitForTimeout(1500); A.equal(await pic(), shots[0]); await pg.evaluate(() => { delete document.hidden; }); }
   ok('graph follows undos made after the keyboard moved to After Effects');
+  // Ctrl+click adds a keyframe on the curve; plain E smooths
+  await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [2, 100]].forEach(k => p.setValueAtTime(...k)); }); await pg.waitForTimeout(500);
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('e'); await pg.waitForTimeout(250); r = await prop(0, 2); A.equal(r[0].ot, 6001); await pg.keyboard.press('h'); n0 = (await undo()).length;
+  await pg.keyboard.down('Control'); await pg.mouse.move(gx(m(.5)), gy(m(.5))); await wait(); A.equal(await pg.evaluate(() => document.getElementById('cv').style.cursor), 'copy'); await pg.mouse.down(); await pg.mouse.up(); await pg.waitForTimeout(250); r = await prop(0, 2); A.equal(r.length, 3); A.equal(r[1].t, 1); A.ok(Math.abs(r[1].v - 50) < 1e-6); A.equal(await pg.inputValue('#f_keyTime'), '25'); A.equal((await undo()).length, n0 + 1);
+  await pg.mouse.move(gx(m(.5)), gy(m(.9))); await pg.mouse.down(); await pg.mouse.up(); await pg.keyboard.up('Control'); await wait(); A.equal((await prop(0, 2)).length, 3); ok('E smooths; Ctrl+click adds a keyframe on the curve only'); await pg.keyboard.press('Escape');
   // separate a smoothed Position: X and Y keep the smoothing
   await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
   await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr', { hasText: 'distance' }).count(), 0);

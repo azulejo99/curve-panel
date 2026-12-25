@@ -230,6 +230,7 @@ $.global.CurvePanel = (function () {
         for (i = 0; i < moved.length; i++) {
             s = moved[i]; d = s.set; k = p.nearestKeyIndex(s.t);
             if (kind === "s") {
+                if (d && d.si) { s.si = d.si; s.so = d.so; s.sa = false; s.sc = true; s.rov = false; }
                 p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
                 p.setSpatialTangentsAtKey(k, s.si, s.so);
                 if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
@@ -240,8 +241,13 @@ $.global.CurvePanel = (function () {
             if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
         }
         for (i = 0; i < stay.length; i++) {
-            d = stay[i].set;
-            applyEase(p, p.nearestKeyIndex(stay[i].t), codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo));
+            d = stay[i].set; k = p.nearestKeyIndex(stay[i].t);
+            if (kind === "s" && d.si) {
+                s = p.keySpatialContinuous(k);
+                p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false); p.setSpatialTangentsAtKey(k, d.si, d.so);
+                if (s) { p.setSpatialContinuousAtKey(k, true); }
+            }
+            applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo));
         }
         // Roving must come last: roving keys cannot be first or last
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }

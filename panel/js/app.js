@@ -10,6 +10,7 @@
   let curves = [], shown = [], focus = new Set(), picked = new Map(); // picked: curve id -> key times
   let preview = null;         // uid -> keys while dragging or writing
   let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false;
+  let byList = false, clicked = null; // byList: the selection came from the layer list, not from choosing keyframes
   let W = 0, H = 0, lock = false, drag = null, busy = false, settling = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
 
   // ---------- geometry ----------
@@ -236,13 +237,25 @@
     shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), on = selIdx(c); w.keys.forEach((key, k) => { const q = Math.hypot(X(key.t) - x, s.y(w.val(k)) - y) - (on.includes(k) ? .5 : 0); if (q < d) { d = q; best = { curve: c, k }; } }); });
     return best && { hit: best, d };
   }
+  function hitCurve(x, y) { // nearest point on any visible curve, for adding a keyframe
+    let best = null, d = 8;
+    if (x < AXIS || y < RULER) return null;
+    shown.forEach(c => { const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
+    return best;
+  }
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
+  function addPoint(hit) {
+    const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
+    if (!r) return Boot.say('There is already a keyframe on that frame.');
+    picked = new Map([[hit.curve.id, [t]]]); byList = false; write(r, 'Add keyframe', picked);
+  }
   const has = h => (picked.get(h.curve.id) || []).some(t => Math.abs(t - h.curve.prop.keys[h.k].t) < 5e-4);
   function pick(h, add) {
     const t = h.curve.prop.keys[h.k].t, on = has(h);
     if (!add) picked = new Map();
     const list = (picked.get(h.curve.id) || []).filter(x => Math.abs(x - t) >= 5e-4);
     if (!(add && on)) list.push(t);
-    picked.set(h.curve.id, list);
+    picked.set(h.curve.id, list); byList = false;
   }
 
   // ---------- mouse ----------
@@ -263,6 +276,7 @@
     } else if (hk) {
       const add = e.shiftKey; if (!has(hk.hit) || add) pick(hk.hit, add);
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, sc: scaleOf(hk.hit.curve), was: add } : null;
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
     if (drag && (drag.type === 'key' || drag.type === 'handle')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, range(c)])); }
     refresh();
@@ -302,18 +316,23 @@
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d) return; drag = null;
     if (d.type === 'box') {
-      if (!d.add) picked = new Map();
+      byList = false; if (!d.add) picked = new Map();
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
       if (x1 - x0 > 3 || y1 - y0 > 3) shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), l = picked.get(c.id) || []; w.keys.forEach((k, i) => { const x = X(k.t), y = s.y(w.val(i)); if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !l.includes(k.t)) l.push(k.t); }); picked.set(c.id, l); });
     }
     if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? d.label : 'Adjust handles', timesAfter(preview));
+    // A plain click on one of several selected keyframes narrows the selection to it
+    if (d.type === 'key' && !d.go && !d.was && count() > 1) { clicked = { picked, byList, at: performance.now() }; pick(d.h, false); }
     frozen = null; refresh();
   });
   cv.addEventListener('dblclick', e => {
     const p = at(e), h = hitKey(p.x, p.y); if (!h || p.y < RULER || busy) return;
     if (h.hit.curve.kind === 's') return Boot.say('Separate X and Y first to type a Position value.');
     const c = h.hit.curve, key = c.prop.keys[h.hit.k], el = $('pop');
-    if (!has(h.hit)) { pick(h.hit, false); refresh(); }
+    // Typing a value reaches every keyframe you chose yourself, but never a whole curve picked from the list
+    if (clicked && performance.now() - clicked.at < 700 && !clicked.byList) { picked = clicked.picked; refresh(); }
+    if (!has(h.hit) || byList) { pick(h.hit, false); refresh(); }
+    if (count() > 1) Boot.say('This changes all ' + count() + ' selected keyframes.');
     el.value = shownNum(C.view(c, c.prop.keys).val(h.hit.k)); el.dataset.was = el.value; el.hidden = false;
     el.style.left = C.clamp(X(key.t) + 8, AXIS, W - 96) + 'px'; el.style.top = C.clamp(scaleOf(c).y(C.view(c, c.prop.keys).val(h.hit.k)) - 32, RULER, H - 28) + 'px'; el.focus(); el.select();
   });
@@ -335,12 +354,15 @@
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
+    if (k === 69) return shape('smooth');
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
     else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; } else picked = new Map(); refresh(); }
   });
-  window.addEventListener('keyup', e => { if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
+  // Windows plays an alert when an Alt+letter press is left unhandled
+  window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
+  window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
   window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });
   window.addEventListener('focus', () => Boot.note('keyboard back in the panel'));
   $('undo').onclick = () => { history(false, true); cv.focus(); }; $('redo').onclick = () => { history(true, true); cv.focus(); };
@@ -439,7 +461,12 @@
   }
   $('layers').addEventListener('mousedown', async e => {
     const r = e.target.closest('.ly,.pr'); if (!r || busy) return; e.preventDefault(); cv.focus();
-    if (r.dataset.curve) { const id = r.dataset.curve; if (e.ctrlKey) { focus.has(id) ? focus.delete(id) : focus.add(id); } else focus = focus.size === 1 && focus.has(id) ? new Set() : new Set([id]); return accept(S); }
+    if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
+      const id = r.dataset.curve, off = focus.has(id) && (e.ctrlKey || focus.size === 1), c = curves.find(x => x.id === id);
+      if (!e.ctrlKey) { focus = new Set(); picked = new Map(); }
+      if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, c.prop.keys.map(k => k.t)); }
+      byList = true; return accept(S);
+    }
     if (!r.dataset.id) return;
     const id = +r.dataset.id; let next = ids();
     if (e.shiftKey && anchor !== null) { const all = [...document.querySelectorAll('.ly')].map(x => +x.dataset.id), a = all.indexOf(anchor), b = all.indexOf(id); if (a >= 0) next = all.slice(Math.min(a, b), Math.max(a, b) + 1); }
