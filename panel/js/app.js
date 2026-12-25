@@ -79,7 +79,7 @@
     if (!ops.length) { preview = null; frozen = null; refresh(); return; }
     preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after); if (pickedAfter) picked = pickedAfter; }
+    try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null;
     try { await read(ids()); } finally { settling = false; } preview = null;
@@ -398,11 +398,12 @@
   let clip = null;
   function copy() {
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to copy first.');
-    const next = C.copy(sel); if (!next) return Boot.say('Mask, colour and text keyframes cannot be copied here yet. Use After Effects for those.');
+    const next = C.copy(sel); if (!next) return Boot.say('Text keyframes cannot be copied here. Use After Effects for those.');
     clip = next; const n = next.items.reduce((q, x) => q + x.keys.length, 0); Boot.say(n + (n === 1 ? ' keyframe' : ' keyframes') + ' copied.');
   }
   async function pasteValues() {
     if (busy || settling || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
+    if (clip.items.every(x => x.kind === 't')) return Boot.say('From masks, paths and colours only the easing can be pasted.');
     const sel = selection();
     if (sel.size) {
       const r = C.pasteValues(clip, sel, opt.pasteRel);
@@ -503,7 +504,7 @@
       el.value = text; el.dataset.was = text;
     });
     const anyS = shown.some(c => c.kind === 's');
-    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, colour and text keyframes: you can change their timing here, and the easing of masks and colours. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
+    $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {

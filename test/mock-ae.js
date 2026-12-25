@@ -7,7 +7,7 @@
   window.PropertyType = en('PROPERTY', 'INDEXED_GROUP', 'NAMED_GROUP');
   window.PropertyValueType = en('NO_VALUE', 'ThreeD_SPATIAL', 'ThreeD', 'TwoD_SPATIAL', 'TwoD', 'OneD', 'COLOR', 'SHAPE', 'CUSTOM_VALUE', 'TEXT_DOCUMENT');
   window.KeyframeEase = class { constructor(s, i) { if (!(i >= .1 && i <= 100) || !isFinite(s)) throw new Error('bad ease ' + s + ' ' + i); this.speed = s; this.influence = i; } };
-  let rev = 1, id = 1, group = null; window.undo = [];
+  let rev = 1, id = 1, group = null; window.undo = []; window.hidden = { SHAPE: 731.25, COLOR: .0375 };
   const need = c => { if (!c) throw new Error('index out of range'); };
   class Prop {
     constructor(name, type, keys, x = {}) { Object.assign(this, { name, matchName: name, propertyType: PropertyType.PROPERTY, propertyValueType: PropertyValueType[type], isSeparationLeader: false, isSeparationFollower: false, hasMin: false, hasMax: false }, x); this.k = []; this.type = type; this.canVaryOverTime = true; this.rest = /3|Three/.test(type) ? [500, 0, 0] : /Two/.test(type) ? [0, 0] : 5; keys.forEach(([t, v]) => this.setValueAtTime(t, v)); }
@@ -27,13 +27,21 @@
     get dimensionsSeparated() { return !!this.sep; }
     set dimensionsSeparated(on) { this.sep = on; this.fol = ['X', 'Y', 'Z'].map((n, d) => { const f = new Prop(n + ' Position', 'OneD', this.k.map(k => [k.t, k.v[d]]), { isSeparationFollower: true, separationLeader: this }); f.parentProperty = this.parentProperty; this.parentProperty.kids.push(f); return f; }); rev++; }
     getSeparationFollower(d) { return this.fol[d]; }
-    valueAtTime(t) { if (!this.k.length) return this.rest; let v = this.k[0].v; this.k.forEach(x => { if (x.t <= t + 1e-6) v = x.v; }); return v; }
+    keyTemporalAutoBezier() { return false; }
+    valueAtTime(t) { if (!this.k.length) return this.rest;
+      const n = this.k.findIndex(x => x.t > t) - 1; // masks and colours really ease here, with speed in a hidden unit (window.hidden)
+      if (['SHAPE', 'COLOR'].includes(this.type) && n >= 0 && this.k[n].ot !== K.HOLD) {
+        const a = this.k[n], b = this.k[n + 1], D = b.t - a.t, U = window.hidden[this.type], o = a.ot === K.BEZIER ? [a.eo[0].speed / U, a.eo[0].influence / 100] : [1 / D, 1 / 6], i = b.it === K.BEZIER ? [b.ei[0].speed / U, b.ei[0].influence / 100] : [1 / D, 1 / 6];
+        const X = [0, o[1] * D, D - i[1] * D, D], Y = [0, o[0] * o[1] * D, 1 - i[0] * i[1] * D, 1], f = (P, u) => (1 - u) ** 3 * P[0] + 3 * (1 - u) ** 2 * u * P[1] + 3 * (1 - u) * u * u * P[2] + u ** 3 * P[3];
+        let lo = 0, hi = 1; for (let q = 0; q < 60; q++) { const m = (lo + hi) / 2; f(X, m) < t - a.t ? lo = m : hi = m; } const y = f(Y, lo), mix = (p, q) => Array.isArray(p) ? p.map((x, j) => mix(x, q[j])) : p && p.vertices ? { vertices: mix(p.vertices, q.vertices), inTangents: mix(p.inTangents, q.inTangents), outTangents: mix(p.outTangents, q.outTangents) } : p + (q - p) * y;
+        return mix(a.v, b.v);
+      } let v = this.k[0].v; this.k.forEach(x => { if (x.t <= t + 1e-6) v = x.v; }); return v; }
     nearestKeyIndex(t) { let b = 0; this.k.forEach((x, i) => { if (Math.abs(x.t - t) < Math.abs(this.k[b].t - t)) b = i; }); return b + 1; }
     removeKey(k) { this.g(k); this.k.splice(k - 1, 1); rev++; }
     setValueAtTime(t, v) { const o = this.k.find(x => Math.abs(x.t - t) < 1e-4); if (o) o.v = v; else { const z = Array.isArray(v) ? v.map(() => 0) : [0]; this.k.push({ t, v, it: K.LINEAR, ot: K.LINEAR, ei: this.e(), eo: this.e(), si: z, so: z }); this.k.sort((a, b) => a.t - b.t); } rev++; }
     setValueAtKey(k, v) { this.g(k).v = v; rev++; }
     setInterpolationTypeAtKey(k, a, b) { if (!this.isInterpolationTypeValid(a) || !this.isInterpolationTypeValid(b)) throw new Error('type not allowed'); Object.assign(this.g(k), { it: a, ot: b }); rev++; }
-    setTemporalEaseAtKey(k, a, b) { if (a.length !== this.n || b.length !== this.n) throw new Error('wrong ease count'); Object.assign(this.g(k), { ei: a, eo: b, it: K.BEZIER, ot: K.BEZIER }); rev++; }
+    setTemporalEaseAtKey(k, a, b) { if (a.length !== this.n || b.length !== this.n) throw new Error('wrong ease count'); if (['SHAPE', 'COLOR'].includes(this.type) && [...a, ...b].some(e => e.speed < 0)) throw new Error('negative speed'); Object.assign(this.g(k), { ei: a, eo: b, it: K.BEZIER, ot: K.BEZIER }); rev++; }
   }
   class Group { constructor(name, kids) { this.name = this.matchName = name; this.propertyType = PropertyType.NAMED_GROUP; this.kids = kids; kids.forEach(c => { c.parentProperty = this; }); } get propertyIndex() { return this.parentProperty ? this.parentProperty.kids.indexOf(this) + 1 : 1; } get numProperties() { return this.kids.length; } property(i) { return this.kids[i - 1]; } }
   class Layer extends Group { constructor(name, kids) { super(name, kids); this.id = id++; this.selected = false; this.locked = false; this.threeDLayer = false; } }

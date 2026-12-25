@@ -84,6 +84,95 @@ $.global.CurvePanel = (function () {
         } catch (e) {}
         return false;
     }
+    // Masks, paths and colours: After Effects gives their speed in units of its own. The panel counts in keyframe steps
+    // per second instead, so the exchange rate is measured from how far the property has really travelled at some moment.
+    function numbers(v) {
+        var o = [], g, i;
+        if (v && v.vertices) {
+            g = [v.vertices, v.inTangents, v.outTangents];
+            for (i = 0; i < g.length; i++) { for (var j = 0; j < g[i].length; j++) { o.push(g[i][j][0], g[i][j][1]); } }
+            return o;
+        }
+        return arr(v);
+    }
+    function travelled(p, k, t) { // 0 at key k, 1 at key k + 1; null when it cannot be told
+        var a = numbers(p.keyValue(k)), b = numbers(p.keyValue(k + 1)), v = numbers(p.valueAtTime(t, true)), i, up = 0, all = 0;
+        if (a.length !== b.length || v.length !== a.length) { return null; }
+        for (i = 0; i < a.length; i++) { up += (v[i] - a[i]) * (b[i] - a[i]); all += (b[i] - a[i]) * (b[i] - a[i]); }
+        return all > 1e-12 ? up / all : null;
+    }
+    function isB(t) { return t === KeyframeInterpolationType.BEZIER; }
+    // After Effects speed units per keyframe step, read from the easing already there. Changes nothing.
+    function unitNow(p, k) {
+        var a = p.keyOutTemporalEase(k)[0], b = p.keyInTemporalEase(k + 1)[0], ab = isB(p.keyOutInterpolationType(k)), bb = isB(p.keyInInterpolationType(k + 1));
+        var t0 = p.keyTime(k), dt = p.keyTime(k + 1) - t0, io = ab ? a.influence / 100 : 1 / 6, ii = bb ? b.influence / 100 : 1 / 6;
+        var so = ab ? a.speed : 0, si = bb ? b.speed : 0, best = null, u, w1, w2, c, i, x, rest;
+        if (!so && !si) { return null; }
+        for (i = 0; i < 2; i++) {
+            u = i ? 0.75 : 0.25; w1 = 3 * (1 - u) * (1 - u) * u; w2 = 3 * (1 - u) * u * u;
+            c = dt * (w1 * io * so - w2 * ii * si);
+            if (!best || Math.abs(c) > Math.abs(best.c)) { best = { u: u, w1: w1, w2: w2, c: c }; }
+        }
+        x = travelled(p, k, t0 + dt * (best.w1 * io + best.w2 * (1 - ii) + best.u * best.u * best.u));
+        if (x === null) { return null; }
+        rest = best.w2 + best.u * best.u * best.u + (ab ? 0 : best.w1 * io) - (bb ? 0 : best.w2 * ii);
+        c = best.c / (x - rest);
+        return isFinite(c) && c > 0 ? c : null;
+    }
+    // The same, for a stretch that has no speed yet: try one, look, and put everything back
+    function unitTry(p, k) {
+        var a = snapshot(p, k, "t"), b = snapshot(p, k + 1, "t"), B = KeyframeInterpolationType.BEZIER, dt = p.keyTime(k + 1) - p.keyTime(k), sp = 1, unit = null, i, x, third = 100 / 3;
+        a.auto = p.keyTemporalAutoBezier(k); b.auto = p.keyTemporalAutoBezier(k + 1);
+        try {
+            for (i = 0; i < 8; i++) {
+                applyEase(p, k, B, B, [new KeyframeEase(0, third)], [new KeyframeEase(sp, third)]);
+                applyEase(p, k + 1, B, B, [new KeyframeEase(0, third)], [new KeyframeEase(0, third)]);
+                x = travelled(p, k, p.keyTime(k) + dt / 3);
+                if (x === null) { break; }
+                x -= 7 / 27; // where it would be with no speed at all
+                if (x < 0.001) { sp *= 100; continue; }
+                x = 4 / 27 * sp * dt / x;
+                if (unit !== null && Math.abs(x / unit - 1) < 0.001) { unit = x; break; }
+                unit = x; sp = unit / dt; // look again at an ordinary speed, for precision
+            }
+        } finally {
+            applyEase(p, k, a.it, a.ot, a.ei, a.eo); applyEase(p, k + 1, b.it, b.ot, b.ei, b.eo);
+            try { if (a.auto) { p.setTemporalAutoBezierAtKey(k, true); } if (b.auto) { p.setTemporalAutoBezierAtKey(k + 1, true); } } catch (e) {}
+        }
+        return unit !== null && isFinite(unit) && unit > 0 ? unit : null;
+    }
+    function toSteps(p, keys) { // speeds as read, in After Effects units, become keyframe steps per second
+        var k, u, a, b;
+        for (k = 0; k < keys.length; k++) {
+            a = keys[k]; b = keys[k + 1];
+            if (!k) { a.ei[0][0] = 0; }
+            if (!b) { a.eo[0][0] = 0; break; }
+            if (a.ot !== "B") { a.eo[0][0] = 0; }
+            if (b.it !== "B") { b.ei[0][0] = 0; }
+            if (!a.eo[0][0] && !b.ei[0][0]) { continue; }
+            u = null; try { u = a.ot === "H" ? null : unitNow(p, k + 1); } catch (e) {}
+            if (u === null) { u = Math.max(a.eo[0][0], b.ei[0][0]) * (b.t - a.t); } // cannot be told: show the average speed
+            a.eo[0][0] /= u; b.ei[0][0] /= u;
+        }
+    }
+    // Turns the panel's speeds into After Effects ones for every listed key, once all keys are in place
+    function fromSteps(p, list) {
+        var units = {}, k, i, n = p.numKeys;
+        function rate(k) {
+            if (units[k] === undefined) {
+                units[k] = null; try { units[k] = unitTry(p, k); } catch (e) { calib.push("error " + e.message); }
+                calib.push(units[k] === null ? "none" : units[k].toPrecision(6));
+                if (units[k] === null) { angles = false; }
+            }
+            return units[k] || 0;
+        }
+        for (i = 0; i < list.length; i++) {
+            k = list[i].k;
+            if (list[i].it === "B" && list[i].ei[0][0] && k > 1) { list[i].ei = [[list[i].ei[0][0] * rate(k - 1), list[i].ei[0][1]]]; }
+            if (list[i].ot === "B" && list[i].eo[0][0] && k < n) { list[i].eo = [[list[i].eo[0][0] * rate(k), list[i].eo[0][1]]]; }
+        }
+    }
+    var calib = [], angles = true;
     function readProp(p, path, layer) {
         var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;
         for (k = 1; k <= p.numKeys; k++) {
@@ -100,6 +189,7 @@ $.global.CurvePanel = (function () {
             if (kind === "s") { o.si = arr(p.keyInSpatialTangent(k)); o.so = arr(p.keyOutSpatialTangent(k)); }
             keys.push(o);
         }
+        if (kind === "t" && keys.length && keys[0].ei && keys[keys.length - 1].ei) { toSteps(p, keys); }
         try { if (p.hasMin) { lo = p.minValue; } } catch (e1) {}
         try { if (p.hasMax) { hi = p.maxValue; } } catch (e2) {}
         try { lead = !!p.isSeparationLeader; } catch (e3) {}
@@ -231,6 +321,12 @@ $.global.CurvePanel = (function () {
             d = stay[i].set;
             if (d.v) { p.setValueAtKey(p.nearestKeyIndex(stay[i].t), d.v.length > 1 ? d.v : d.v[0]); }
         }
+        if (kind === "t") {
+            var eased = [];
+            for (i = 0; i < moved.length; i++) { if (moved[i].set) { moved[i].set.k = p.nearestKeyIndex(moved[i].t); eased.push(moved[i].set); } }
+            for (i = 0; i < stay.length; i++) { stay[i].set.k = p.nearestKeyIndex(stay[i].t); eased.push(stay[i].set); }
+            fromSteps(p, eased);
+        }
         for (i = 0; i < moved.length; i++) {
             s = moved[i]; d = s.set; k = p.nearestKeyIndex(s.t);
             if (kind === "s") {
@@ -260,10 +356,11 @@ $.global.CurvePanel = (function () {
         var c = getComp(), i, before = revision();
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
         for (i = 0; i < req.ops.length; i++) { findProp(c, req.ops[i]); } // check everything before changing anything
+        calib = []; angles = true;
         app.beginUndoGroup("Curve Panel: " + req.label);
         try { for (i = 0; i < req.ops.length; i++) { applyOp(c, req.ops[i]); } }
         finally { app.endUndoGroup(); }
-        return { before: before, after: revision() };
+        return { before: before, after: revision(), calib: calib.join(", "), angles: angles };
     }
     // Finds the same property on another layer. Effects can sit in any order and may be renamed.
     function findMatch(L, chain) {

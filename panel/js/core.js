@@ -50,12 +50,9 @@
     }
     function ease(k, side) {
       const key = keys[k], type = side === 'o' ? key.ot : key.it;
-      if (timing) { // After Effects measures speed here in units of its own, so only 'stopped' or 'moving' is known; moving is drawn at the average speed
-        const g = has(k, side) && seg(k, side), run = g ? g.dv / g.dt : 0, list = side === 'o' ? key.eo : key.ei;
-        return type === 'B' && list ? { type, s: isFlat(list[0][0]) ? 0 : run, i: list[0][1] } : { type: type === 'H' ? 'H' : 'L', s: run, i: 100 / 6 };
-      }
+      if (timing && (type !== 'B' || !key.ei)) { const g = has(k, side) && seg(k, side); return { type: type === 'H' ? 'H' : 'L', s: g ? g.dv / g.dt : 0, i: 100 / 6 }; }
       if (type === 'L' && has(k, side)) { const g = seg(k, side); return { type, s: g.dv / g.dt, i: 100 / 6 }; }
-      const e = (side === 'o' ? key.eo : key.ei)[d];
+      const e = (side === 'o' ? key.eo : key.ei)[d || 0];
       return { type, s: e[0], i: e[1] };
     }
     // Handle position as an offset from its keyframe, in seconds and value units
@@ -64,9 +61,9 @@
       return { t: q * x, v: q * x * e.s };
     }
     function setEase(k, side, s, i) {
-      if (curve.kind === 's') s = Math.max(0, s);
+      if (curve.kind !== 'n') s = Math.max(0, s); // travel along a path, or from one shape to the next, never runs backwards
       const list = side === 'o' ? keys[k].eo : keys[k].ei;
-      if (timing) { list.forEach((e, n) => { list[n] = [isFlat(s) ? 0 : e[0], clampInf(i)]; }); return; } // never write a drawn speed back
+      if (timing) list[0] = [s, clampInf(i)];
       curve.dims.forEach(n => { list[n] = [s, clampInf(i)]; });
     }
     function bezier(k) { // segment from key k to k+1, null when it holds
@@ -111,7 +108,6 @@
      mode: 'free' | 'angle' | 'length'; single: move only the grabbed side.
      When both keys of a move are selected, the handle at its far end moves as a mirror image. */
   function dragHandles(sel, grab, dInf, dV, mode, single, same) {
-    if (grab.curve.kind === 't') dV = 0; // these handles only slide sideways
     const gs = view(grab.curve, grab.curve.prop.keys).seg(grab.k, grab.side);
     const frac = same || isFlat(gs.dv) ? null : dV / gs.dv;
     return edit(sel, out => sel.forEach((ks, c) => {
@@ -124,8 +120,7 @@
       };
       ks.forEach(k => {
         const near = bez(k, side), far = !single && bez(k, other) && ks.includes(k - step), pair = near && !single && bez(k, other);
-        if (c.kind === 't' && mode === 'angle') return;
-        if (mode === 'length' || c.kind === 't') {
+        if (mode === 'length') {
           if (near) { const e = base.ease(k, side); w.setEase(k, side, e.s, e.i + dInf); }
           if (pair || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + dInf); }
           return;
@@ -313,7 +308,7 @@
   // ---------- copy and paste ----------
   const propKey = prop => prop.chain.map(x => x[0]).join('/') + '|' + prop.chain.map(x => x[1]).join('/');
   function copy(sel) {
-    sel = graphable(sel); if (!sel.size) return null;
+    sel = easable(sel); if (!sel.size) return null;
     const items = [];
     sel.forEach((ks, c) => {
       const w = view(c, c.prop.keys);
@@ -324,7 +319,7 @@
           return { type: e.type, i: e.i, r: isFlat(g.dv) || e.type === 'H' ? 0 : e.s * g.dt / g.dv };
         };
         const key = c.prop.keys[k];
-        return { t: key.t, v: key.v.slice(), si: key.si, so: key.so, i: side('i'), o: side('o') };
+        return { t: key.t, v: key.v ? key.v.slice() : null, si: key.si, so: key.so, i: side('i'), o: side('o') };
       }) });
     });
     return { items, layers: [...new Set(items.map(x => x.layer))], t0: Math.min(...items.map(x => x.keys[0].t)) };
@@ -336,7 +331,7 @@
     sel = graphable(sel); if (!sel.size) return null;
     const targets = [...new Set([...sel.keys()].map(c => c.layer))]; let hits = 0;
     const res = edit(sel, out => sel.forEach((ks, c) => {
-      const from = sourceFor(clip, targets, c.layer), items = clip.items.filter(x => x.layer === from && x.key === propKey(c.prop));
+      const from = sourceFor(clip, targets, c.layer), items = clip.items.filter(x => x.layer === from && x.kind !== 't' && x.key === propKey(c.prop));
       c.prop.keys[0].v.forEach((_, d) => {
         if (c.kind === 'n' && !c.dims.includes(d)) return;
         const it = items.find(x => x.kind === 's' || x.dims.includes(d)); if (!it) return; hits++;
@@ -347,7 +342,7 @@
     return hits ? res : null;
   }
   function pasteEasing(clip, sel) {
-    sel = graphable(sel);
+    sel = easable(sel);
     const targets = [...new Set([...sel.keys()].map(c => c.layer))]; let n = 0;
     return edit(sel, out => {
       const jobs = [];
@@ -372,7 +367,7 @@
   function pasteNew(clip, layers) {
     return layers.map(layer => {
       const from = sourceFor(clip, layers, layer);
-      return { layer, items: clip.items.filter(x => x.layer === from).map(x => ({ chain: x.chain, dims: x.kind === 's' ? null : x.dims, keys: x.keys.map(k => ({ dt: k.t - clip.t0, v: k.v, si: k.si || null, so: k.so || null })) })) };
+      return { layer, items: clip.items.filter(x => x.layer === from && x.kind !== 't').map(x => ({ chain: x.chain, dims: x.kind === 's' ? null : x.dims, keys: x.keys.map(k => ({ dt: k.t - clip.t0, v: k.v, si: k.si || null, so: k.so || null })) })) };
     });
   }
 
@@ -454,7 +449,7 @@
   function readField(c, k, field, fd, start) {
     const w = view(c, c.prop.keys);
     if (field === 'keyTime') return (w.keys[k].t + (start || 0)) / fd;
-    if (c.kind === 't' && /Value/.test(field)) return null;
+    if (c.kind === 't' && (field === 'keyValue' || !c.prop.keys[k].ei)) return field === 'keyTime' ? (w.keys[k].t + (start || 0)) / fd : null;
     if (field === 'keyValue') return w.val(k);
     const side = field[0] === 'l' ? 'i' : 'o';
     if (!w.has(k, side) || w.ease(k, side).type !== 'B') return null;
@@ -503,7 +498,8 @@
       const old = prop.keys[k.o];
       if (moved[i] && !k.dup) op.move.push({ k: k.o + 1, t: k.t });
       if (!k.v) { // no number to write, only easing
-        const rec = k.ei && (k.it !== old.it || k.ot !== old.ot || !near(k.ei, old.ei) || !near(k.eo, old.eo)) ? { k: k.o + 1, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo } : null;
+        const next = moved[i] || moved[i - 1] || moved[i + 1] || op.del.length, angled = k.ei && ((k.it === 'B' && k.ei[0][0]) || (k.ot === 'B' && k.eo[0][0]));
+        const rec = k.ei && (k.it !== old.it || k.ot !== old.ot || !near(k.ei, old.ei) || !near(k.eo, old.eo) || (next && angled)) ? { k: k.o + 1, it: k.it, ot: k.ot, ei: [side(0, 'i', i)], eo: [side(0, 'o', i)] } : null;
         if (k.dup) op.add.push({ k: k.o + 1, t: k.t, set: rec }); else if (rec) op.set.push(rec);
         return;
       }
@@ -519,7 +515,7 @@
     });
     function side(d, s, i) {
       const e = view({ dims: [d], kind: prop.kind }, keys).ease(i, s);
-      return [prop.kind === 's' ? Math.max(0, e.s) : e.s, clampInf(e.i)];
+      return [prop.kind !== 'n' ? Math.max(0, e.s) : e.s, clampInf(e.i)];
     }
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
