@@ -202,6 +202,54 @@
     });
   }
 
+  // ---------- separating Position ----------
+  const cubic = (a, b, c, d, u) => { const m = 1 - u; return m * m * m * a + 3 * m * m * u * b + 3 * m * u * u * c + u * u * u * d; };
+  /* Joined Position has one easing along its path. This works out the easing X, Y and Z each need to keep the same motion.
+     On a straight path the result is exact; on a curved path each dimension gets the closest fitting curve. */
+  function separated(prop, dims) {
+    const keys = prop.keys, w = view({ dims: [0], kind: 's' }, keys), n = keys.length;
+    const out = Array.from({ length: dims }, (_, d) => keys.map(k => ({ t: k.t, v: k.v[d], it: k.it, ot: k.ot, ei: [[0, 100 / 3]], eo: [[0, 100 / 3]] })));
+    for (let k = 0; k < n - 1; k++) {
+      const a = keys[k], b = keys[k + 1], g = w.seg(k, 'o'); if (a.ot === 'H') continue;
+      const all = a.v.map((_, i) => i), so = all.map(i => (a.so || [])[i] || 0), si = all.map(i => (b.si || [])[i] || 0), chord = all.map(i => b.v[i] - a.v[i]);
+      const len = v => Math.hypot(...v), unit = v => { const l = len(v); return v.map(x => l > 1e-9 ? x / l : 0); }, dot = (x, y) => x.reduce((q, z, i) => q + z * y[i], 0);
+      const along = v => len(v) < 1e-6 || (len(chord) > 1e-9 && Math.abs(dot(unit(v), unit(chord)) - 1) < 1e-7);
+      const straight = along(so) && along(si.map(x => -x));
+      const from = w.ease(k, 'o'), hold = b.it === 'H', to = hold ? { type: 'L', s: g.dv / g.dt, i: 100 / 6 } : w.ease(k + 1, 'i');
+      const pick = (...vs) => unit(vs.find(v => len(v) > 1e-6) || chord);
+      const u0 = straight ? unit(chord) : pick(so, all.map(i => b.v[i] + si[i] - a.v[i])), u1 = straight ? unit(chord) : pick(si.map(x => -x), all.map(i => b.v[i] - a.v[i] - so[i]));
+      let table = null;
+      if (!straight) { // where the layer really is over time: easing gives distance, distance gives the point on the path
+        const N = 400, pt = u => all.map(i => cubic(a.v[i], a.v[i] + so[i], b.v[i] + si[i], b.v[i], u)), P = [], D = [0];
+        for (let j = 0; j <= N; j++) { P.push(pt(j / N)); if (j) D.push(D[j - 1] + len(P[j].map((x, i) => x - P[j - 1][i]))); }
+        const bz = [0, from.i / 100 * g.dt, g.dt * (1 - to.i / 100), g.dt], by = [0, bz[1] * from.s, g.dv - to.i / 100 * g.dt * to.s, g.dv];
+        table = []; let j = 0;
+        for (let q = 0; q <= 200; q++) {
+          const d = clamp(cubic(...by, q / 200) / (g.dv || 1), 0, 1) * D[N];
+          while (j > 0 && D[j] > d) j--; while (j < N - 1 && D[j + 1] < d) j++;
+          const f = (d - D[j]) / ((D[j + 1] - D[j]) || 1); table.push([cubic(...bz, q / 200), P[j].map((x, i) => x + clamp(f, 0, 1) * (P[j + 1][i] - x))]);
+        }
+      }
+      for (let d = 0; d < dims; d++) {
+        const A = out[d][k], B = out[d][k + 1], s0 = from.s * u0[d], s1 = to.s * u1[d]; let i0 = from.i, i1 = to.i;
+        if (!straight) {
+          const miss = (p, q) => { // squared distance between the true motion and a candidate curve
+            const X = [0, p / 100 * g.dt, g.dt * (1 - q / 100), g.dt], Y = [a.v[d], a.v[d] + X[1] * s0, b.v[d] - q / 100 * g.dt * s1, b.v[d]];
+            let e = 0, j = 0;
+            for (let m = 1; m < 32; m++) { const t = cubic(...X, m / 32); while (j < 199 && table[j + 1][0] < t) j++; const [t0, v0] = table[j], [t1, v1] = table[j + 1], f = clamp((t - t0) / ((t1 - t0) || 1), 0, 1); e += (cubic(...Y, m / 32) - v0[d] - f * (v1[d] - v0[d])) ** 2; }
+            return e;
+          };
+          let best = miss(i0, i1);
+          for (let p = 5; p <= 100; p += 9.5) for (let q = 5; q <= 100; q += 9.5) { const e = miss(p, q); if (e < best) { best = e; i0 = p; i1 = q; } }
+          for (let step = 5; step > .05; step /= 2) for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const p = clampInf(i0 + x * step), q = clampInf(i1 + y * step), e = miss(p, q); if (e < best) { best = e; i0 = p; i1 = q; } }
+        }
+        A.eo = [[s0, clampInf(i0)]]; B.ei = [[s1, clampInf(i1)]];
+        if (!straight) { A.ot = 'B'; if (!hold) B.it = 'B'; }
+      }
+    }
+    return out;
+  }
+
   // ---------- copy and paste ----------
   const propKey = prop => prop.chain.map(x => x[0]).join('/') + '|' + prop.chain.map(x => x[1]).join('/');
   function copy(sel) {
@@ -381,6 +429,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

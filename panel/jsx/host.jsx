@@ -105,7 +105,7 @@ $.global.CurvePanel = (function () {
         }
         var chain = [], q = p;
         while (q && q.parentProperty) { chain.unshift([q.matchName, q.name]); q = q.parentProperty; }
-        return { path: path, chain: chain, name: p.name, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
+        return { path: path, chain: chain, name: p.name, is3d: !!layer.threeDLayer, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
     }
     function walk(g, path, layer, out, anyOnly) {
         for (var i = 1; i <= g.numProperties; i++) {
@@ -315,9 +315,23 @@ $.global.CurvePanel = (function () {
     }
     function pathOf(p) { var out = []; while (p && p.parentProperty) { out.unshift(p.propertyIndex); p = p.parentProperty; } return out; }
     function separate(req) {
-        var c = getComp(), i, p;
+        var c = getComp(), i, j, d, p, f, k, list, key;
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        for (i = 0; i < req.ops.length; i++) { findProp(c, req.ops[i]); }
         app.beginUndoGroup("Curve Panel: Separate dimensions");
-        try { for (i = 0; i < req.ops.length; i++) { p = findProp(c, req.ops[i]); p.dimensionsSeparated = true; } }
+        try {
+            for (i = 0; i < req.ops.length; i++) {
+                p = findProp(c, req.ops[i]); p.dimensionsSeparated = true;
+                for (d = 0; d < req.ops[i].dims.length; d++) { // give X, Y (and Z) the easing the joined Position had
+                    f = p.getSeparationFollower(d); list = req.ops[i].dims[d];
+                    for (j = 0; j < list.length; j++) { f.setValueAtTime(list[j].t, list[j].v); }
+                    for (j = 0; j < list.length; j++) {
+                        key = list[j]; k = f.nearestKeyIndex(key.t);
+                        applyEase(f, k, codeToType(key.it), codeToType(key.ot), toEase(key.ei), toEase(key.eo));
+                    }
+                }
+            }
+        }
         finally { app.endUndoGroup(); }
         return true;
     }

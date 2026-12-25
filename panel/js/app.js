@@ -364,9 +364,12 @@
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {
+    if (busy || drag) return;
     $('separate').classList.remove('hint'); Boot.say('');
-    const list = shown.filter(c => c.kind === 's' && c.prop.lead).map(c => ({ layer: c.layer, path: c.prop.path, name: c.prop.name, n: c.prop.keys.length }));
-    focus = new Set(); try { await Host.call('separate', { ops: list }); } catch (e) { Boot.say(e.message, true); } read(ids());
+    const ops = shown.filter(c => c.kind === 's' && c.prop.lead).map(c => ({ layer: c.layer, path: c.prop.path, name: c.prop.name, n: c.prop.keys.length, dims: C.separated(c.prop, c.prop.is3d ? 3 : 2) }));
+    focus = new Set(); busy = true;
+    try { await Host.call('separate', { comp: S.comp, ops }); } catch (e) { Boot.say(e.message, true); }
+    busy = false; wanted = null; await read(ids());
   };
 
   // ---------- layer list ----------

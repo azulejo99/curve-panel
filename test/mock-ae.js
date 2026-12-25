@@ -21,6 +21,9 @@
     setLabelAtKey() {} setSpatialAutoBezierAtKey() {} setSpatialContinuousAtKey() {} setTemporalAutoBezierAtKey() {} setTemporalContinuousAtKey() {}
     setSpatialTangentsAtKey(k, a, b) { Object.assign(this.g(k), { si: a, so: b }); }
     get propertyIndex() { return this.parentProperty.kids.indexOf(this) + 1; }
+    get dimensionsSeparated() { return !!this.sep; }
+    set dimensionsSeparated(on) { this.sep = on; this.fol = ['X', 'Y', 'Z'].map((n, d) => { const f = new Prop(n + ' Position', 'OneD', this.k.map(k => [k.t, k.v[d]]), { isSeparationFollower: true, separationLeader: this }); f.parentProperty = this.parentProperty; this.parentProperty.kids.push(f); return f; }); rev++; }
+    getSeparationFollower(d) { return this.fol[d]; }
     valueAtTime(t) { if (!this.k.length) return this.rest; let v = this.k[0].v; this.k.forEach(x => { if (x.t <= t + 1e-6) v = x.v; }); return v; }
     nearestKeyIndex(t) { let b = 0; this.k.forEach((x, i) => { if (Math.abs(x.t - t) < Math.abs(this.k[b].t - t)) b = i; }); return b + 1; }
     removeKey(k) { this.g(k); this.k.splice(k - 1, 1); rev++; }

@@ -86,3 +86,18 @@ test('paste values: exact, relative, repeat, other property refused', () => {
   A.deepEqual(v(C.pasteValues(clip, S, false)), [100, 300, 100]); A.deepEqual(v(C.pasteValues(clip, S, true)), [500, 700, 500]);
   const o = mk([key(0, 0, 5)], { chain: [['T', 'T'], ['Q', 'Q']] }); A.equal(C.pasteValues(clip, new Map([[o, [0]]]), false), null);
 });
+const pos = (o, t, v, s, i, x = {}) => Object.assign({ o, t, v, it: 'B', ot: 'B', ei: [[s, i]], eo: [[s, i]], si: [0, 0, 0], so: [0, 0, 0] }, x);
+const track = (list, t) => C.valueAt({ dims: [0], kind: 'n' }, list.map(k => Object.assign({}, k, { v: [k.v] })), t);
+test('separating a straight Position keeps the motion exactly', () => {
+  const keys = [pos(0, 0, [0, 100, 0], 0, 80), pos(1, 1, [300, -300, 0], 200, 40), pos(2, 3, [300, 200, 0], 0, 60)], [x, y] = C.separated({ keys }, 2), c = { dims: [0], kind: 's' }, D = C.distances(keys);
+  for (let t = 0.05; t < 3; t += .1) { const k = t < 1 ? 0 : 1, f = (C.valueAt(c, keys, t) - D[k]) / (D[k + 1] - D[k]); near(track(x, t), keys[k].v[0] + f * (keys[k + 1].v[0] - keys[k].v[0]), 1e-4); near(track(y, t), keys[k].v[1] + f * (keys[k + 1].v[1] - keys[k].v[1]), 1e-4); }
+});
+test('linear and hold stay linear and hold when separated', () => {
+  const keys = [pos(0, 0, [0, 0, 0], 0, 16, { it: 'L', ot: 'L' }), pos(1, 1, [10, 20, 0], 0, 16, { it: 'L', ot: 'H' }), pos(2, 2, [0, 0, 0], 0, 16, { it: 'L', ot: 'L' })], [x, y] = C.separated({ keys }, 2);
+  near(track(x, .5), 5, 1e-4); near(track(y, 1.9), 20); A.equal(x[0].ot, 'L');
+});
+test('separating a curved path stays close to it', () => {
+  const h = 4 / 3 * (Math.SQRT2 - 1) * 500, keys = [pos(0, 0, [500, 0, 0], 0, 60, { so: [0, h, 0] }), pos(1, 2, [0, 500, 0], 0, 60, { si: [h, 0, 0] })], [x, y] = C.separated({ keys }, 2), c = { dims: [0], kind: 's' };
+  let worst = 0; for (let t = 0; t <= 2; t += .02) { const a = C.valueAt(c, keys, t) / 500; worst = Math.max(worst, Math.hypot(track(x, t) - 500 * Math.cos(a), track(y, t) - 500 * Math.sin(a))); }
+  console.log('quarter circle, radius 500: furthest off by ' + worst.toFixed(2) + ' px'); A.ok(worst < 32); // brute force cannot get below about 24 px per axis: one curve per axis cannot trace this exactly
+});

@@ -77,6 +77,10 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   await pg.evaluate(() => { comp.L[2].kids[0].kids.shift(); }); await pg.keyboard.press('Escape'); await pg.click('#pasteV'); await wait(); A.match(await pg.textContent('#msg'), /Skipped.*Rotation/); ok('missing property reported');
   await pg.locator('.ly', { hasText: 'Logo' }).click(); await wait(); await pg.locator('.pr', { hasText: 'Scale' }).click();
   await pg.evaluate(() => { comp.L[0].locked = true; }); await pg.click('#smooth'); await wait(); A.match(await pg.textContent('#msg'), /locked/); ok('locked layer explained');
+  // separate a smoothed Position: X and Y keep the smoothing
+  await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
+  await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr', { hasText: 'distance' }).count(), 0);
+  r = await pg.evaluate(() => comp.L[0].kids[0].kids[0].fol.slice(0, 2).map(f => f.k.map(k => [k.eo[0].speed, Math.round(k.eo[0].influence), k.ot === KeyframeInterpolationType.BEZIER]))); A.deepEqual(r, [[[0, 33, true], [0, 33, true]], [[0, 33, true], [0, 33, true]]]); ok('separating keeps smoothing, one undo step');
   await pg.click('#gear'); await shot('settings');
   const c0 = await pg.evaluate(() => calls); await pg.waitForTimeout(1000); console.log('idle calls/s', await pg.evaluate(() => calls) - c0);
   A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();
