@@ -190,7 +190,6 @@
     }
     const e = (b - a) * .08; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
   }
-  $('zoomSel').onclick = () => { fit(true); ownView = true; cv.focus(); };
   $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
@@ -266,7 +265,7 @@
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
-    drawGrips();
+    drawRings();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#303030'); g.fillStyle = '#999';
@@ -286,22 +285,25 @@
   }, 40);
 
   // ---------- rotating two keyframes ----------
-  // Each selected pair gets a small cross at its middle and a round grip above it
-  function grips() {
+  // Each selected pair gets a faint circle around it, with a small cross at the middle. Drag the circle to turn the pair.
+  let hot = null; // the circle under the mouse
+  function rings() {
     if (drag && drag.type !== 'rotate') return [];
     const sel = drag ? drag.sel : selection(), list = S && S.comp && !busy ? C.pairs(sel) : null;
     return (list || []).map(({ c, ks }) => {
-      const s = scaleOf(c), K = c.prop.keys, w = C.view(c, K), x = (X(K[ks[0]].t) + X(K[ks[1]].t)) / 2, y = (s.y(w.val(ks[0])) + s.y(w.val(ks[1]))) / 2, up = y - RULER > 62 ? -1 : 1;
-      const a = drag && drag.c === c ? drag.shown : 0; return { c, x, y, gx: x - Math.sin(a) * 46 * -up, gy: y + Math.cos(a) * 46 * up };
-    }).filter(q => q.x > AXIS && q.x < W && q.y > RULER && q.y < H);
+      const s = scaleOf(c), K = c.prop.keys, w = C.view(c, K), [x0, x1] = ks.map(k => X(K[k].t)), [y0, y1] = ks.map(k => s.y(w.val(k)));
+      return { c, x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.hypot(x1 - x0, y1 - y0) / 2 + 16 };
+    });
   }
-  function hitGrip(x, y) { let best = null, d = 11; grips().forEach(q => { const r = Math.hypot(q.gx - x, q.gy - y); if (r < d) { d = r; best = { grip: q, d }; } }); return best; }
-  function drawGrips() {
-    grips().forEach(q => {
-      g.strokeStyle = BLUE; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.gx, q.gy); g.stroke(); g.setLineDash([]);
-      g.beginPath(); g.moveTo(q.x - 5, q.y); g.lineTo(q.x + 5, q.y); g.moveTo(q.x, q.y - 5); g.lineTo(q.x, q.y + 5); g.stroke();
-      g.fillStyle = drag ? BLUE : '#1b1b1b'; g.beginPath(); g.arc(q.gx, q.gy, 8, 0, 7); g.fill(); g.stroke();
-      g.strokeStyle = g.fillStyle = drag ? '#fff' : BLUE; g.lineWidth = 1.4; g.beginPath(); g.arc(q.gx, q.gy, 3.8, -.4, 4.4); g.stroke(); g.beginPath(); g.moveTo(q.gx + 5.8, q.gy - 3.4); g.lineTo(q.gx + 5, q.gy + .9); g.lineTo(q.gx + 1.6, q.gy - 1.8); g.fill(); g.lineWidth = 1;
+  function hitRing(x, y) {
+    if (x < AXIS || y < RULER || hitKey(x, y) || hitHandle(x, y)) return null; // keyframes and handles always come first
+    let best = null, d = 7; rings().forEach(q => { const r = Math.abs(Math.hypot(q.x - x, q.y - y) - q.r); if (r < d) { d = r; best = q; } }); return best;
+  }
+  function drawRings() {
+    rings().forEach(q => {
+      const lit = drag ? drag.c === q.c : hot === q.c.id; g.strokeStyle = BLUE;
+      g.globalAlpha = lit ? .95 : .35; g.lineWidth = lit ? 2 : 1.2; g.beginPath(); g.arc(q.x, q.y, q.r, 0, 7); g.stroke();
+      g.globalAlpha = lit ? .95 : .55; g.lineWidth = 1; g.beginPath(); g.moveTo(q.x - 5, q.y); g.lineTo(q.x + 5, q.y); g.moveTo(q.x, q.y - 5); g.lineTo(q.x, q.y + 5); g.stroke(); g.globalAlpha = 1;
     });
   }
   function rotate(d, p) {
@@ -330,7 +332,7 @@
     shown.forEach(c => { if (c.kind === 't') return; const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
     return best;
   }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = hitGrip(p.x, p.y) ? 'grab' : e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), ring = !e.ctrlKey && hitRing(p.x, p.y), id = ring ? ring.c.id : null; if (id !== hot) { hot = id; dirty = true; } cv.style.cursor = ring ? 'grab' : e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -356,9 +358,9 @@
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
     if (y < RULER) { drag = { type: 'time' }; scrub(x); return; }
-    const hk = hitKey(x, y), hh = hitHandle(x, y), hg = hitGrip(x, y);
-    if (hg && !(hk && hk.d < hg.d) && !(hh && hh.d < hg.d)) {
-      const q = hg.grip; drag = { type: 'rotate', c: q.c, x, y, mx: q.x, my: q.y, last: Math.atan2(y - q.y, x - q.x), turn: 0, shown: 0 };
+    const hk = hitKey(x, y), hh = hitHandle(x, y); const q = !e.ctrlKey && hitRing(x, y);
+    if (q) {
+      drag = { type: 'rotate', c: q.c, x, y, mx: q.x, my: q.y, last: Math.atan2(y - q.y, x - q.x), turn: 0, shown: 0 };
     } else if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys), sc = scaleOf(h.curve), o = w.offset(h.k, h.side), key = w.keys[h.k];
       drag = { type: 'handle', h, x, y, sc, w, vx: X(key.t + o.t) - X(key.t), vy: sc.y(w.val(h.k) + o.v) - sc.y(w.val(h.k)), i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
