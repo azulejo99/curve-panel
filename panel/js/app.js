@@ -60,8 +60,9 @@
     S.data.forEach(L => { called[L.id] = namesOf(L.props); }); learnNames();
     colourCurves();
     const ids = new Set(curves.map(c => c.id));
-    if (aim && aim.whole.every(id => S.data.some(L => L.id === id))) {
-      const a = aim; aim = null; focus = new Set(a.rows.concat(curves.filter(c => a.whole.includes(c.layer) && C.nameMatches(c.name, filter)).map(c => c.id)).filter(id => ids.has(id)));
+    if (aim && aim.whole.concat(aim.far.map(x => x[0])).every(id => S.data.some(L => L.id === id))) {
+      const a = aim; aim = null; const far = a.far.map(([id, name, nth]) => curves.filter(c => c.layer === id && c.name === name)[nth - 1]).filter(Boolean);
+      focus = new Set(a.rows.concat(far.map(c => c.id), curves.filter(c => a.whole.includes(c.layer) && C.nameMatches(c.name, filter)).map(c => c.id)).filter(id => ids.has(id)));
       picked = new Map([...focus].map(id => [id, allKeys(id)])); byList = true;
     }
     focus = new Set([...focus].filter(id => ids.has(id)));
@@ -72,7 +73,7 @@
   }
   // What the animated parameters of each layer are called. Selected layers are known already; the filter asks After Effects about the rest.
   let called = {}, learning = false;
-  const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => c.name) : [p.label]; });
+  const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => ({ name: c.name })) : [{ name: p.label, fixed: p.kind === 'x' }]; }); // fixed: not editable here
   async function learnNames() {
     if (learning || !C.hasTerms(filter) || !S || !S.comp) return; learning = true;
     try {
@@ -725,20 +726,29 @@
   };
 
   // ---------- layer list ----------
+  const shut = new Set(); // the same while filtering; every new filter starts with all of them open
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   function layersUI() {
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
     if (S && S.comp) {
-      const on = new Set(ids());
+      const on = new Set(ids()), finding = C.hasTerms(filter);
       S.layers.forEach(L => {
         if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
-        if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n, filter))) return; // nothing in this layer has that name
+        if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), open = mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), found = finding && !mine && called[L.id], open = finding ? (mine || found) && !shut.has(L.id) : mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
         if (!open) return;
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); f.appendChild(q); return q; };
+        const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
+        if (found) { // while filtering, layers that are not selected list their matching parameters too
+          const times = {}; return found.forEach(n => {
+            const nth = times[n.name] = (times[n.name] || 0) + 1; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
+            const q = line(n.name, ' far', opt.colour === 'layer' ? layerColour(L.i) : '#8a8a8a'); q.dataset.name = n.name; q.dataset.nth = nth;
+          });
+        }
         mine.props.forEach(p => {
-          const cs = curves.filter(c => c.prop === p), row = (label, c) => { const q = document.createElement('div'); q.className = 'pr' + (c ? focus.has(c.id) ? ' on' : focus.size ? ' off' : '' : ' dim'); const w = document.createElement('i'); w.className = 'sw'; w.style.color = c ? c.color : '#555'; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (c) q.dataset.curve = c.id; f.appendChild(q); };
-          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) row(c.name, c); }); else if (C.nameMatches(p.label, filter)) row(p.label + ' (not editable here)', null);
+          const cs = curves.filter(c => c.prop === p);
+          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) line(c.name, focus.has(c.id) ? ' on' : focus.size ? ' off' : '', c.color).dataset.curve = c.id; }); else if (C.nameMatches(p.label, filter)) fixed(p.label);
         });
       });
     }
@@ -747,6 +757,7 @@
   // Filter: the search box above the layers
   function setFilter(text) {
     if (C.hasTerms(text) && !C.hasTerms(filter)) { called = {}; if (S && S.data) S.data.forEach(L => { called[L.id] = namesOf(L.props); }); } // start fresh, layers may have changed since
+    if (text !== filter) shut.clear();
     filter = text; if ($('find').value !== text) $('find').value = text; refilter(); }
   let later = 0;
   function refilter() { clearTimeout(later); if (busy || settling || drag || reading) { later = setTimeout(refilter, 40); return; } if (S && S.comp) accept(S); }
@@ -754,7 +765,7 @@
   $('find').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); setFilter(''); cv.focus(); } if (e.key === 'Enter') cv.focus(); });
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
-  let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts }
+  let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
   function choose(ids2, then) { focus = new Set(); aim = then || null; return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
   // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
   let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
@@ -768,22 +779,29 @@
     if (e.button || busy || settling || drag || !S || !S.comp || e.clientX > list.getBoundingClientRect().left + list.clientWidth) return;
     e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr');
     if (r && e.target.className === 'tw' && e.target.textContent) {
-      const id = +r.dataset.id; if (!ids().includes(id)) { closed.delete(id); anchor = id; const keep = focus; choose(ids().concat(id)).then(() => { focus = keep; accept(S); }); return; }
+      const id = +r.dataset.id; if (C.hasTerms(filter)) { shut.has(id) ? shut.delete(id) : shut.add(id); return layersUI(); }
+      if (!ids().includes(id)) { closed.delete(id); anchor = id; const keep = focus; choose(ids().concat(id)).then(() => { focus = keep; accept(S); }); return; }
       closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
     }
     if (r && r.classList.contains('dim')) return;
-    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve]' : r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
     const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
       if (drag !== d) return clearInterval(d.timer);
       const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
     }, 30);
   });
-  const layerOf = id => curves.find(c => c.id === id).layer;
+  // Select the parameters behind these rows; their layers are selected first where needed
+  function reach(rows, add) {
+    const mine = rows.filter(x => x.dataset.curve).map(x => x.dataset.curve), whole = rows.filter(x => x.dataset.id).map(x => +x.dataset.id), far = rows.filter(x => x.dataset.name).map(x => [+x.dataset.layer, x.dataset.name, +x.dataset.nth]);
+    const got = [...new Set(rows.map(x => +(x.dataset.layer || x.dataset.id)))], want = { rows: add ? [...focus, ...mine] : mine, whole, far };
+    anchor = got[0]; if (got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
+    return choose(add ? [...new Set(ids().concat(got))] : got, want);
+  }
   function band(d) {
     const to = listY(d.y), a = Math.min(d.from, to), b = Math.max(d.from, to); d.hit = [];
     list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; if (on) d.hit.push(r); });
     // While filtering, parameters are what gets selected: a layer's name only counts when none of its own parameters were touched
-    if (d.find) { const own = new Set(d.hit.filter(r => r.dataset.curve).map(r => layerOf(r.dataset.curve))); d.hit = d.hit.filter(r => r.dataset.curve || !own.has(+r.dataset.id)); }
+    if (d.find) { const own = new Set(d.hit.filter(r => r.dataset.layer).map(r => r.dataset.layer)); d.hit = d.hit.filter(r => r.dataset.layer || !own.has(r.dataset.id)); }
     list.querySelectorAll('.ly,.pr').forEach(r => r.classList.toggle('pick', d.hit.includes(r)));
     // The box itself, kept inside the visible part of the list
     if (!d.box) { d.box = document.createElement('div'); d.box.className = 'band'; list.append(d.box); }
@@ -796,9 +814,7 @@
     list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
     if (d.go && d.find) {
       if (!d.hit.length) return;
-      const rows = d.hit.filter(x => x.dataset.curve).map(x => x.dataset.curve), whole = d.hit.filter(x => !x.dataset.curve).map(x => +x.dataset.id), got = [...new Set(rows.map(layerOf).concat(whole))], want = { rows: d.ctrl ? [...focus, ...rows] : rows, whole };
-      anchor = got[0]; if (got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
-      return choose(d.ctrl ? [...new Set(ids().concat(got))] : got, want);
+      return reach(d.hit, d.ctrl);
     }
     if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
       if (!d.hit.length) return;
@@ -807,6 +823,7 @@
       d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
     }
     if (!r) { if (!d.ctrl && !d.shift && ids().length) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
+    if (r.dataset.name) return reach([r], d.ctrl);
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
       const id = r.dataset.curve, off = focus.has(id) && (d.ctrl || focus.size === 1);
       if (!d.ctrl) { focus = new Set(); picked = new Map(); }
