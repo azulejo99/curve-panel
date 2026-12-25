@@ -221,3 +221,6 @@ test('value grid gives near-square cells with round numbers', () => {
   for (let px = .003; px < 4000; px *= 1.37) for (const cell of [5, 16, 33, 60, 100, 205]) { const g = C.valueGrid(px, cell), r = g.line * px / cell; A.ok(r > .8 && r < 1.25, px + ' ' + cell + ' ' + r); A.ok(g.label * px >= 26, 'numbers have room'); const n = g.label / g.line, m = n >= 1 ? n : 1 / n; near(m, Math.round(m)); }
   A.equal(C.valueGrid(1, 100).line, 100); A.equal(C.valueGrid(2.6, 40).line, 15); let worst = 0; for (let f = .02; f < 300; f *= 1.3) for (let v = .01; v < 100; v *= 1.7) { const s = C.autoStep(f, v); A.ok(s >= 1 && Number.isInteger(s) && (s * f >= 45)); worst = Math.max(worst, C.valueGrid(v, s * f).err); } A.ok(Math.exp(worst) < 1.25, worst);
 });
+test('in Relative the grid always lands on 100', () => {
+  for (let px = .5; px < 400; px *= 1.21) for (const cell of [6, 20, 45, 70, 110, 205]) { const g = C.valueGrid(px, cell, 100), r = g.line * px / cell, hit = s => { const n = 100 / s; return Math.abs(n - Math.round(n)) < 1e-6 || Math.abs(s / 100 - Math.round(s / 100)) < 1e-6; }; A.ok(hit(g.line) && hit(g.label), px + ' ' + cell + ' ' + JSON.stringify(g)); A.ok(r > .69 && r < 1.45, px + ' ' + cell + ' ' + r); if (px > 1) A.ok(g.label <= 100 || g.line > 100, JSON.stringify([px, cell, g])); }
+});
