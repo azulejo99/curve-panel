@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, animated: false, margin: 15, live: true }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, live: true }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -79,7 +79,7 @@
   }
   const timesAfter = edited => {
     const m = new Map();
-    selection().forEach((ks, c) => m.set(c.id, edited.get(c.uid).filter(k => ks.includes(k.o)).map(k => k.t)));
+    selection().forEach((ks, c) => m.set(c.id, edited.get(c.uid).filter((k, _, all) => C.isPicked(all, k, ks)).map(k => k.t)));
     return m;
   };
   let polls = 0, polling = false;
@@ -163,7 +163,7 @@
     shown.forEach(c => {
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
       keys.forEach((key, k) => {
-        const x = X(key.t), yy = y.y(w.val(k)), on = idx.includes(key.o); if (x < AXIS - 400 || x > W + 400) return;
+        const x = X(key.t), yy = y.y(w.val(k)), on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
         if (on) handles(c, w, k, (side, hx, hy) => {
           g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
           g.fillStyle = '#eee'; g.beginPath(); g.arc(hx, hy, 3.5, 0, 7); g.fill();
@@ -241,8 +241,17 @@
     } else if (d.type === 'key') {
       let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return; d.go = true;
       if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      if (d.h.curve.kind === 's' && !e.altKey && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && !d.told) {
+        d.told = true; $('separate').classList.add('hint');
+        Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
+        if (!opt.side) $('side').click();
+      }
       const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
-      preview = C.dragKeys(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
+      d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
+      if (e.altKey) {
+        if ([...d.sel.keys()].every(c => c.kind === 's')) Boot.say('Separate X and Y first to split a Position keyframe.');
+        preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
+      } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
     }
     dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
   });
@@ -253,7 +262,7 @@
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
       if (x1 - x0 > 3 || y1 - y0 > 3) shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), l = picked.get(c.id) || []; w.keys.forEach((k, i) => { const x = X(k.t), y = s.y(w.val(i)); if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !l.includes(k.t)) l.push(k.t); }); picked.set(c.id, l); });
     }
-    if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? 'Move keyframes' : 'Adjust handles', timesAfter(preview));
+    if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? d.label : 'Adjust handles', timesAfter(preview));
     frozen = null; refresh();
   });
   cv.addEventListener('dblclick', e => {
@@ -278,6 +287,8 @@
     const k = e.keyCode;
     if (e.altKey && k === 69) { e.preventDefault(); return shape('smooth'); }
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
+    if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return copy(); }
+    if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
     if (e.ctrlKey || e.altKey) return;
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
@@ -296,6 +307,34 @@
     write(C.setType(sel, type), type[0].toUpperCase() + type.slice(1), null);
   }
   ['linear', 'smooth', 'step'].forEach(t => { $(t).onclick = () => { shape(t); cv.focus(); }; });
+  let clip = null;
+  function copy() {
+    const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to copy first.');
+    clip = C.copy(sel); const n = count(); Boot.say(n + (n === 1 ? ' keyframe' : ' keyframes') + ' copied.');
+  }
+  async function pasteValues() {
+    if (busy || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
+    const sel = selection();
+    if (sel.size) {
+      const r = C.pasteValues(clip, sel, opt.pasteRel);
+      return r ? write(r, 'Paste values', null) : Boot.say('The selected keyframes belong to a different property. Deselect them to paste new keyframes.');
+    }
+    if (!ids().length) return Boot.say('Select a layer to paste onto.');
+    busy = true; let r = null;
+    try { r = await Host.call('paste', { comp: S.comp, t: S.t, relative: opt.pasteRel, targets: C.pasteNew(clip, ids()) }); }
+    catch (e) { Boot.say(e.message, true); }
+    busy = false; wanted = null; focus = new Set(); await read(ids()); if (!r) return;
+    picked = new Map();
+    r.made.forEach(m => shown.forEach(c => { if (c.uid === m.layer + ':' + m.path.join('.') && (!m.dims || c.dims.some(d => m.dims.includes(d)))) picked.set(c.id, m.times); }));
+    if (r.missed.length) Boot.say('Skipped, no matching property: ' + r.missed.join(', '), true);
+    if (opt.autozoom && !ownView) fit(false); refresh();
+  }
+  function pasteEasing() {
+    if (busy || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
+    const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes that should get the easing.');
+    write(C.pasteEasing(clip, sel), 'Paste easing', null);
+  }
+  $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
   function enter(field, text) {
     const x = C.parseEntry(text), sel = selection();
     if (!x) { Boot.say('Type a number, such as 12, +5 or =-5.'); return refresh(); }
@@ -315,7 +354,7 @@
     const sel = selection(); let spatial = false;
     C.FIELDS.forEach(f => {
       const el = $('f_' + f), vals = [];
-      sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; const keys = keysOf(c), live = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (ks.includes(key.o)) { const v = C.readField(live, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
+      sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; const keys = keysOf(c), live = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (C.isPicked(keys, key, ks)) { const v = C.readField(live, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
       if (document.activeElement === el) return;
       el.disabled = !vals.length || (f === 'keyValue' && spatial && sel.size === 1);
       el.value = !vals.length ? '' : vals.every(v => v === vals[0]) ? vals[0] : 'mixed'; el.dataset.was = el.value;
@@ -325,6 +364,7 @@
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {
+    $('separate').classList.remove('hint'); Boot.say('');
     const list = shown.filter(c => c.kind === 's' && c.prop.lead).map(c => ({ layer: c.layer, path: c.prop.path, name: c.prop.name, n: c.prop.keys.length }));
     focus = new Set(); try { await Host.call('separate', { ops: list }); } catch (e) { Boot.say(e.message, true); } read(ids());
   };
@@ -363,8 +403,8 @@
   }
 
   // ---------- switches ----------
-  function toggles() { ['relative', 'same', 'autozoom', 'side', 'animated'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['relative', 'same', 'autozoom', 'side', 'animated'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
+  function toggles() { ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   $('live').checked = opt.live; $('live').onchange = () => { opt.live = $('live').checked; save(); };

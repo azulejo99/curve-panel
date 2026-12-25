@@ -1,7 +1,7 @@
 const C = require('../panel/js/core.js'), A = require('assert'), test = require('node:test');
 const near = (a, b, e = 1e-6) => A.ok(Math.abs(a - b) < e, `${a} != ${b}`);
 const key = (o, t, v, s = 0, i = 100 / 3, ty = 'B') => ({ o, t, v: [v], it: ty, ot: ty, ei: [[s, i]], eo: [[s, i]] });
-let n = 1; const mk = (keys, x = {}) => C.buildCurves(n++, Object.assign({ path: [1], name: 'p', label: 'p', kind: 'n', dims: 1, keys }, x))[0];
+let n = 1; const mk = (keys, x = {}) => C.buildCurves(n++, Object.assign({ path: [1], chain: [['T', 'T'], ['P', 'P']], name: 'p', label: 'p', kind: 'n', dims: 1, keys }, x))[0];
 const up = () => mk([key(0, 0, 0), key(1, 1, 90)]), down = () => mk([key(0, 0, 100), key(1, 2, 50)]);
 test('easing matches known formula: midpoint of symmetric ease', () => { const c = up(); near(C.valueAt(c, c.prop.keys, .5), 45); });
 test('speed at a key equals the stored speed', () => { const c = mk([key(0, 0, 0, 40, 50), key(1, 1, 90, 10, 70)]); near(C.valueAt(c, c.prop.keys, 1e-5) / 1e-5, 40, .05); });
@@ -62,4 +62,27 @@ test('smoothing X and Y together smooths both', () => {
   const P = (o, t, v) => ({ o, t, v, it: 'L', ot: 'L', ei: [[0, 16], [0, 16]], eo: [[0, 16], [0, 16]] });
   const cs = C.buildCurves(98, { path: [1], name: 's', label: 's', kind: 'n', dims: 2, keys: [P(0, 0, [0, 0]), P(1, 1, [10, 40])] });
   const k = C.setType(new Map(cs.map(c => [c, [0, 1]])), 'smooth').get(cs[0].uid); cs.forEach(c => near(C.view(c, k).ease(0, 'o').s, 0));
+});
+test('duplicate keeps originals and easing', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 50, 20, 40)]), k = C.duplicateKeys(new Map([[c, [1]]]), c, 1, 0).get(c.uid);
+  A.deepEqual(k.map(x => x.t), [0, 1, 2]); near(k[2].ei[0][1], 40); A.deepEqual(k.map(x => C.isPicked(k, x, [1])), [false, false, true]);
+  const op = C.makeOp(1, c.prop, k); A.equal(op.add.length, 1); A.equal(op.move.length, 0); A.equal(op.del.length, 0);
+  const over = C.duplicateKeys(new Map([[c, [0]]]), c, 1, 0).get(c.uid); A.deepEqual(over.map(x => x.t), [0, 1]); A.deepEqual(C.makeOp(1, c.prop, over).del, [2]);
+});
+test('split slides along the handle, stays straight between, stops at neighbours', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 50, 80), key(2, 2, 100)]), S = new Map([[c, [1]]]);
+  const k = C.splitKeys(S, .2, .04).get(c.uid); A.deepEqual(k.map(x => +x.t.toFixed(6)), [0, .8, 1.2, 2]); near(k[1].v[0], 34); near(k[2].v[0], 66);
+  near(C.valueAt(c, k, 1), 50); near(C.valueAt(c, k, .9), 42); near(C.view(c, k).ease(1, 'i').s, 80); near(C.view(c, k).ease(2, 'o').s, 80);
+  const far = C.splitKeys(S, -9, .04).get(c.uid); near(far[1].t, .04); near(far[2].t, 1.96); const op = C.makeOp(1, c.prop, k); A.equal(op.move.length, 1); A.equal(op.add.length, 1);
+});
+test('paste easing keeps shape across size and direction, and repeats', () => {
+  const a = mk([key(0, 0, 0, 30, 80), key(1, 1, 90, 0, 60)]), clip = C.copy(new Map([[a, [0, 1]]])), b = mk([key(0, 0, 1000, 0, 16, 'L'), key(1, 2, 500, 0, 16, 'L'), key(2, 4, 700, 0, 16, 'L')]);
+  const k = C.pasteEasing(clip, new Map([[b, [0, 1, 2]]])).get(b.uid);
+  for (const u of [.2, .5, .8]) { const f = C.valueAt(a, a.prop.keys, u) / 90; near((C.valueAt(b, k, u * 2) - 1000) / -500, f, 1e-5); near((C.valueAt(b, k, 2 + u * 2) - 500) / 200, f, 1e-5); }
+  A.deepEqual(k.map(x => x.v[0]), [1000, 500, 700]);
+});
+test('paste values: exact, relative, repeat, other property refused', () => {
+  const a = mk([key(0, 0, 100), key(1, 1, 300)]), clip = C.copy(new Map([[a, [0, 1]]])), b = mk([key(0, 0, 500), key(1, 1, 0), key(2, 2, 0)]), S = new Map([[b, [0, 1, 2]]]), v = r => r.get(b.uid).map(x => x.v[0]);
+  A.deepEqual(v(C.pasteValues(clip, S, false)), [100, 300, 100]); A.deepEqual(v(C.pasteValues(clip, S, true)), [500, 700, 500]);
+  const o = mk([key(0, 0, 5)], { chain: [['T', 'T'], ['Q', 'Q']] }); A.equal(C.pasteValues(clip, new Map([[o, [0]]]), false), null);
 });

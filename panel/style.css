@@ -23,3 +23,4 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #settings{position:absolute;right:6px;top:36px;z-index:5;background:#2a2a2a;border:1px solid #111;padding:12px;box-shadow:0 4px 14px #0008}
 #settings label{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}#settings .chk{justify-content:flex-start}#settings .chk input{height:auto}.row{display:flex;gap:4px}
 #margin{width:60px}
+#separate.hint{background:#2b5c96;color:#fff;outline:2px solid #4aa3ff}

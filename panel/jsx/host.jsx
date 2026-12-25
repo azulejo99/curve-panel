@@ -103,7 +103,9 @@ $.global.CurvePanel = (function () {
         if (p.parentProperty && p.parentProperty.matchName !== "ADBE Transform Group" && path.length > 1) {
             label = p.parentProperty.name + " > " + p.name;
         }
-        return { path: path, name: p.name, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
+        var chain = [], q = p;
+        while (q && q.parentProperty) { chain.unshift([q.matchName, q.name]); q = q.parentProperty; }
+        return { path: path, chain: chain, name: p.name, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
     }
     function walk(g, path, layer, out, anyOnly) {
         for (var i = 1; i <= g.numProperties; i++) {
@@ -207,6 +209,7 @@ $.global.CurvePanel = (function () {
             delete sets[k];
             moved.push(s); kill.push(k);
         }
+        for (i = 0; i < op.add.length; i++) { s = snapshot(p, op.add[i].k, kind); s.t = op.add[i].t; s.set = op.add[i].set; moved.push(s); }
         for (i = 0; i < op.del.length; i++) { kill.push(op.del[i]); delete sets[op.del[i]]; }
         for (k in sets) { if (sets.hasOwnProperty(k)) { stay.push({ t: p.keyTime(Number(k)), set: sets[k] }); } }
 
@@ -249,6 +252,68 @@ $.global.CurvePanel = (function () {
         finally { app.endUndoGroup(); }
         return true;
     }
+    // Finds the same property on another layer. Effects can sit in any order and may be renamed.
+    function findMatch(L, chain) {
+        var g = L, i, j, c, exact, only, many;
+        for (i = 0; i < chain.length; i++) {
+            exact = null; only = null; many = false;
+            for (j = 1; j <= g.numProperties; j++) {
+                c = g.property(j);
+                if (!c || c.matchName !== chain[i][0]) { continue; }
+                if (c.name === chain[i][1] && !exact) { exact = c; }
+                if (only) { many = true; }
+                only = c;
+            }
+            g = exact || (many || / Control$/.test(chain[i][0]) ? null : only);
+            if (!g) { return null; }
+        }
+        return g.propertyType === PropertyType.PROPERTY && !inactive(g) && g.canVaryOverTime ? g : null;
+    }
+    function fitRange(p, v) {
+        try { if (p.hasMin) { v = Math.max(p.minValue, v); } if (p.hasMax) { v = Math.min(p.maxValue, v); } } catch (e) {}
+        return v;
+    }
+    function pasteItem(p, item, t0, relative) {
+        var now = arr(p.valueAtTime(t0, true)), first = item.keys[0].v, plan = [], i, d, k, cur, src, L = KeyframeInterpolationType.LINEAR, times = [];
+        for (i = 0; i < item.keys.length; i++) { // work everything out first: new keys would change what valueAtTime returns
+            src = item.keys[i]; cur = arr(p.valueAtTime(t0 + src.dt, true));
+            for (d = 0; d < cur.length; d++) {
+                if (d >= src.v.length || (item.dims && !has(item.dims, d))) { continue; }
+                cur[d] = fitRange(p, src.v[d] + (relative ? now[d] - first[d] : 0));
+            }
+            plan.push(cur);
+        }
+        for (i = 0; i < plan.length; i++) { p.setValueAtTime(t0 + item.keys[i].dt, plan[i].length > 1 ? plan[i] : plan[i][0]); }
+        for (i = 0; i < plan.length; i++) {
+            k = p.nearestKeyIndex(t0 + item.keys[i].dt); src = item.keys[i];
+            p.setInterpolationTypeAtKey(k, L, L);
+            if (src.si && kindOf(p) === "s" && src.si.length === plan[i].length) {
+                p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false); p.setSpatialTangentsAtKey(k, src.si, src.so);
+            }
+            times.push(p.keyTime(k));
+        }
+        return times;
+    }
+    function has(list, x) { for (var i = 0; i < list.length; i++) { if (list[i] === x) { return true; } } return false; }
+    function paste(req) {
+        var c = getComp(), i, j, L, p, made = [], missed = [];
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        app.beginUndoGroup("Curve Panel: Paste values");
+        try {
+            for (i = 0; i < req.targets.length; i++) {
+                L = layerById(c, req.targets[i].layer);
+                if (!L) { continue; }
+                if (L.locked) { missed.push(L.name + " (locked)"); continue; }
+                for (j = 0; j < req.targets[i].items.length; j++) {
+                    p = findMatch(L, req.targets[i].items[j].chain);
+                    if (p) { made.push({ layer: L.id, dims: req.targets[i].items[j].dims, path: pathOf(p), times: pasteItem(p, req.targets[i].items[j], req.t, req.relative) }); }
+                    else { missed.push(L.name + ": " + req.targets[i].items[j].chain[req.targets[i].items[j].chain.length - 1][1]); }
+                }
+            }
+        } finally { app.endUndoGroup(); }
+        return { made: made, missed: missed };
+    }
+    function pathOf(p) { var out = []; while (p && p.parentProperty) { out.unshift(p.propertyIndex); p = p.parentProperty; } return out; }
     function separate(req) {
         var c = getComp(), i, p;
         app.beginUndoGroup("Curve Panel: Separate dimensions");
@@ -259,6 +324,6 @@ $.global.CurvePanel = (function () {
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
     return { poll: guard(poll), read: guard(read), scan: guard(scan), setTime: guard(setTime), select: guard(select),
-             apply: guard(apply), separate: guard(separate), info: guard(info) };
+             apply: guard(apply), paste: guard(paste), separate: guard(separate), info: guard(info) };
 }());
 "loaded";

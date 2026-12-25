@@ -57,7 +57,26 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   await pg.mouse.dblclick(gx(m(1)), gy(m(1))); await pg.fill('#pop', '250'); await pg.press('#pop', 'Enter'); await wait(); A.equal((await prop(0, 3))[1].v, 100);
   await pg.mouse.dblclick(gx(m(1)), gy(m(1))); await pg.fill('#pop', '80'); await pg.press('#pop', 'Enter'); await wait(); A.equal((await prop(0, 3))[1].v, 80); ok('double-click value, limited to 0-100');
   await pg.keyboard.press('Delete'); await wait(); A.equal((await prop(0, 3)).length, 1); ok('delete');
-  await pg.evaluate(() => { comp.L[0].locked = true; }); await pg.click('#linear'); await wait(); A.match(await pg.textContent('#msg'), /locked/); ok('locked layer explained');
+  // straight up on every property: values move, except joined Position, which explains itself
+  for (const [name, i] of [['Rotation', 2], ['Scale', 1], ['Position', 0]]) {
+    await pg.evaluate(i => { const p = comp.L[0].kids[0].kids[i], z = [[100, 100, 0], [300, 300, 0]], s = [[50, 50, 100], [90, 90, 100]]; while (p.numKeys) p.removeKey(1); [0, 1].forEach(t => p.setValueAtTime(t, i === 2 ? t * 90 : i === 1 ? s[t] : z[t])); }, i); await pg.waitForTimeout(400);
+    const row = pg.locator('.pr', { hasText: name }); if (!/ on/.test(await row.getAttribute('class'))) await row.click(); await wait(); await pg.keyboard.press('h'); await wait();
+    const a = await prop(0, i); await pg.mouse.move(gx(m(1)), gy(m(1))); await pg.mouse.down(); await pg.mouse.move(gx(m(1)), gy(m(.5)), { steps: 5 }); await pg.mouse.up(); await wait(); const b = await prop(0, i);
+    A.equal(b[1].t, a[1].t); if (i) A.ok([b[1].v].flat()[0] < [a[1].v].flat()[0]); else { A.deepEqual(b, a); A.match(await pg.textContent('#msg'), /Separate X and Y/); } ok('vertical drag: ' + name);
+  }
+  // duplicate, split, copy and paste on a fresh rotation curve
+  await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [1, 50], [2, 100]].forEach(k => p.setValueAtTime(...k)); comp.time = 0; }); await pg.waitForTimeout(500);
+  await pg.locator('.pr', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('h'); await wait(); let n0 = (await undo()).length;
+  const dragKey = async (mod, f0, v0, f1) => { await pg.keyboard.down(mod); await pg.mouse.move(gx(m(f0)), gy(m(v0))); await pg.mouse.down(); await pg.mouse.move(gx(m(f1)), gy(m(v0)), { steps: 4 }); await pg.mouse.up(); await pg.keyboard.up(mod); await wait(); };
+  await dragKey('Alt', .5, .5, .6); r = await prop(0, 2); A.deepEqual(r.map(k => k.t), [0, .8, 1.2, 2]); A.deepEqual(r.map(k => Math.round(k.v)), [0, 40, 60, 100]); A.equal((await undo()).length, n0 + 1); ok('Alt+drag splits in one undo step');
+  await dragKey('Control', .4, .4, .35); r = await prop(0, 2); A.equal(r.length, 6); A.equal(r[1].v, r[2].v); A.ok(r[1].t < r[2].t); ok('Ctrl+drag duplicates every selected key: ' + r.map(k => k.t));
+  await pg.keyboard.press('Escape'); await pg.mouse.click(gx(m(0)), gy(m(0))); await pg.keyboard.down('Shift'); await pg.mouse.click(gx(m(1)), gy(m(1))); await pg.keyboard.up('Shift'); await pg.keyboard.press('Control+c'); A.match(await pg.textContent('#msg'), /2 keyframes copied/);
+  await pg.click('#animated'); await pg.locator('.ly', { hasText: 'Background' }).click(); await wait(); await pg.evaluate(() => { comp.time = 1; }); await pg.waitForTimeout(400);
+  await pg.click('#pasteRel'); await pg.click('#pasteV'); await wait(); r = await prop(2, 0); A.deepEqual(r.map(k => [k.t, k.v]), [[1, 5], [3, 105]]); A.equal(await pg.inputValue('#f_keyTime'), 'mixed'); ok('Paste relative creates matching keyframes at the playhead, selected');
+  await pg.click('#pasteE'); await wait(); ok('Paste easing'); await shot('paste');
+  await pg.evaluate(() => { comp.L[2].kids[0].kids.shift(); }); await pg.keyboard.press('Escape'); await pg.click('#pasteV'); await wait(); A.match(await pg.textContent('#msg'), /Skipped.*Rotation/); ok('missing property reported');
+  await pg.locator('.ly', { hasText: 'Logo' }).click(); await wait(); await pg.locator('.pr', { hasText: 'Scale' }).click();
+  await pg.evaluate(() => { comp.L[0].locked = true; }); await pg.click('#smooth'); await wait(); A.match(await pg.textContent('#msg'), /locked/); ok('locked layer explained');
   await pg.click('#gear'); await shot('settings');
   const c0 = await pg.evaluate(() => calls); await pg.waitForTimeout(1000); console.log('idle calls/s', await pg.evaluate(() => calls) - c0);
   A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();

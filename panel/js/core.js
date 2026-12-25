@@ -155,6 +155,116 @@
       out.set(uid, keys);
     });
   }
+  // Which keys count as selected in an edited list: marked ones if the edit made new keys, otherwise the original picks
+  const isPicked = (keys, key, ks) => keys.some(k => k.mark) ? !!key.mark : ks.includes(key.o);
+
+  function duplicateKeys(sel, grab, dT, dV, same) {
+    const moved = dragKeys(sel, grab, 0, dV, same);
+    return edit(sel, out => {
+      if (Math.abs(dT) < EPS) return; // a copy exactly on top of its original would just replace it
+      const picked = new Map();
+      sel.forEach((ks, c) => { if (!picked.has(c.uid)) picked.set(c.uid, new Set()); ks.forEach(k => picked.get(c.uid).add(k)); });
+      picked.forEach((set, uid) => {
+        const copies = moved.get(uid).filter((_, i) => set.has(i)).map(k => Object.assign(k, { t: k.t + dT, dup: true, mark: true }));
+        out.set(uid, out.get(uid).filter(k => !copies.some(x => Math.abs(x.t - k.t) < 1e-5)).concat(copies).sort((a, b) => a.t - b.t));
+      });
+    });
+  }
+
+  // One key becomes two, sliding apart along its own handles, with a straight run between them
+  function splitKeys(sel, dT, fd) {
+    return edit(sel, out => {
+      const picked = new Map();
+      sel.forEach((ks, c) => { if (c.kind === 's') return; if (!picked.has(c.uid)) picked.set(c.uid, { prop: c.prop, set: new Set() }); ks.forEach(k => picked.get(c.uid).set.add(k)); });
+      picked.forEach(({ prop, set }, uid) => {
+        const old = prop.keys, list = [];
+        out.get(uid).forEach((key, k) => {
+          if (!set.has(k)) return list.push(key);
+          // Neighbours that split too also move towards this key, so share the gap
+          const room = j => old[j] ? Math.abs(old[j].t - key.t) / (set.has(j) ? 2 : 1) - fd * (set.has(j) ? .5 : 1) : Infinity;
+          const most = Math.min(room(k - 1), room(k + 1), k === 0 && key.t > 0 ? key.t : Infinity);
+          const d = Math.min(Math.abs(dT), Math.floor(most / fd + 1e-6) * fd);
+          if (d < fd / 2) { key.mark = true; return list.push(key); }
+          const a = cloneKeys([key])[0], b = cloneKeys([key])[0];
+          a.t = key.t - d; b.t = key.t + d; a.mark = b.mark = b.dup = true;
+          key.v.forEach((_, n) => {
+            const w = view({ dims: [n], kind: prop.kind }, old), i = w.has(k, 'i') && w.ease(k, 'i'), o = w.has(k, 'o') && w.ease(k, 'o');
+            const slope = e => e && e.type !== 'H' ? e.s : 0, si = i ? slope(i) : slope(o), so = o ? slope(o) : slope(i);
+            a.v[n] = limit(prop, key.v[n] - si * d); b.v[n] = limit(prop, key.v[n] + so * d);
+            const run = (b.v[n] - a.v[n]) / (2 * d);
+            a.ei[n] = i ? [i.type === 'H' ? 0 : i.s, i.i] : [run, 100 / 3]; b.eo[n] = o ? [o.type === 'H' ? 0 : o.s, o.i] : [run, 100 / 3];
+            a.eo[n] = [run, 100 / 3]; b.ei[n] = [run, 100 / 3];
+          });
+          a.ot = 'B'; b.it = 'B'; list.push(a, b);
+        });
+        out.set(uid, list);
+      });
+    });
+  }
+
+  // ---------- copy and paste ----------
+  const propKey = prop => prop.chain.map(x => x[0]).join('/') + '|' + prop.chain.map(x => x[1]).join('/');
+  function copy(sel) {
+    const items = [];
+    sel.forEach((ks, c) => {
+      const w = view(c, c.prop.keys);
+      items.push({ layer: c.layer, key: propKey(c.prop), chain: c.prop.chain, dims: c.dims, kind: c.kind, keys: ks.map(k => {
+        const side = s => { // easing is stored relative to the move, so it keeps its shape on any other move
+          if (!w.has(k, s)) return null;
+          const e = w.ease(k, s), g = w.seg(k, s);
+          return { type: e.type, i: e.i, r: isFlat(g.dv) || e.type === 'H' ? 0 : e.s * g.dt / g.dv };
+        };
+        const key = c.prop.keys[k];
+        return { t: key.t, v: key.v.slice(), si: key.si, so: key.so, i: side('i'), o: side('o') };
+      }) });
+    });
+    return { items, layers: [...new Set(items.map(x => x.layer))], t0: Math.min(...items.map(x => x.keys[0].t)) };
+  }
+  // With several source layers, the first target layer gets the first source layer, and so on
+  const sourceFor = (clip, targets, layer) => clip.layers.includes(layer) && targets.every(t => clip.layers.includes(t)) ? layer : clip.layers[targets.indexOf(layer) % clip.layers.length];
+
+  function pasteValues(clip, sel, relative) {
+    const targets = [...new Set([...sel.keys()].map(c => c.layer))]; let hits = 0;
+    const res = edit(sel, out => sel.forEach((ks, c) => {
+      const from = sourceFor(clip, targets, c.layer), items = clip.items.filter(x => x.layer === from && x.key === propKey(c.prop));
+      c.prop.keys[0].v.forEach((_, d) => {
+        if (c.kind === 'n' && !c.dims.includes(d)) return;
+        const it = items.find(x => x.kind === 's' || x.dims.includes(d)); if (!it) return; hits++;
+        const add = relative ? c.prop.keys[ks[0]].v[d] - it.keys[0].v[d] : 0;
+        ks.forEach((k, n) => { out.get(c.uid)[k].v[d] = limit(c.prop, it.keys[n % it.keys.length].v[d] + add); });
+      });
+    }));
+    return hits ? res : null;
+  }
+  function pasteEasing(clip, sel) {
+    const targets = [...new Set([...sel.keys()].map(c => c.layer))]; let n = 0;
+    return edit(sel, out => {
+      const jobs = [];
+      sel.forEach((ks, c) => {
+        const from = sourceFor(clip, targets, c.layer), it = clip.items.find(x => x.layer === from && x.key === propKey(c.prop) && x.dims[0] === c.dims[0]) || clip.items[n % clip.items.length]; n++;
+        const K = it.keys, L = K.length;
+        ks.forEach((k, j) => {
+          const src = K[j % L];
+          // A missing side wraps round, so easing copied from two keys repeats on every pair
+          jobs.push({ c, k, i: src.i || (j ? K[L - 1].i : null), o: src.o || (j < ks.length - 1 ? K[0].o : null) });
+        });
+      });
+      jobs.forEach(({ c, k }) => storeLook(c, out.get(c.uid)[k], k));
+      jobs.forEach(({ c, k, i, o }) => { const key = out.get(c.uid)[k]; if (i && i.type !== 'H') key.it = i.type; if (o) key.ot = o.type; });
+      jobs.forEach(({ c, k, i, o }) => {
+        const base = view(c, c.prop.keys), w = view(c, out.get(c.uid));
+        [['i', i], ['o', o]].forEach(([s, e]) => { if (e && e.type === 'B' && base.has(k, s)) { const g = base.seg(k, s); w.setEase(k, s, e.r * g.dv / g.dt, e.i); } });
+      });
+    });
+  }
+  // What to create on each layer when no keyframes are selected
+  function pasteNew(clip, layers) {
+    return layers.map(layer => {
+      const from = sourceFor(clip, layers, layer);
+      return { layer, items: clip.items.filter(x => x.layer === from).map(x => ({ chain: x.chain, dims: x.kind === 's' ? null : x.dims, keys: x.keys.map(k => ({ dt: k.t - clip.t0, v: k.v, si: k.si || null, so: k.so || null })) })) };
+    });
+  }
+
   function dragKeys(sel, grab, dT, dV, same) {
     const ref = reference(grab, sel.get(grab)), frac = same || isFlat(ref) ? null : dV / ref;
     return edit(sel, out => {
@@ -167,19 +277,20 @@
     });
   }
 
+  // X, Y and Z share one key type. Before changing it, store how every dimension looks now, so the others keep their shape
+  function storeLook(c, key, k) {
+    if (key.it === 'B' && key.ot === 'B') return;
+    key.ei.forEach((_, d) => {
+      const v = view({ dims: [d], kind: c.kind }, c.prop.keys);
+      [['i', 'ei'], ['o', 'eo']].forEach(([side, list]) => { if (v.has(k, side)) { const e = v.ease(k, side); key[list][d] = e.type === 'H' ? [0, 100 / 3] : [e.s, e.i]; } });
+    });
+  }
   function setType(sel, type) {
     return edit(sel, out => {
       const each = fn => sel.forEach((ks, c) => { const base = view(c, c.prop.keys), keys = out.get(c.uid); ks.forEach(k => fn(c, base, keys, k)); });
       if (type === 'linear') return each((c, base, keys, k) => { keys[k].it = 'L'; keys[k].ot = 'L'; });
       if (type === 'step') return each((c, base, keys, k) => { keys[k].ot = 'H'; });
-      // X, Y and Z share one key type, so first store the look of every dimension, then smooth the chosen ones
-      each((c, base, keys, k) => {
-        const key = keys[k]; if (key.it === 'B' && key.ot === 'B') return;
-        key.ei.forEach((_, d) => {
-          const v = view({ dims: [d], kind: c.kind }, c.prop.keys);
-          [['i', 'ei'], ['o', 'eo']].forEach(([side, list]) => { if (v.has(k, side)) { const e = v.ease(k, side); key[list][d] = e.type === 'H' ? [0, 100 / 3] : [e.s, e.i]; } });
-        });
-      });
+      each((c, base, keys, k) => storeLook(c, keys[k], k));
       each((c, base, keys, k) => { keys[k].it = 'B'; keys[k].ot = 'B'; });
       each((c, base, keys, k) => {
         let s = 0;
@@ -244,16 +355,16 @@
 
   // Smallest set of changes that turns the old keys into the new ones. Keys carry .o, their original index.
   function makeOp(layer, prop, keys) {
-    const op = { layer, path: prop.path, name: prop.name, n: prop.keys.length, set: [], move: [], del: [] };
+    const op = { layer, path: prop.path, name: prop.name, n: prop.keys.length, set: [], move: [], add: [], del: [] };
     const near = (a, b) => a.length === b.length && a.every((x, i) => Array.isArray(x) ? near(x, b[i]) : Math.abs(x - b[i]) < EPS);
-    const kept = new Set(keys.map(k => k.o));
+    const kept = new Set(keys.filter(k => !k.dup).map(k => k.o));
     prop.keys.forEach((_, i) => { if (!kept.has(i)) op.del.push(i + 1); });
-    const moved = keys.map(k => Math.abs(k.t - prop.keys[k.o].t) > EPS);
+    const moved = keys.map(k => !!k.dup || Math.abs(k.t - prop.keys[k.o].t) > EPS);
     const shape = moved.some(Boolean) || op.del.length;
     keys.forEach((k, i) => {
       const old = prop.keys[k.o];
-      if (moved[i]) op.move.push({ k: k.o + 1, t: k.t });
-      if (!k.v) return;
+      if (moved[i] && !k.dup) op.move.push({ k: k.o + 1, t: k.t });
+      if (!k.v) { if (k.dup) op.add.push({ k: k.o + 1, t: k.t, set: null }); return; }
       const dv = !near(k.v, old.v), de = k.it !== old.it || k.ot !== old.ot || !near(k.ei, old.ei) || !near(k.eo, old.eo);
       const beside = shape && (moved[i - 1] || moved[i + 1] || (i && keys[i - 1].o !== k.o - 1) || (i < keys.length - 1 && keys[i + 1].o !== k.o + 1));
       if (!dv && !de && !moved[i] && !beside) return;
@@ -261,15 +372,15 @@
       const E = k.ei.map((_, d) => full(d));
       const rec = { k: k.o + 1, it: k.it, ot: k.ot, ei: E.map(e => e.i), eo: E.map(e => e.o) };
       if (dv) rec.v = k.v;
-      op.set.push(rec);
+      if (k.dup) op.add.push({ k: k.o + 1, t: k.t, set: rec }); else op.set.push(rec);
     });
     function side(d, s, i) {
       const e = view({ dims: [d], kind: prop.kind }, keys).ease(i, s);
       return [prop.kind === 's' ? Math.max(0, e.s) : e.s, clampInf(e.i)];
     }
-    return op.set.length || op.move.length || op.del.length ? op : null;
+    return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
