@@ -190,3 +190,10 @@ test('equal handles meet halfway and mirror each other', () => {
   q = run([key(0, 0, 0), Object.assign(key(1, 5, 50), { ei: [[10, 100]], eo: [[10, 100]] }), key(2, 5.2, 60)], [0, 1, 2]); [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(b.v, 2);
   A.equal(run([key(0, 0, 0), key(1, 1, 50)], [0, 1]).r, null); A.equal(run([key(0, 0, 0), key(1, 1, 5, 0, 30, 'L'), key(2, 2, 9)], 1).r, null);
 });
+test('align tangents makes the curve between two neighbours straight', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 20, 5), key(2, 3, 100, 70), key(3, 4, 0)]), run = (ks, br, x = c) => { const r = C.alignTangents(new Map([[x, ks]]), br); return r && r.get(x.uid); };
+  let k = run([2, 1]); for (let t = 1; t <= 3; t += .1) near(C.valueAt(c, k, t), 20 + 40 * (t - 1)); for (const i of [1, 2]) for (const e of ['ei', 'eo']) { near(k[i][e][0][0], 40); near(k[i][e][0][1], 100 / 3); } A.deepEqual(k[0], c.prop.keys[0]); A.deepEqual(k[3], c.prop.keys[3]);
+  k = run([1, 2], true); near(k[1].eo[0][0], 40); near(k[2].ei[0][0], 40); near(k[1].ei[0][0], 5); near(k[2].eo[0][0], 70);
+  const b = mk([key(0, 0, 0), Object.assign(key(1, 1, 20), { ei: [[3, 20]], eo: [[90, 20]] }), key(2, 2, 30)]); k = run([1, 2], false, b); near(k[1].ei[0][0], 3); near(k[1].eo[0][0], 10);
+  A.equal(run([1]), null); A.equal(run([0, 2]), null); A.equal(run([0, 1, 2]), null); const h = mk([key(0, 0, 0, 0, 30, 'H'), key(1, 1, 5)]); A.equal(run([0, 1], false, h), null);
+});

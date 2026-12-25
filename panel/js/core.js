@@ -531,6 +531,21 @@
     })));
     return done ? keys : null;
   }
+  /* Like Align Tangents in Cinema 4D: on each curve with two neighbouring keyframes selected, the handles between them
+     point along the straight line from one to the other. The outer handle follows unless the keyframe is broken. */
+  function alignTangents(sel, broken) {
+    let done = false;
+    const keys = edit(sel, out => sel.forEach((ks, c) => {
+      const [a, b] = ks.slice().sort((x, y) => x - y), base = view(c, c.prop.keys); if (ks.length !== 2 || b !== a + 1 || base.ease(a, 'o').type === 'H') return;
+      const w = view(c, out.get(c.uid)), g = base.seg(a, 'o'), s = g.dv / g.dt;
+      [[a, 'o', 'i'], [b, 'i', 'o']].forEach(([k, near, far]) => {
+        if (base.ease(k, near).type !== 'B') return;
+        w.setEase(k, near, s, base.ease(k, near).i); if (!broken && base.linked(k)) w.setEase(k, far, s, base.ease(k, far).i);
+      });
+      done = true;
+    }));
+    return done ? keys : null;
+  }
   function removeKeys(sel) {
     return edit(sel, out => {
       const gone = new Map();
@@ -573,6 +588,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, equalHandles, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
