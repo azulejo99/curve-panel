@@ -86,11 +86,18 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   // undo and redo from the panel, pressed quickly, even if After Effects' change counter stays the same
   await pg.evaluate(() => { comp.L[0].locked = false; window.frozenRev = true; }); await pg.keyboard.press('Escape');
   const u0 = JSON.stringify(await prop(0, 1)); await pg.click('#linear'); await wait(); const u1 = JSON.stringify(await prop(0, 1)); await pg.click('#smooth'); await wait(); const u2 = JSON.stringify(await prop(0, 1)); A.notEqual(u1, u2);
-  await pg.click('#step'); await pg.keyboard.press('Control+z'); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(300); A.equal(JSON.stringify(await prop(0, 1)), u1);
-  await pg.keyboard.press('Control+Shift+z'); await pg.waitForTimeout(150); A.equal(JSON.stringify(await prop(0, 1)), u2); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(150); ok('Ctrl+Z and Ctrl+Shift+Z, fast and in order');
+  await pg.click('#step'); await pg.keyboard.press('Control+z'); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(700); A.equal(JSON.stringify(await prop(0, 1)), u1);
+  await pg.keyboard.press('Control+Shift+z'); await pg.waitForTimeout(450); A.equal(JSON.stringify(await prop(0, 1)), u2); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(450); ok('Ctrl+Z and Ctrl+Shift+Z, fast and in order');
   // undo done inside After Effects is noticed too
   const pic = () => pg.evaluate(() => document.getElementById('cv').toDataURL()), p0 = await pic(); await pg.waitForTimeout(300); A.equal(await pic(), p0);
   await pg.evaluate(() => { app.executeCommand(2035); }); await pg.waitForTimeout(2200); A.equal(JSON.stringify(await prop(0, 1)), u2); A.notEqual(await pic(), p0); ok('undo or redo made in AE itself shows up in the panel'); await pg.evaluate(() => { window.frozenRev = false; });
+  // After Effects reacting to the same Ctrl+Z, early or late, must still undo exactly one step
+  const three = async () => { const out = [JSON.stringify(await prop(0, 1))]; for (const b of ['linear', 'step', 'smooth']) { await pg.click('#' + b); await pg.waitForTimeout(200); out.push(JSON.stringify(await prop(0, 1))); } return out; };
+  await pg.evaluate(() => { window.native = null; addEventListener('keydown', e => { if (e.ctrlKey && e.keyCode === 90 && window.native !== null) setTimeout(() => app.executeCommand(16), window.native); }, true); });
+  for (const delay of [0, 60, null]) { const st = await three(); await pg.evaluate(d => { window.native = d; }, delay);
+    for (const want of [st[2], st[1]]) { await pg.keyboard.press('Control+z'); await pg.waitForTimeout(450); A.equal(JSON.stringify(await prop(0, 1)), want, 'native delay ' + delay); } await pg.evaluate(() => { window.native = null; }); }
+  ok('one press, one undo, whoever handles it');
+  { await pg.click('#smooth'); await pg.waitForTimeout(200); const st = await three(); for (let i = 0; i < 3; i++) A.notEqual(st[i], st[i + 1]); for (const w of [st[2], st[1], st[0]]) { await pg.click('#undo'); await pg.waitForTimeout(250); A.equal(JSON.stringify(await prop(0, 1)), w, 'undo button'); } await pg.click('#redo'); const was = Date.now(); await pg.waitForFunction(w => JSON.stringify(comp.L[0].kids[0].kids[1].k.map(k => k.ot)) === w, JSON.stringify(JSON.parse(st[1]).map(k => k.ot))); console.log('redo landed after', Date.now() - was, 'ms'); A.equal(JSON.stringify(await prop(0, 1)), st[1]); ok('Undo and Redo buttons'); }
   // separate a smoothed Position: X and Y keep the smoothing
   await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
   await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr', { hasText: 'distance' }).count(), 0);

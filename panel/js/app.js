@@ -10,7 +10,7 @@
   let curves = [], shown = [], focus = new Set(), picked = new Map(); // picked: curve id -> key times
   let preview = null;         // uid -> keys while dragging or writing
   let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false;
-  let W = 0, H = 0, lock = false, drag = null, busy = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
+  let W = 0, H = 0, lock = false, drag = null, busy = false, settling = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
 
   // ---------- geometry ----------
   const keysOf = c => preview && preview.get(c.uid) || c.prop.keys;
@@ -63,7 +63,7 @@
       if (!drag && !busy) {
         const data = JSON.stringify([d.comp, d.sel, d.layers, d.data]);
         if (quiet && data === lastData) { S.t = d.t; S.rev = d.rev; dirty = true; }
-        else { lastData = data; preview = null; accept(d); }
+        else { lastData = data; known = animation(d); preview = null; accept(d); }
       } else wanted = wanted || { list };
     }
     finally { reading = false; }
@@ -76,12 +76,12 @@
       if (op) ops.push(op);
     });
     if (!ops.length) { preview = null; frozen = null; refresh(); return; }
-    preview = edited; busy = true; dirty = true;
+    preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { await Host.call('apply', { comp: S.comp, ops, label }); if (pickedAfter) picked = pickedAfter; }
+    try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null;
-    await read(ids()); preview = null;
+    try { await read(ids()); } finally { settling = false; } preview = null;
     if (failed) Boot.say(failed.message, true); else if (opt.autozoom && !ownView) fit(false);
     refresh();
   }
@@ -92,33 +92,43 @@
   };
   let polls = 0, polling = false;
   async function tick() {
-    if (polling || busy || drag || reading || document.hidden || !opt.live) return;
+    if (polling || busy || settling || drag || reading || document.hidden || !opt.live) return;
     polling = true;
     try {
       const p = await Host.call('poll'); polls++;
-      if (drag || busy || reading) return;
+      if (drag || busy || settling || reading) return;
       if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; toggles(); await read(null); } return; }
       if (!p.comp) return;
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? polls % 6 === 0 : p.rev !== S.rev;
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
       if (moved && !lock) await read(null);
-      else if (moved || changed || p.n !== S.n) await read(ids());
+      else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await read(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
       else if (polls % 6 === 0 && readMs < 60) await read(ids(), true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
   }
-  // Undo and redo run in order, even when pressed quickly or while an edit is still being written
-  let line = Promise.resolve();
-  function history(redo) {
+  // Undo and redo run in order, even when pressed quickly or while an edit is still being written.
+  // After Effects sometimes reacts to the same key press itself, so first see whether it already did the job.
+  const pause = ms => new Promise(r => setTimeout(r, ms)), animation = d => JSON.stringify([d.comp, d.data]);
+  let line = Promise.resolve(), known = '', waiting = 0; // known: the animation as the panel last saw it
+  function history(redo, button) { // button: After Effects cannot have seen a click, so no need to check
+    const name = redo ? 'REDO' : 'UNDO', idle = !waiting++, editing = busy || !!drag, pressed = known; Boot.note(name + (button ? ' button' : ' key'));
     line = line.then(async () => {
-      while (busy || drag || reading || timeBusy) await new Promise(r => setTimeout(r, 15));
-      busy = true;
-      try { const r = await Host.call('history', { redo }); Boot.note((redo ? 'REDO ' : 'UNDO ') + r.before + ' > ' + r.after); }
-      catch (e) { Boot.say(e.message, true); }
-      busy = false; wanted = null; await read(lock ? ids() : null);
-      if (opt.autozoom && !ownView) fit(false); refresh();
-    }).catch(e => Boot.note('HISTORY ' + e.message));
+      while (busy || drag || reading || timeBusy) await pause(15);
+      settling = true; const before = idle && !editing ? pressed : known;
+      try {
+        if (!S || !S.comp) return;
+        let now = null;
+        if (!button) { await pause(120); while (reading) await pause(15); now = await Host.call('read', { ids: ids() }); }
+        if (now && animation(now) !== before) Boot.note(name + ' done by After Effects, now at ' + now.rev);
+        else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
+        wanted = null; await read(lock ? ids() : null);
+        if (opt.autozoom && !ownView) fit(false); refresh();
+        if (!typing()) { window.focus(); cv.focus(); }
+      } catch (e) { Boot.note(name + ' failed: ' + e.message); Boot.say(e.message, true); }
+      finally { settling = false; waiting--; }
+    });
   }
   let timeWanted = null, timeBusy = false;
   async function sendTime(t) {
@@ -229,7 +239,7 @@
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => { e.preventDefault(); if (!S || !S.comp || drag) return; const p = at(e), f = Math.pow(1.0015, C.clamp(e.deltaY, -300, 300)); zoom(p.x, p.y, f, f); }, { passive: false });
   cv.addEventListener('mousedown', e => {
-    if (!S || !S.comp || busy || drag) return;
+    if (!S || !S.comp || busy || settling || drag) return;
     e.preventDefault(); cv.focus(); closePop(); mouse = at(e); const { x, y } = mouse;
     if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
@@ -316,15 +326,17 @@
     if (e.ctrlKey || e.altKey) return;
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
-    else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
+    else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
     else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; } else picked = new Map(); refresh(); }
   });
   window.addEventListener('keyup', e => { if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
-  window.addEventListener('blur', () => { held = {}; });
+  window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });
+  window.addEventListener('focus', () => Boot.note('keyboard back in the panel'));
+  $('undo').onclick = () => { history(false, true); cv.focus(); }; $('redo').onclick = () => { history(true, true); cv.focus(); };
 
   // ---------- edits from buttons and boxes ----------
   function shape(type) {
-    if (busy || drag) return;
+    if (busy || settling || drag) return;
     let sel = selection();
     if (!sel.size && focus.size) sel = new Map(shown.map(c => [c, c.prop.keys.map((_, i) => i)]));
     if (!sel.size) return Boot.say('Select some keyframes, or click a property on the left.');
@@ -337,7 +349,7 @@
     clip = C.copy(sel); const n = count(); Boot.say(n + (n === 1 ? ' keyframe' : ' keyframes') + ' copied.');
   }
   async function pasteValues() {
-    if (busy || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
+    if (busy || settling || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
     const sel = selection();
     if (sel.size) {
       const r = C.pasteValues(clip, sel, opt.pasteRel);
@@ -354,7 +366,7 @@
     if (opt.autozoom && !ownView) fit(false); refresh();
   }
   function pasteEasing() {
-    if (busy || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
+    if (busy || settling || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes that should get the easing.');
     write(C.pasteEasing(clip, sel), 'Paste easing', null);
   }
@@ -362,7 +374,7 @@
   function enter(field, text) {
     const x = C.parseEntry(text), sel = selection();
     if (!x) { Boot.say('Type a number, such as 12, +5 or =-5.'); return refresh(); }
-    if (!sel.size || busy) return refresh();
+    if (!sel.size || busy || settling) return refresh();
     const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', timesAfter(r));
   }
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
@@ -388,7 +400,7 @@
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   $('separate').onclick = async () => {
-    if (busy || drag) return;
+    if (busy || settling || drag) return;
     $('separate').classList.remove('hint'); Boot.say('');
     const ops = shown.filter(c => c.kind === 's' && c.prop.lead).map(c => ({ layer: c.layer, path: c.prop.path, name: c.prop.name, n: c.prop.keys.length, dims: C.separated(c.prop, c.prop.is3d ? 3 : 2) }));
     focus = new Set(); busy = true;

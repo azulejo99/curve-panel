@@ -170,7 +170,8 @@ $.global.CurvePanel = (function () {
         if (L.locked) { throw new Error("Layer \"" + L.name + "\" is locked in After Effects."); }
         for (i = 0; i < op.path.length; i++) { p = p ? p.property(op.path[i]) : null; }
         if (!p || p.name !== op.name || (op.n !== undefined && p.numKeys !== op.n)) {
-            throw new Error("The animation changed in After Effects. Reloaded, please try again.");
+            throw new Error("The animation changed in After Effects. Reloaded, please try again." +
+                " [" + (p ? "name " + (p.name === op.name ? "same" : "different") + ", keys " + p.numKeys : "property gone") + ", expected keys " + op.n + "]");
         }
         return p;
     }
@@ -246,13 +247,13 @@ $.global.CurvePanel = (function () {
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
     }
     function apply(req) {
-        var c = getComp(), i;
+        var c = getComp(), i, before = revision();
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
         for (i = 0; i < req.ops.length; i++) { findProp(c, req.ops[i]); } // check everything before changing anything
         app.beginUndoGroup("Curve Panel: " + req.label);
         try { for (i = 0; i < req.ops.length; i++) { applyOp(c, req.ops[i]); } }
         finally { app.endUndoGroup(); }
-        return true;
+        return { before: before, after: revision() };
     }
     // Finds the same property on another layer. Effects can sit in any order and may be renamed.
     function findMatch(L, chain) {

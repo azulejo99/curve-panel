@@ -10,7 +10,7 @@
     const json = JSON.stringify(arg === undefined ? null : arg).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
     const r = await raw('$.global.CurvePanel.' + name + '(' + json + ')');
     let x; try { x = JSON.parse(r); } catch (e) { throw new Error('After Effects did not answer (' + name + ').'); }
-    if (!x.ok) { Boot.note('HOST ' + name + ' line ' + x.line + ': ' + x.error); throw new Error(x.error); }
+    if (!x.ok) { Boot.note('HOST ' + name + ' line ' + x.line + ': ' + x.error); throw new Error(x.error.replace(/ \[[^\]]*\]$/, '')); }
     return x.data;
   }
   async function start() {
