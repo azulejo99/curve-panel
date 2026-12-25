@@ -263,17 +263,17 @@
     inOut(RULER, H - RULER, '#151515', '#1c1c1c');
     const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), whole = opt.relative ? 100 : 0, fr = Math.max(1, nice(70 / framePx)), vs = nice(45 / valuePx);
     const q = opt.grid && C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
-    g.lineWidth = 1; g.strokeStyle = '#2a2a2a'; g.beginPath();
+    g.lineWidth = 1; g.strokeStyle = '#262626'; g.beginPath();
     for (let i = Math.ceil(V.v0 / vs - 1e-9); i * vs <= V.v1; i++) { const y = yAt(i * vs); g.moveTo(AXIS, y); g.lineTo(W, y); labels.push([i * vs, y]); }
     g.stroke();
     if (whole && !labels.some(l => Math.abs(l[0] - 100) < 1e-6)) { // zoomed far out: 100 % keeps its number and its neighbours make room
       const y = yAt(100); for (let i = labels.length - 1; i >= 0; i--) if (labels[i][0] && Math.abs(labels[i][1] - y) < 13) labels.splice(i, 1);
       if (!labels.some(l => Math.abs(l[1] - y) < 11)) labels.push([100, y]);
     }
-    g.strokeStyle = '#2a2a2a'; g.beginPath();
+    g.strokeStyle = '#262626'; g.beginPath();
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
     if (opt.grid) {
-      ['#222222', '#303030', '#434343'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
+      ['#202020', '#2b2b2b', '#393939'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
       q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
     } else for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
     g.stroke();
@@ -794,7 +794,7 @@
       if (!d.ctrl) { focus = new Set(); picked = new Map(); }
       d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
     }
-    if (!r) return;
+    if (!r) { if (!d.ctrl && !d.shift && ids().length) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
       const id = r.dataset.curve, off = focus.has(id) && (d.ctrl || focus.size === 1);
       if (!d.ctrl) { focus = new Set(); picked = new Map(); }
