@@ -83,6 +83,14 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   await pg.evaluate(() => { comp.L[2].kids[0].kids.shift(); }); await pg.keyboard.press('Escape'); await pg.click('#pasteV'); await wait(); A.match(await pg.textContent('#msg'), /Skipped.*Rotation/); ok('missing property reported');
   await pg.locator('.ly', { hasText: 'Logo' }).click(); await wait(); await pg.locator('.pr', { hasText: 'Scale' }).click();
   await pg.evaluate(() => { comp.L[0].locked = true; }); await pg.click('#smooth'); await wait(); A.match(await pg.textContent('#msg'), /locked/); ok('locked layer explained');
+  // undo and redo from the panel, pressed quickly, even if After Effects' change counter stays the same
+  await pg.evaluate(() => { comp.L[0].locked = false; window.frozenRev = true; }); await pg.keyboard.press('Escape');
+  const u0 = JSON.stringify(await prop(0, 1)); await pg.click('#linear'); await wait(); const u1 = JSON.stringify(await prop(0, 1)); await pg.click('#smooth'); await wait(); const u2 = JSON.stringify(await prop(0, 1)); A.notEqual(u1, u2);
+  await pg.click('#step'); await pg.keyboard.press('Control+z'); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(300); A.equal(JSON.stringify(await prop(0, 1)), u1);
+  await pg.keyboard.press('Control+Shift+z'); await pg.waitForTimeout(150); A.equal(JSON.stringify(await prop(0, 1)), u2); await pg.keyboard.press('Control+z'); await pg.waitForTimeout(150); ok('Ctrl+Z and Ctrl+Shift+Z, fast and in order');
+  // undo done inside After Effects is noticed too
+  const pic = () => pg.evaluate(() => document.getElementById('cv').toDataURL()), p0 = await pic(); await pg.waitForTimeout(300); A.equal(await pic(), p0);
+  await pg.evaluate(() => { app.executeCommand(2035); }); await pg.waitForTimeout(2200); A.equal(JSON.stringify(await prop(0, 1)), u2); A.notEqual(await pic(), p0); ok('undo or redo made in AE itself shows up in the panel'); await pg.evaluate(() => { window.frozenRev = false; });
   // separate a smoothed Position: X and Y keep the smoothing
   await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
   await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr', { hasText: 'distance' }).count(), 0);

@@ -153,7 +153,9 @@ $.global.CurvePanel = (function () {
         }
         return out;
     }
-    function setTime(req) { var c = getComp(); if (c) { c.time = req.t; } return true; }
+    function setTime(req) { var c = getComp(); if (c && Math.abs(c.time - req.t) > 0.000001) { c.time = req.t; } return true; }
+    // 16 and 2035 are After Effects' own menu command numbers for Undo and Redo
+    function history(req) { var before = revision(); app.executeCommand(req.redo ? 2035 : 16); return { before: before, after: revision() }; }
     function select(req) {
         var c = getComp(), want = {}, i, L;
         if (!c) { return false; }
@@ -337,7 +339,7 @@ $.global.CurvePanel = (function () {
     }
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
-    return { poll: guard(poll), read: guard(read), scan: guard(scan), setTime: guard(setTime), select: guard(select),
+    return { poll: guard(poll), read: guard(read), scan: guard(scan), setTime: guard(setTime), history: guard(history), select: guard(select),
              apply: guard(apply), paste: guard(paste), separate: guard(separate), info: guard(info) };
 }());
 "loaded";

@@ -54,10 +54,18 @@
   }
   const ids = () => S && S.data ? S.data.map(d => d.id) : [];
   let reading = false, wanted = null;
-  async function read(list) { // list null: follow After Effects' selection
-    if (reading) { wanted = { list }; return; }
-    reading = true;
-    try { const d = await Host.call('read', { ids: list }); if (!drag && !busy) { preview = null; accept(d); } else wanted = wanted || { list }; }
+  let lastData = '', readMs = 0;
+  async function read(list, quiet) { // list null: follow After Effects' selection. quiet: a routine check, redraw only if something changed
+    if (reading) { if (!quiet) wanted = { list }; return; }
+    reading = true; const began = performance.now();
+    try {
+      const d = await Host.call('read', { ids: list }); readMs = performance.now() - began;
+      if (!drag && !busy) {
+        const data = JSON.stringify([d.comp, d.sel, d.layers, d.data]);
+        if (quiet && data === lastData) { S.t = d.t; S.rev = d.rev; dirty = true; }
+        else { lastData = data; preview = null; accept(d); }
+      } else wanted = wanted || { list };
+    }
     finally { reading = false; }
     if (wanted && !drag && !busy) { const w = wanted; wanted = null; await read(w.list); }
   }
@@ -95,11 +103,26 @@
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
       if (moved && !lock) await read(null);
       else if (moved || changed || p.n !== S.n) await read(ids());
+      // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
+      else if (polls % 6 === 0 && readMs < 60) await read(ids(), true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
   }
+  // Undo and redo run in order, even when pressed quickly or while an edit is still being written
+  let line = Promise.resolve();
+  function history(redo) {
+    line = line.then(async () => {
+      while (busy || drag || reading || timeBusy) await new Promise(r => setTimeout(r, 15));
+      busy = true;
+      try { const r = await Host.call('history', { redo }); Boot.note((redo ? 'REDO ' : 'UNDO ') + r.before + ' > ' + r.after); }
+      catch (e) { Boot.say(e.message, true); }
+      busy = false; wanted = null; await read(lock ? ids() : null);
+      if (opt.autozoom && !ownView) fit(false); refresh();
+    }).catch(e => Boot.note('HISTORY ' + e.message));
+  }
   let timeWanted = null, timeBusy = false;
   async function sendTime(t) {
+    if (t === S.t) return;
     S.t = t; dirty = true; timeWanted = t; if (timeBusy) return;
     timeBusy = true;
     try { while (timeWanted !== null) { const x = timeWanted; timeWanted = null; await Host.call('setTime', { t: x }); } } finally { timeBusy = false; }
@@ -289,6 +312,7 @@
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return copy(); }
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
+    if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
