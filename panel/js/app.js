@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '' }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -383,7 +383,7 @@
       // Added up move by move, so pressing Alt or Shift halfway never makes the number jump
       const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .1 : e.shiftKey ? 10 : 1);
       const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
-      preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start) : null;
+      preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start, opt.broken) : null;
       dirty = true; fieldsUI(); return;
     }
     const p = at(e), last = mouse; mouse = p; const d = drag;
@@ -394,7 +394,7 @@
       const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
       const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
       const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-      preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey, opt.same); d.tip = handleTip(d);
+      preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey || opt.broken, opt.same); d.tip = handleTip(d);
     } else if (d.type === 'key') {
       let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return; d.go = true;
       if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
@@ -545,7 +545,7 @@
     const x = C.parseEntry(text), sel = selection();
     if (!x) { Boot.say('Type a number, such as 12 or -5. To add or take away, type +=5 or -=5.'); return refresh(); }
     if (!sel.size || busy || settling) return refresh();
-    const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', timesAfter(r));
+    const r = C.setField(sel, field, x, S.fd, S.start, opt.broken); write(r, 'Set value', timesAfter(r));
   }
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
   const shownNum = x => num(Math.abs(x) < 5e-5 ? 0 : x).replace('-', '\u2212');
@@ -589,7 +589,7 @@
       n.sel = selection(); drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, range(c)]));
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
-    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start);
+    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start, opt.broken);
     n.el.value = boxText(n.el, n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
   }
   async function endNudge() {
@@ -702,7 +702,8 @@
   }
 
   // ---------- switches ----------
-  function toggles() { ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
+  function toggles() { $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };

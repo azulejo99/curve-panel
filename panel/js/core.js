@@ -498,7 +498,7 @@
     const o = w.offset(k, side);
     return /Time/.test(field) ? o.t / fd : o.v;
   }
-  function setField(sel, field, entry, fd, start) {
+  function setField(sel, field, entry, fd, start, broken) { // broken: the handle on the other side stays as it is
     const next = cur => entry.rel ? cur + entry.x : entry.x;
     return edit(sel, out => {
       if (field === 'keyTime') return retime(out, sel, t => next((t + (start || 0)) / fd) * fd - (start || 0));
@@ -515,7 +515,7 @@
           const i = timeBox ? clampInf(q * x * fd / g.dt * 100) : base.ease(k, side).i;
           const s = q * (timeBox ? o.v : x) / (i / 100 * g.dt), other = side === 'o' ? 'i' : 'o';
           w.setEase(k, side, s, i);
-          if (base.linked(k)) w.setEase(k, other, s, base.ease(k, other).i);
+          if (!broken && base.linked(k)) w.setEase(k, other, s, base.ease(k, other).i);
         });
       });
     });
