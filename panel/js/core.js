@@ -520,6 +520,17 @@
       });
     });
   }
+  // Left and right handles become mirror images, halfway between the two. Null when no selected keyframe has both.
+  function equalHandles(sel) {
+    let done = false;
+    const keys = edit(sel, out => sel.forEach((ks, c) => ks.forEach(k => {
+      const base = view(c, c.prop.keys); if (!['i', 'o'].every(s => base.has(k, s) && base.ease(k, s).type === 'B')) return;
+      const a = base.offset(k, 'i'), b = base.offset(k, 'o'), t = (b.t - a.t) / 2, v = (b.v - a.v) / 2, l = base.seg(k, 'i').dt, r = base.seg(k, 'o').dt, w = view(c, out.get(c.uid));
+      const fit = clamp(t, Math.max(l, r) / 1000, Math.min(l, r)); // a handle cannot reach past the next keyframe
+      w.setEase(k, 'i', v / t, fit / l * 100); w.setEase(k, 'o', v / t, fit / r * 100); done = true;
+    })));
+    return done ? keys : null;
+  }
   function removeKeys(sel) {
     return edit(sel, out => {
       const gone = new Map();
@@ -562,6 +573,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, equalHandles, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

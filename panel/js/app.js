@@ -705,6 +705,12 @@
   }
 
   // ---------- switches ----------
+  $('equal').onclick = () => {
+    cv.focus(); if (busy || settling || drag) return;
+    const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
+    const r = C.equalHandles(sel); if (!r) return Boot.say('Select a smooth keyframe that has a handle on both sides.');
+    write(r, 'Equal handles', null);
+  };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
   function toggles() { $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });

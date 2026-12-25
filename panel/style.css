@@ -23,6 +23,7 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #fields h3{grid-column:1/-1;margin:0;font-size:12px;font-weight:600;color:var(--c)}
 #fields label{display:flex;flex-direction:column;gap:3px;min-width:0;color:#a8a8a8;font-size:11px}#fields input{width:100%;min-width:0;padding:0 6px;color:#eee;font-size:12px}#fields input:disabled{opacity:.45}
 #break{display:flex;align-items:center;gap:7px;margin:10px 0 0 2px;cursor:pointer}#break input{height:14px;width:14px;accent-color:#4a90e2;cursor:pointer}
+#equal{width:100%;margin-top:10px}
 #note{color:#8a8a8a;margin:12px 0;padding:10px 2px 0;border-top:1px solid #333;line-height:1.4;white-space:normal}
 #pop{position:absolute;width:90px;z-index:3}
 #settings{position:absolute;right:6px;top:36px;z-index:5;background:#2a2a2a;border:1px solid #111;padding:12px;box-shadow:0 4px 14px #0008}

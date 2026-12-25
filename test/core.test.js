@@ -183,3 +183,10 @@ test('rotating two keyframes turns them and their handles around their middle, l
   const down = mk([key(0, 1, 110), key(1, 3, 10)]), B = new Map([[c, [1, 2]], [down, [0, 1]]]), m = turn(15, B).keys; near(m.get(down.uid)[0].v[0], m.get(c.uid)[2].v[0]); A.ok(turn(15, B, c, true).keys.get(down.uid)[0].v[0] < 110);
   A.equal(C.pairs(new Map([[c, [0, 1, 2]]])), null); A.equal(C.pairs(new Map([[down, [0]]])), null);
 });
+test('equal handles meet halfway and mirror each other', () => {
+  const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
+  let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);
+  q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[-30, 50]], eo: [[30, 50]] }), key(2, 2, 0)], 1); [a, b] = both(q.w, 1); near(a.v, 0); near(b.v, 0); near(b.t, .5);
+  q = run([key(0, 0, 0), Object.assign(key(1, 5, 50), { ei: [[10, 100]], eo: [[10, 100]] }), key(2, 5.2, 60)], [0, 1, 2]); [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(b.v, 2);
+  A.equal(run([key(0, 0, 0), key(1, 1, 50)], [0, 1]).r, null); A.equal(run([key(0, 0, 0), key(1, 1, 5, 0, 30, 'L'), key(2, 2, 9)], 1).r, null);
+});
