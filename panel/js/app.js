@@ -67,7 +67,7 @@
     focus = new Set([...focus].filter(id => ids.has(id)));
     applyFocus();
     const sig = S.comp + '|' + shown.map(c => c.id).join();
-    if (sig !== viewSig) { viewSig = sig; ownView = false; if (opt.autozoom) fit(false); }
+    if (sig !== viewSig) { const fresh = !viewSig.startsWith(S.comp + '|'); viewSig = sig; if (shown.length || fresh) { ownView = false; if (opt.autozoom) fit(false, fresh); } } // with nothing to show, the view stays where it is
     layersUI(); refresh();
   }
   // What the animated parameters of each layer are called. Selected layers are known already; the filter asks After Effects about the rest.
@@ -182,7 +182,7 @@
   }
 
   // ---------- view ----------
-  function fit(onlySel) {
+  function fit(onlySel, whole) { // whole: without any curves, show the full length of the composition
     let a = Infinity, b = -Infinity, lo = Infinity, hi = -Infinity;
     const add = (t, y) => { a = Math.min(a, t); b = Math.max(b, t); lo = Math.min(lo, y); hi = Math.max(hi, y); };
     const from = onlySel && count() ? selection() : new Map(shown.map(c => [c, null]));
@@ -194,7 +194,7 @@
         ['i', 'o'].forEach(s => { if (w.has(k, s) && w.ease(k, s).type === 'B') { const o = w.offset(k, s); add(w.keys[k].t + o.t, d(w.val(k) + o.v)); } });
       }
     });
-    if (a === Infinity) { if (S && S.comp) V = { t0: 0, t1: S.dur, v0: 0, v1: 100 }; dirty = true; return; }
+    if (a === Infinity) { if (whole && S && S.comp) V = { t0: 0, t1: S.dur, v0: 0, v1: 100 }; dirty = true; return; }
     if (b - a < 1e-6) { const p = 10 * S.fd; a -= p; b += p; }
     if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
     const m = opt.margin / 100, f = m / (1 - 2 * m);
@@ -214,7 +214,7 @@
   }
   const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
-  $('zoomAll').onclick = () => { ownView = false; fit(false); cv.focus(); };
+  $('zoomAll').onclick = () => { ownView = false; fit(false, true); cv.focus(); };
   $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
@@ -576,7 +576,7 @@
     if (e.ctrlKey || e.altKey) return;
     if (k === 69) return shape(e.shiftKey ? 'flow' : 'smooth');
     if (k === 49 || k === 50) held[k - 48] = true;
-    else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
+    else if (k === 72) { ownView = false; fit(false, true); } else if (k === 83) { fit(true); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
     else if (k === 27) { if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
