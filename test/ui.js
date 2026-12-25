@@ -122,11 +122,11 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   // number boxes: drag to change, Alt fine, Shift coarse, one undo step, click still types
   await pg.mouse.click(gx(m(.5)), gy(m(.5))); await wait(); const fb = async (id, dx, dy, mod) => { const b = await pg.locator(id).boundingBox(), x = b.x + 30, y = b.y + 10; await pg.mouse.move(x, y); await pg.mouse.down(); if (mod) await pg.keyboard.down(mod); await pg.mouse.move(x + dx, y + dy, { steps: 6 }); await pg.mouse.up(); if (mod) await pg.keyboard.up(mod); await pg.waitForTimeout(250); return prop(0, 2); };
   const kv = async () => (await prop(0, 2))[1].v, v0 = await kv(); n0 = (await undo()).length;
-  r = await fb('#f_keyValue', 0, -20); A.ok(Math.abs(r[1].v - v0 - 20) < 1e-6, r[1].v); A.equal((await undo()).length, n0 + 1);
-  r = await fb('#f_keyValue', 0, 50, 'Alt'); A.ok(Math.abs(r[1].v - v0 - 15) < 1e-6, r[1].v); r = await fb('#f_keyValue', 0, -12, 'Shift'); A.ok(Math.abs(r[1].v - v0 - 135) < 1e-6, r[1].v);
-  r = await fb('#f_keyTime', 0, -25); A.equal(r[1].t, 1.2); const rt = +(await pg.inputValue('#f_rightTime')); await fb('#f_rightTime', 0, 10); A.ok(Math.abs(+(await pg.inputValue('#f_rightTime')) - rt + 2) < .01);
+  r = await fb('#f_keyValue', 20, 0); A.ok(Math.abs(r[1].v - v0 - 20) < 1e-6, r[1].v); A.equal((await undo()).length, n0 + 1);
+  r = await fb('#f_keyValue', -50, 0, 'Alt'); A.ok(Math.abs(r[1].v - v0 - 15) < 1e-6, r[1].v); r = await fb('#f_keyValue', 12, 0, 'Shift'); A.ok(Math.abs(r[1].v - v0 - 135) < 1e-6, r[1].v);
+  r = await fb('#f_keyTime', 25, 0); A.equal(r[1].t, 1.2); const rt = +(await pg.inputValue('#f_rightTime')); await fb('#f_rightTime', -10, 0); A.ok(Math.abs(+(await pg.inputValue('#f_rightTime')) - rt + 2) < .01);
   await pg.click('#f_keyValue'); A.equal(await pg.evaluate(() => document.activeElement.id), 'f_keyValue'); await pg.keyboard.type('50'); await pg.keyboard.press('Enter'); await wait(); A.equal(await kv(), 50);
-  { const b = await pg.locator('#f_keyValue').boundingBox(); n0 = (await undo()).length; await pg.mouse.move(b.x + 9, b.y + 9); await pg.mouse.down(); await pg.mouse.move(b.x + 9, b.y - 40, { steps: 3 }); await pg.keyboard.press('Escape'); await pg.mouse.up(); await wait(); A.equal(await kv(), 50); A.equal((await undo()).length, n0); }
+  { const b = await pg.locator('#f_keyValue').boundingBox(); n0 = (await undo()).length; await pg.mouse.move(b.x + 9, b.y + 9); await pg.mouse.down(); await pg.mouse.move(b.x + 49, b.y + 9, { steps: 3 }); await pg.keyboard.press('Escape'); await pg.mouse.up(); await wait(); A.equal(await kv(), 50); A.equal((await undo()).length, n0); }
   await pg.keyboard.press('Escape'); ok('number boxes drag like Cinema 4D');
   // arrow keys in a box, one undo step for a run of presses
   await pg.mouse.click(gx(m(.6)), gy(m(.5))); await pg.waitForTimeout(100); if ((await pg.inputValue('#f_keyValue')) !== '50') { await pg.keyboard.press('h'); await wait(); const f = await pg.evaluate(() => { const k = comp.L[0].kids[0].kids[2].k; return [k[1].t / k[2].t, k[1].v / k[2].v]; }); await pg.mouse.click(gx(m(f[0])), gy(m(f[1]))); await wait(); }

@@ -182,7 +182,7 @@
   }
 
   // ---------- view ----------
-  function fit(onlySel, whole) { // whole: without any curves, show the full length of the composition
+  function fit(onlySel, whole) { // whole: without any curves, show the time between the in and out points
     let a = Infinity, b = -Infinity, lo = Infinity, hi = -Infinity;
     const add = (t, y) => { a = Math.min(a, t); b = Math.max(b, t); lo = Math.min(lo, y); hi = Math.max(hi, y); };
     const from = onlySel && count() ? selection() : new Map(shown.map(c => [c, null]));
@@ -194,13 +194,14 @@
         ['i', 'o'].forEach(s => { if (w.has(k, s) && w.ease(k, s).type === 'B') { const o = w.offset(k, s); add(w.keys[k].t + o.t, d(w.val(k) + o.v)); } });
       }
     });
-    if (a === Infinity) { if (whole && S && S.comp) V = { t0: 0, t1: S.dur, v0: 0, v1: 100 }; dirty = true; return; }
+    if (a === Infinity) { if (whole && S && S.comp) { const f = opt.margin / (100 - 2 * opt.margin) * 100; V = Object.assign(workTime(), { v0: -f, v1: 100 + f }); } dirty = true; return; }
     if (b - a < 1e-6) { const p = 10 * S.fd; a -= p; b += p; }
     if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
     const m = opt.margin / 100, f = m / (1 - 2 * m);
     V = { t0: a - (b - a) * f, t1: b + (b - a) * f, v0: lo - (hi - lo) * f, v1: hi + (hi - lo) * f }; dirty = true;
   }
   // Time runs from the in to the out point; the height fits what the selected curves do in between
+  function workTime() { const [a, b] = S.work, e = (b - a) * .08; return { t0: a - e, t1: b + e }; }
   function fitWork() {
     if (!S || !S.comp) return;
     const [a, b] = S.work, m = opt.margin / 100, list = count() ? [...selection().keys()] : shown; let lo = Infinity, hi = -Infinity;
@@ -210,7 +211,7 @@
       if (hi - lo < 1e-6) { const p = Math.max(1, Math.abs(hi) * .1); lo -= p; hi += p; }
       const f = (hi - lo) * m / (1 - 2 * m); lo -= f; hi += f;
     }
-    const e = (b - a) * .08; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
+    V = Object.assign(workTime(), { v0: lo, v1: hi }); ownView = true; dirty = true;
   }
   const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
@@ -493,9 +494,9 @@
   window.addEventListener('mousemove', e => {
     if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
     if (drag.type === 'field') {
-      const d = drag, step = (e.clientX - d.x) - (e.clientY - d.y);
-      if (!d.go && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return;
-      d.go = true; d.x = e.clientX; d.y = e.clientY; document.body.classList.add('scrub');
+      const d = drag, step = e.clientX - d.x;
+      if (!d.go && Math.abs(step) < 4) return;
+      d.go = true; d.x = e.clientX; document.body.classList.add('scrub');
       // Added up move by move, so pressing Alt or Shift halfway never makes the number jump
       const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .1 : e.shiftKey ? 10 : 1);
       const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
@@ -655,12 +656,12 @@
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
     i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
-    // Drag up or right to raise the number, down or left to lower it, like Cinema 4D. A plain click types instead.
+    // Drag right to raise the number, left to lower it. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
       e.preventDefault(); if (busy || settling || drag) return;
       closePop(); if (typing()) document.activeElement.blur();
-      drag = { type: 'field', field: f, el: i, x: e.clientX, y: e.clientY, total: 0, sel: selection() };
+      drag = { type: 'field', field: f, el: i, x: e.clientX, total: 0, sel: selection() };
       frozen = new Map(shown.map(c => [c.id, range(c)]));
     });
     i.addEventListener('focus', () => i.select()); keepAll(i);
