@@ -258,7 +258,7 @@
     if (!S || !S.comp) return;
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const a = C.clamp(X(S.work[0]), AXIS, W), b = C.clamp(X(S.work[1]), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
-    inOut(RULER, H - RULER, '#131313', '#181818');
+    inOut(RULER, H - RULER, '#131313', '#1a1a1a');
     const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), whole = opt.relative ? 100 : 0, fr = C.autoStep(framePx, valuePx, whole);
     const q = opt.grid && C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
     const vg = C.valueGrid(valuePx, (q ? q.step : fr) * framePx, whole), rows = (step, fn) => { for (let i = Math.ceil(V.v0 / step - 1e-9); i * step <= V.v1; i++) fn(i * step, yAt(i * step)); }, across = colour => { g.strokeStyle = colour; g.beginPath(); rows(colour === '#222222' ? vg.line : Math.max(vg.line, vg.label), (v, y) => { g.moveTo(AXIS, y); g.lineTo(W, y); }); g.stroke(); };
@@ -306,7 +306,7 @@
     drawRings();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
-    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#222222'); g.fillStyle = '#999';
+    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#262626'); g.fillStyle = '#999';
     g.textAlign = 'right'; { const ink = g.fillStyle; labels.forEach(([v, y]) => { if (y > RULER + 6) { g.fillStyle = SIGN(v); g.fillText(num(v, 4) + (opt.relative ? '%' : ''), AXIS - 6, y); } }); g.fillStyle = ink; }
     g.textAlign = 'left'; ticks.forEach(([f, x]) => { if (x >= AXIS) { g.fillText(Math.round(f), x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); } });
     const cx = Math.round(X(S.t)) + .5;
