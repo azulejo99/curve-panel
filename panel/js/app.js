@@ -287,7 +287,18 @@
     sendTime(C.clamp(t, 0, S.dur - S.fd));
   }
   window.addEventListener('mousemove', e => {
-    if (!drag) return; const p = at(e), last = mouse; mouse = p; const d = drag;
+    if (!drag) return;
+    if (drag.type === 'field') {
+      const d = drag, step = (e.clientX - d.x) - (e.clientY - d.y);
+      if (!d.go && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return;
+      d.go = true; d.x = e.clientX; d.y = e.clientY; document.body.classList.add('scrub');
+      // Added up move by move, so pressing Alt or Shift halfway never makes the number jump
+      const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .01 : e.shiftKey ? 10 : 1);
+      const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
+      preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start) : null;
+      dirty = true; fieldsUI(); return;
+    }
+    const p = at(e), last = mouse; mouse = p; const d = drag;
     if (d.type === 'pan') { const kx = (V.t1 - V.t0) / (W - AXIS) * (p.x - last.x), ky = (V.v1 - V.v0) / (H - RULER) * (p.y - last.y); V = { t0: V.t0 - kx, t1: V.t1 - kx, v0: V.v0 + ky, v1: V.v1 + ky }; ownView = true; }
     else if (d.type === 'zoom') zoom(d.x, d.y, Math.exp(-(p.x - last.x) / 150), Math.exp((p.y - last.y) / 150));
     else if (d.type === 'time') scrub(p.x);
@@ -315,6 +326,12 @@
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d) return; drag = null;
+    if (d.type === 'field') {
+      document.body.classList.remove('scrub');
+      if (!d.go) { frozen = null; d.el.focus(); return; }
+      cv.focus(); if (preview) return write(preview, 'Set value', timesAfter(preview));
+      frozen = null; return refresh();
+    }
     if (d.type === 'box') {
       byList = false; if (!d.add) picked = new Map();
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
@@ -358,7 +375,7 @@
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) { ownView = false; fit(false); } else if (k === 83) { fit(true); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
-    else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; } else picked = new Map(); refresh(); }
+    else if (k === 27) { if (drag) { drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); } else picked = new Map(); refresh(); }
   });
   // Windows plays an alert when an Alt+letter press is left unhandled
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
@@ -415,6 +432,15 @@
   C.FIELDS.forEach(f => {
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = NAMES[f]; if (/leftTime|rightTime/.test(f)) l.className = 'gap';
     i.id = 'f_' + f; l.appendChild(i); $('fields').appendChild(l);
+    i.title = 'Drag up or down to change. Alt: tiny steps. Shift: big steps. Click to type.';
+    // Drag up or right to raise the number, down or left to lower it, like Cinema 4D. A plain click types instead.
+    i.addEventListener('mousedown', e => {
+      if (e.button || i.disabled || document.activeElement === i) return;
+      e.preventDefault(); if (busy || settling || drag) return;
+      closePop(); if (typing()) document.activeElement.blur();
+      drag = { type: 'field', field: f, el: i, x: e.clientX, y: e.clientY, total: 0, sel: selection() };
+      frozen = new Map(shown.map(c => [c.id, range(c)]));
+    });
     i.addEventListener('focus', () => i.select());
     i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { i.dataset.go = 1; i.blur(); cv.focus(); } if (e.key === 'Escape') { i.value = i.dataset.was; i.blur(); } });
     i.addEventListener('blur', () => { const go = i.dataset.go; delete i.dataset.go; if (go && i.value !== i.dataset.was) enter(f, i.value); else fieldsUI(); });
