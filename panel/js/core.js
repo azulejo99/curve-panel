@@ -563,25 +563,7 @@
     const pick = (from, room) => steps.find(m => m >= from && span(m) * px >= room && m !== 3) ?? steps[steps.length - 1];
     const step = pick({ frame: 0, sixth: 1, second: 6 }[level], 4), sixths = new Set(list(1));
     const number = steps.find(m => m >= step && span(m) * px >= 42) ?? steps[steps.length - 1];
-    return { step: span(step), lines: list(step).map(f => [f, f % fps === 0 ? 2 : sixths.has(f) ? 1 : 0]), numbers: list(number) };
-  }
-  /* Value grid with cells as close to square as round numbers allow. px: pixels per value unit; cell: width of a time cell in pixels.
-     line: distance between lines, label: distance between numbers (more or less often than the lines when cells are tiny or huge). */
-  const ROUND = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10], mantissa = x => x / Math.pow(10, Math.floor(Math.log10(x) + 1e-9)), isRound = x => ROUND.some(r => Math.abs(mantissa(x) - r) < 1e-6);
-  function valueGrid(px, cell, whole) { // whole: a value that must always fall on a line, such as 100 %
-    const whole1 = x => Math.abs(x - Math.round(x)) < 1e-6, lands = x => !whole || whole1(whole / x) || whole1(x / whole);
-    const want = cell / px, ten = Math.pow(10, Math.floor(Math.log10(want))); let line = ten, err = Infinity;
-    [ten / 10, ten, ten * 10].forEach(t => ROUND.forEach(r => { const e = Math.abs(Math.log(r * t / want)); if (e < err - 1e-9 && lands(r * t)) { err = e; line = r * t; } }));
-    let label = line; const wide = line * px;
-    if (wide < 30) label = line * ([2, 4, 5, 10, 20, 25, 50, 100, 125, 200, 250].find(n => n * wide >= 30 && isRound(n * line) && lands(n * line)) || 50);
-    else label = line / ([10, 8, 6, 5, 4, 3, 2].find(n => wide / n >= 45 && wide > 120 && isRound(line / n) && lands(line / n)) || 1);
-    return { line, label, err };
-  }
-  // Automatic grid: the round number of frames that gives readable cells, as square as possible
-  function autoStep(framePx, valuePx, whole) {
-    let best = 1, score = Infinity;
-    for (let k = 1; k < 1e7; k *= 10) [1, 2, 5].forEach(m => { const w = m * k * framePx; if (w < 45 || (w > 115 && score < Infinity)) return; const q = valueGrid(valuePx, w, whole).err + .15 * Math.abs(Math.log(w / 70)) + (w > 115 ? 10 : 0); if (q < score) { score = q; best = m * k; } });
-    return best;
+    return { lines: list(step).map(f => [f, f % fps === 0 ? 2 : sixths.has(f) ? 1 : 0]), numbers: list(number) };
   }
   /* Filter for parameter names. Words may come in any order and may be cut short: "x pos" finds X Position.
      Commas mean "or": "rotation, scale" finds both. */
@@ -634,6 +616,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, valueGrid, autoStep, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

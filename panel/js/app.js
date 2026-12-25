@@ -223,6 +223,7 @@
 
   // ---------- drawing ----------
   const num = (x, d = 3) => String(+x.toFixed(d));
+  const nice = x => { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; };
   const ZERO = '#8c8c8c', SIGN = v => Math.abs(v) < 1e-9 ? '#f0f0f0' : v > 0 ? '#8ccf96' : '#ec8c8c'; // numbers on the left: green above zero, red below
   const SIDE = { i: '#f4ab63', o: '#58d3bd' }; // left and right handles, the same colours as their boxes in style.css
   function handles(c, w, k, fn) {
@@ -259,14 +260,16 @@
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const a = C.clamp(X(S.work[0]), AXIS, W), b = C.clamp(X(S.work[1]), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
     inOut(RULER, H - RULER, '#151515', '#1c1c1c');
-    const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), whole = opt.relative ? 100 : 0, fr = C.autoStep(framePx, valuePx, whole);
+    const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), whole = opt.relative ? 100 : 0, fr = Math.max(1, nice(70 / framePx)), vs = nice(45 / valuePx);
     const q = opt.grid && C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
-    const vg = C.valueGrid(valuePx, (q ? q.step : fr) * framePx, whole), rows = (step, fn) => { for (let i = Math.ceil(V.v0 / step - 1e-9); i * step <= V.v1; i++) fn(i * step, yAt(i * step)); }, across = colour => { g.strokeStyle = colour; g.beginPath(); rows(colour === '#222222' ? vg.line : Math.max(vg.line, vg.label), (v, y) => { g.moveTo(AXIS, y); g.lineTo(W, y); }); g.stroke(); };
-    g.lineWidth = 1; if (vg.label > vg.line) across('#222222'); across(opt.grid ? '#303030' : '#2a2a2a'); rows(vg.label, (v, y) => labels.push([v, y]));
+    g.lineWidth = 1; g.strokeStyle = '#2a2a2a'; g.beginPath();
+    for (let i = Math.ceil(V.v0 / vs - 1e-9); i * vs <= V.v1; i++) { const y = yAt(i * vs); g.moveTo(AXIS, y); g.lineTo(W, y); labels.push([i * vs, y]); }
+    g.stroke();
     if (whole && !labels.some(l => Math.abs(l[0] - 100) < 1e-6)) { // zoomed far out: 100 % keeps its number and its neighbours make room
       const y = yAt(100); for (let i = labels.length - 1; i >= 0; i--) if (labels[i][0] && Math.abs(labels[i][1] - y) < 13) labels.splice(i, 1);
       if (!labels.some(l => Math.abs(l[1] - y) < 11)) labels.push([100, y]);
-    } g.strokeStyle = '#2a2a2a'; g.beginPath();
+    }
+    g.strokeStyle = '#2a2a2a'; g.beginPath();
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
     if (opt.grid) {
       ['#222222', '#303030', '#434343'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
