@@ -553,6 +553,18 @@
     }));
     return done ? keys : null;
   }
+  /* Time grid. level: 'frame', 'sixth' (of a second) or 'second'; f0..f1: frames in view; px: pixels per frame.
+     Lines always sit on whole frames, and restart at every second. A grid too dense to see moves on to the next wider one.
+     Returns lines as [frame, weight] with weight 0 frame, 1 sixth, 2 second, and the frames that get a number in the ruler. */
+  function timeGrid(level, fps, f0, f1, px) {
+    fps = Math.max(1, Math.round(fps));
+    const steps = [0, 1, 3, 6, 12, 30, 60, 90, 180, 360, 1800, 3600, 21600].filter(m => !m || m >= 6 || m * fps / 6 >= 1); // in sixths of a second; 0 is every frame
+    const span = m => m ? m * fps / 6 : 1, list = m => { const out = [], z = span(m); for (let n = Math.ceil((f0 - 1) / z); ; n++) { const f = m ? Math.round(n * z) : n; if (f > f1) return out; if (f >= f0) out.push(f); } };
+    const pick = (from, room) => steps.find(m => m >= from && span(m) * px >= room && m !== 3) ?? steps[steps.length - 1];
+    const step = pick({ frame: 0, sixth: 1, second: 6 }[level], 4), sixths = new Set(list(1));
+    const number = steps.find(m => m >= step && span(m) * px >= 42) ?? steps[steps.length - 1];
+    return { lines: list(step).map(f => [f, f % fps === 0 ? 2 : sixths.has(f) ? 1 : 0]), numbers: list(number) };
+  }
   function removeKeys(sel) {
     return edit(sel, out => {
       const gone = new Map();
@@ -595,6 +607,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, timeGrid, equalHandles, alignTangents, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

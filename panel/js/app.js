@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '' }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -190,6 +190,8 @@
     }
     const e = (b - a) * .08; V = { t0: a - e, t1: b + e, v0: lo, v1: hi }; ownView = true; dirty = true;
   }
+  const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
+  Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
   $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
@@ -239,7 +241,12 @@
     g.lineWidth = 1; g.strokeStyle = '#2a2a2a'; g.beginPath();
     const vs = nice((V.v1 - V.v0) * 45 / (H - RULER)), labels = [];
     for (let i = Math.ceil(V.v0 / vs); i * vs <= V.v1; i++) { const y = Math.round(H - (i * vs - V.v0) / (V.v1 - V.v0) * (H - RULER)) + .5; g.moveTo(AXIS, y); g.lineTo(W, y); labels.push([num(i * vs, 4) + (opt.relative ? '%' : ''), y]); }
-    const ticks = []; for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
+    const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
+    if (opt.grid) {
+      const q = C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, (W - AXIS) / (V.t1 - V.t0) * fd); g.stroke();
+      ['#282828', '#303030', '#434343'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
+      q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
+    } else for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
     g.stroke();
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
     const sel = selection();
@@ -719,7 +726,7 @@
     write(r, 'Align tangents', null);
   };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
-  function toggles() { $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };

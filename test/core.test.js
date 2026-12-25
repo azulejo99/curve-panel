@@ -205,3 +205,10 @@ test('continuous smooth also flows through the first and last keyframe', () => {
   for (const v of [[0, 100, 110], [0, 10, 200], [0, -90, -91, -300]]) { const c = mk(v.map((x, i) => key(i, i, x))), q = C.setType(new Map([[c, v.map((_, i) => i)]]), 'flow').get(c.uid), z = v.length - 1, up = Math.sign(v[1]), d0 = v[1] - v[0], d1 = v[z] - v[z - 1]; A.ok(o(q, 0) / d0 >= .5 && i_(q, z) / d1 >= .5); let last = v[0]; for (let t = 0; t <= z; t += .01) { const x = C.valueAt(c, q, t); A.ok((x - last) * up >= -1e-6, v + ' at ' + t); last = x; } }
   k = flow([key(0, 0, 0, 0, 30, 'H'), key(1, 1, 10), key(2, 2, 60)], [1, 2]); near(o(k, 1), 50); near(i_(k, 2), 50); A.equal(k[0].ot, 'H');
 });
+test('time grid: every frame, sixth of a second or second', () => {
+  const f = (l, fps, a, b, px = 50) => C.timeGrid(l, fps, a, b, px).lines.map(x => x[0]);
+  A.deepEqual(f('frame', 24, 0, 5), [0, 1, 2, 3, 4, 5]); A.deepEqual(f('sixth', 24, 0, 24), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f('sixth', 30, 0, 30), [0, 5, 10, 15, 20, 25, 30]); A.deepEqual(f('sixth', 60, 0, 30), [0, 10, 20, 30]); A.deepEqual(f('second', 24, -30, 50), [-24, 0, 24, 48]);
+  A.deepEqual(f('sixth', 25, 0, 50), [0, 4, 8, 13, 17, 21, 25, 29, 33, 38, 42, 46, 50]); A.deepEqual(f('sixth', 24000 / 1001, 0, 12), [0, 4, 8, 12]); A.deepEqual(f('sixth', 24, 2.5, 9), [4, 8]); A.deepEqual(f('sixth', 4, 0, 4), [0, 4]);
+  A.deepEqual(f('frame', 24, 0, 24, 2), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f('frame', 24, 0, 48, .5), [0, 24, 48]); A.deepEqual(f('second', 24, 0, 96, .1), [0, 48, 96]); A.ok(f('frame', 24, 0, 1e6, .0005).length < 2000);
+  const q = C.timeGrid('frame', 24, 0, 24, 12); A.deepEqual(q.lines.filter(x => x[1] === 2).map(x => x[0]), [0, 24]); A.deepEqual(q.lines.filter(x => x[1] === 1).map(x => x[0]), [4, 8, 12, 16, 20]); A.deepEqual(q.numbers, [0, 4, 8, 12, 16, 20, 24]);
+});
