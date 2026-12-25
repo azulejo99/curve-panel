@@ -209,6 +209,8 @@
   function tipUI() {
     const el = $('tip'), rows = drag && preview && drag.tip; el.hidden = !rows; if (!rows) return;
     el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
+    // While rotating it sits still in the corner farthest from the pair, so it never covers what is turning
+    if (drag.type === 'rotate') { el.style.transform = 'translate(' + (drag.mx > (AXIS + W) / 2 ? AXIS + 10 : W - el.offsetWidth - 10) + 'px,' + (drag.my > (RULER + H) / 2 ? RULER + 10 : H - el.offsetHeight - 10) + 'px)'; return; }
     const x = mouse.x + 18, y = mouse.y - el.offsetHeight - 14;
     el.style.transform = 'translate(' + Math.round(x + el.offsetWidth > W - 4 ? mouse.x - el.offsetWidth - 18 : x) + 'px,' + Math.round(C.clamp(y < RULER + 4 ? mouse.y + 20 : y, 0, H - el.offsetHeight)) + 'px)';
   }
@@ -263,6 +265,7 @@
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
+    drawGrips();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1a1a1a', '#303030'); g.fillStyle = '#999';
@@ -281,6 +284,34 @@
     paint();
   }, 40);
 
+  // ---------- rotating two keyframes ----------
+  // Each selected pair gets a small cross at its middle and a round grip above it
+  function grips() {
+    if (drag && drag.type !== 'rotate') return [];
+    const sel = drag ? drag.sel : selection(), list = S && S.comp && !busy ? C.pairs(sel) : null;
+    return (list || []).map(({ c, ks }) => {
+      const s = scaleOf(c), K = c.prop.keys, w = C.view(c, K), x = (X(K[ks[0]].t) + X(K[ks[1]].t)) / 2, y = (s.y(w.val(ks[0])) + s.y(w.val(ks[1]))) / 2, up = y - RULER > 62 ? -1 : 1;
+      const a = drag && drag.c === c ? drag.shown : 0; return { c, x, y, gx: x - Math.sin(a) * 46 * -up, gy: y + Math.cos(a) * 46 * up };
+    }).filter(q => q.x > AXIS && q.x < W && q.y > RULER && q.y < H);
+  }
+  function hitGrip(x, y) { let best = null, d = 11; grips().forEach(q => { const r = Math.hypot(q.gx - x, q.gy - y); if (r < d) { d = r; best = { grip: q, d }; } }); return best; }
+  function drawGrips() {
+    grips().forEach(q => {
+      g.strokeStyle = BLUE; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.gx, q.gy); g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.moveTo(q.x - 5, q.y); g.lineTo(q.x + 5, q.y); g.moveTo(q.x, q.y - 5); g.lineTo(q.x, q.y + 5); g.stroke();
+      g.fillStyle = drag ? BLUE : '#1b1b1b'; g.beginPath(); g.arc(q.gx, q.gy, 8, 0, 7); g.fill(); g.stroke();
+      g.strokeStyle = g.fillStyle = drag ? '#fff' : BLUE; g.lineWidth = 1.4; g.beginPath(); g.arc(q.gx, q.gy, 3.8, -.4, 4.4); g.stroke(); g.beginPath(); g.moveTo(q.gx + 5.8, q.gy - 3.4); g.lineTo(q.gx + 5, q.gy + .9); g.lineTo(q.gx + 1.6, q.gy - 1.8); g.fill(); g.lineWidth = 1;
+    });
+  }
+  function rotate(d, p) {
+    const now = Math.atan2(p.y - d.my, p.x - d.mx), step = Math.atan2(Math.sin(now - d.last), Math.cos(now - d.last)); d.last = now; d.turn -= step; // screen y points down
+    if (!d.go && Math.hypot(p.x - d.x, p.y - d.y) < 3) return; d.go = true;
+    const r = C.rotatePairs(d.sel, d.c, d.turn, c => ({ t: (W - AXIS) / (V.t1 - V.t0), v: 1 / Math.abs(scaleOf(c).per) }), S.fd, S.start, opt.same);
+    preview = r.angle ? r.keys : null; d.shown = r.angle;
+    const keys = r.keys.get(d.c.uid), row = (name, k) => [name, plain(Math.round((keys[k].t + S.start) / S.fd)) + ' f', 'value ' + plain(keys[k].v[d.c.dims[0]])], ks = d.sel.get(d.c);
+    d.tip = [['Angle', signed(r.angle * 180 / Math.PI) + '\u00B0'], row('First', ks[0]), row('Second', ks[1])];
+  }
+
   // ---------- hit testing ----------
   function hitHandle(x, y) {
     let best = null, d = 9;
@@ -298,7 +329,7 @@
     shown.forEach(c => { if (c.kind === 't') return; const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
     return best;
   }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = hitGrip(p.x, p.y) ? 'grab' : e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -324,8 +355,10 @@
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
     if (y < RULER) { drag = { type: 'time' }; scrub(x); return; }
-    const hk = hitKey(x, y), hh = hitHandle(x, y);
-    if (hh && (!hk || hh.d < hk.d)) {
+    const hk = hitKey(x, y), hh = hitHandle(x, y), hg = hitGrip(x, y);
+    if (hg && !(hk && hk.d < hg.d) && !(hh && hh.d < hg.d)) {
+      const q = hg.grip; drag = { type: 'rotate', c: q.c, x, y, mx: q.x, my: q.y, last: Math.atan2(y - q.y, x - q.x), turn: 0, shown: 0 };
+    } else if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys), sc = scaleOf(h.curve), o = w.offset(h.k, h.side), key = w.keys[h.k];
       drag = { type: 'handle', h, x, y, sc, w, vx: X(key.t + o.t) - X(key.t), vy: sc.y(w.val(h.k) + o.v) - sc.y(w.val(h.k)), i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
@@ -333,7 +366,7 @@
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, sc: scaleOf(hk.hit.curve), was: add } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
-    if (drag && (drag.type === 'key' || drag.type === 'handle')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, range(c)])); }
+    if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'rotate')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, range(c)])); }
     refresh();
   });
   function scrub(x) {
@@ -379,7 +412,8 @@
       const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
       d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
     }
-    dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
+    else if (d.type === 'rotate') rotate(d, p);
+    dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'rotate') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null;
@@ -394,6 +428,7 @@
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
       if (x1 - x0 > 3 || y1 - y0 > 3) shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), l = picked.get(c.id) || []; w.keys.forEach((k, i) => { const x = X(k.t), y = s.y(w.val(i)); if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !l.includes(k.t)) l.push(k.t); }); picked.set(c.id, l); });
     }
+    if (d.type === 'rotate') { if (preview) return write(preview, 'Rotate keyframes', timesAfter(preview)); frozen = null; return refresh(); }
     if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? d.label : 'Adjust handles', timesAfter(preview));
     // A plain click on one of several selected keyframes narrows the selection to it
     if (d.type === 'key' && !d.go && !d.was && count() > 1) { clicked = { picked, byList, at: performance.now() }; pick(d.h, false); }

@@ -171,3 +171,12 @@ test('continuous smooth keeps moving through middle keyframes and never overshoo
   let last = -1; for (let t = 0; t <= 2; t += .02) { const v = C.valueAt(c, k, t); A.ok(v >= last - 1e-9 && v <= 90 + 1e-9); last = v; } last = 90; for (let t = 2; t <= 4; t += .02) { const v = C.valueAt(c, k, t); A.ok(v <= last + 1e-9 && v >= 40 - 1e-9); last = v; }
   const T = o => ({ o, t: o, it: 'L', ot: 'L', ei: [[0, 20]], eo: [[0, 20]] }), m = C.buildCurves(81, { path: [1], chain: [], label: 'm', kind: 't', dims: 1, keys: [T(0), T(1), T(2)] })[0]; near(C.setType(new Map([[m, [0, 1, 2]]]), 'flow').get(m.uid)[1].eo[0][0], 1);
 });
+test('rotating two keyframes turns them around their middle and leaves handle angles alone', () => {
+  const size = () => ({ t: 100, v: 1 }), c = mk([key(0, 0, 0, 5), key(1, 1, 10, 7), key(2, 3, 110, 7), key(3, 6, 0, 5)]), S = new Map([[c, [1, 2]]]), turn = (a, s = S, g = c, same) => C.rotatePairs(s, g, a * Math.PI / 180, size, .04, 0, same);
+  const r = turn(20), k = r.keys.get(c.uid), d = x => [(x[2].t - x[1].t) * 100, x[2].v[0] - x[1].v[0]], ang = ([x, y]) => Math.atan2(y, x) * 180 / Math.PI; near(r.angle * 180 / Math.PI, 20); near((k[1].t + k[2].t) / 2, 2, .021); near((k[1].v[0] + k[2].v[0]) / 2, 60); A.ok(Math.abs(ang(d(k)) - ang(d(c.prop.keys)) - 20) < 1); A.ok(Math.abs(Math.hypot(...d(k)) - Math.hypot(200, 100)) < 3);
+  for (const x of [1, 2]) { near(k[x].t / .04, Math.round(k[x].t / .04)); A.deepEqual(k[x].ei, c.prop.keys[x].ei); A.deepEqual(k[x].eo, c.prop.keys[x].eo); } A.deepEqual(k[0], c.prop.keys[0]); A.deepEqual(k[3], c.prop.keys[3]);
+  A.ok(turn(170).angle < Math.PI / 2 && turn(170).keys.get(c.uid)[2].t - turn(170).keys.get(c.uid)[1].t > .03); A.equal(C.makeOp(1, c.prop, turn(0).keys.get(c.uid)), null);
+  const close = mk([key(0, .9, 0), key(1, 1, 0), key(2, 2, 100), key(3, 2.1, 0)]), q = turn(-40, new Map([[close, [1, 2]]]), close).keys.get(close.uid); A.ok(q[1].t > .9 && q[2].t < 2.1);
+  const down = mk([key(0, 1, 110), key(1, 3, 10)]), B = new Map([[c, [1, 2]], [down, [0, 1]]]), m = turn(15, B).keys; near(m.get(down.uid)[0].v[0], m.get(c.uid)[2].v[0]); A.ok(turn(15, B, c, true).keys.get(down.uid)[0].v[0] < 110);
+  A.equal(C.pairs(new Map([[c, [0, 1, 2]]])), null); A.equal(C.pairs(new Map([[down, [0]]])), null);
+});

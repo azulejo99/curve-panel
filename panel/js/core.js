@@ -372,6 +372,30 @@
   }
 
   // ---------- flipping ----------
+  // ---------- rotating ----------
+  // Pairs that can turn: two selected keyframes on a curve with real numbers. Null when the selection holds anything else.
+  function pairs(sel) {
+    const seen = new Set(), out = [];
+    for (const [c, ks] of sel) { if (c.kind !== 'n' || ks.length !== 2 || seen.has(c.uid)) return null; seen.add(c.uid); out.push({ c, ks }); }
+    return out.length ? out : null;
+  }
+  /* Turns each pair around the point halfway between its keyframes, as seen on screen. Handles keep their own angle.
+     size(curve) gives pixels per second and per value unit; angle is in radians, positive turns anticlockwise.
+     Curves going the other way than the grabbed one turn as a mirror image. Stops where a keyframe would pass another one. */
+  function rotatePairs(sel, grab, angle, size, fd, start, same) {
+    const rise = (c, ks) => Math.sign(view(c, c.prop.keys).val(ks[1]) - view(c, c.prop.keys).val(ks[0])), lead = rise(grab, sel.get(grab));
+    const jobs = pairs(sel).map(({ c, ks }) => {
+      const K = c.prop.keys, z = size(c), v = ks.map(k => K[k].v[c.dims[0]]), t = ks.map(k => K[k].t), mt = (t[0] + t[1]) / 2, mv = (v[0] + v[1]) / 2;
+      const x = (t[1] - t[0]) / 2 * z.t, y = (v[1] - v[0]) / 2 * z.v, r = rise(c, ks), sign = !same && lead && r && r !== lead ? -1 : 1, frame = q => Math.round((q + start) / fd) * fd - start;
+      return { c, ks, at: a => { const cs = Math.cos(a * sign), sn = Math.sin(a * sign), dt = (x * cs - y * sn) / z.t, dv = (x * sn + y * cs) / z.v; return { t: [frame(mt - dt), frame(mt + dt)], v: [mv - dv, mv + dv] }; },
+        ok: p => { const at = k => k === ks[0] ? p.t[0] : k === ks[1] ? p.t[1] : K[k] ? K[k].t : null; return ks.every(k => { const a = at(k - 1), b = at(k + 1); return (a === null || at(k) - a > fd * .5) && (b === null || b - at(k) > fd * .5); }); } };
+    });
+    const steps = Math.max(1, Math.ceil(Math.abs(angle) / (Math.PI / 180))); let reach = 0;
+    for (let i = 1; i <= steps; i++) { const a = angle * i / steps; if (!jobs.every(j => j.ok(j.at(a)))) break; reach = a; }
+    const keys = edit(sel, out => { if (reach) jobs.forEach(j => { const p = j.at(reach); j.ks.forEach((k, i) => { const key = out.get(j.c.uid)[k]; key.t = p.t[i]; j.c.dims.forEach(d => { key.v[d] = limit(j.c.prop, p.v[i]); }); }); }); });
+    return { keys, angle: reach };
+  }
+
   function flipTime(sel) { // plays the selected keyframes backwards, within the same stretch of time
     let a = Infinity, b = -Infinity; sel.forEach((ks, c) => ks.forEach(k => { const t = c.prop.keys[k].t; a = Math.min(a, t); b = Math.max(b, t); }));
     if (b - a < 1e-6) return null;
@@ -529,6 +553,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, pairs, rotatePairs, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
