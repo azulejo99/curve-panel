@@ -451,6 +451,9 @@
   let popKey = null;
   const popText = () => { const c = popKey && curves.find(x => x.id === popKey.id), keys = c && keysOf(c); return keys && keys[popKey.k] ? shownNum(C.view(c, keys).val(popKey.k)) : ''; };
   const boxText = (el, f, sel) => el === $('pop') ? popText() : fieldText(f, sel);
+  // Until something is typed, clicking or sweeping in a box keeps the whole old number highlighted, so typing always replaces it
+  function keepAll(el) { el.addEventListener('mousedown', e => { if (!e.button && document.activeElement === el && el.value === el.dataset.was) { e.preventDefault(); el.select(); } }); }
+  keepAll($('pop'));
   $('pop').title = 'Type a value, or use the arrow keys. Alt: tiny steps. Shift: big steps.';
   $('pop').addEventListener('keydown', e => {
     const el = $('pop'); e.stopPropagation();
@@ -540,7 +543,7 @@
   $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
   function enter(field, text) {
     const x = C.parseEntry(text), sel = selection();
-    if (!x) { Boot.say('Type a number, such as 12, +5 or =-5.'); return refresh(); }
+    if (!x) { Boot.say('Type a number, such as 12 or -5. To add or take away, type +=5 or -=5.'); return refresh(); }
     if (!sel.size || busy || settling) return refresh();
     const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', timesAfter(r));
   }
@@ -558,7 +561,7 @@
       drag = { type: 'field', field: f, el: i, x: e.clientX, y: e.clientY, total: 0, sel: selection() };
       frozen = new Map(shown.map(c => [c.id, range(c)]));
     });
-    i.addEventListener('focus', () => i.select());
+    i.addEventListener('focus', () => i.select()); keepAll(i);
     i.addEventListener('keydown', e => {
       e.stopPropagation();
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow(f, i, arrowStep(e, f)); }

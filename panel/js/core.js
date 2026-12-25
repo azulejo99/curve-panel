@@ -478,12 +478,12 @@
     });
   }
 
-  /* Number boxes. "12" and "=-5" set, "+3" and "-3" adjust. The boxes show a true minus sign (U+2212),
-     so editing a displayed negative number still sets it. */
+  /* Number boxes. "12" and "-5" replace the number; "+3" (or "+=3") adds and "-=3" takes away.
+     The boxes show a true minus sign (U+2212), so both kinds of minus are understood. */
   function parseEntry(text) {
     text = String(text).trim().replace(',', '.');
-    let m = /^([+-])\s*(\d*\.?\d+)$/.exec(text);
-    if (m) return { rel: true, x: (m[1] === '-' ? -1 : 1) * parseFloat(m[2]) };
+    let m = /^(\+=?|[-\u2212]=)\s*(\d+\.?\d*|\.\d+)$/.exec(text);
+    if (m) return { rel: true, x: (m[1][0] === '+' ? 1 : -1) * parseFloat(m[2]) };
     m = /^=?\s*([+\-\u2212]?)\s*(\d*\.?\d+|\d+\.)$/.exec(text);
     return m ? { rel: false, x: (m[1] && m[1] !== '+' ? -1 : 1) * parseFloat(m[2]) } : null;
   }

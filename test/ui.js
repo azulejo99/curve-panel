@@ -28,7 +28,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   A.equal(await pg.inputValue('#f_keyTime'), '30'); ok('selection survives a move');
   // boxes
   await pg.fill('#f_rightTime', '10'); await pg.press('#f_rightTime', 'Enter'); await wait(); A.equal(await pg.inputValue('#f_rightTime'), '10'); r = await prop(0, 2); A.ok(Math.abs(r[1].eo[0][1] - 50) < 1e-6); ok('Right Time box');
-  await pg.fill('#f_keyValue', '-3'); await pg.press('#f_keyValue', 'Enter'); await wait(); r = await prop(0, 2); A.ok(Math.abs(r[1].v - 60) < .5); ok('-3 adjusts');
+  await pg.fill('#f_keyValue', '-=3'); await pg.press('#f_keyValue', 'Enter'); await wait(); r = await prop(0, 2); A.ok(Math.abs(r[1].v - 60) < .5); ok('-=3 takes away');
   await shot('rotation');
   // handles: Alt keeps length, Ctrl keeps angle, Shift breaks
   const hnd = () => pg.evaluate(() => { const k = comp.L[0].kids[0].kids[2].k[1]; return [k.ei[0].speed, k.ei[0].influence, k.eo[0].speed, k.eo[0].influence]; });

@@ -49,7 +49,7 @@ test('mixed XYZ smooth leaves other dimension shape alone', () => {
   A.equal(cs.length, 2); const k = C.setType(new Map([[cs[0], [0, 1]]]), 'smooth').get(cs[0].uid); near(C.valueAt(cs[1], k, .25), 10, 1e-4);
 });
 test('number boxes', () => {
-  A.deepEqual(C.parseEntry('+10'), { rel: true, x: 10 }); A.deepEqual(C.parseEntry('-10'), { rel: true, x: -10 });
+  A.deepEqual(C.parseEntry('+10'), { rel: true, x: 10 }); A.deepEqual(C.parseEntry('-10'), { rel: false, x: -10 }); A.deepEqual(C.parseEntry('-=10'), { rel: true, x: -10 }); A.deepEqual(C.parseEntry('+=2.5'), { rel: true, x: 2.5 }); A.deepEqual(C.parseEntry('-.5'), { rel: false, x: -.5 });
   A.deepEqual(C.parseEntry('=-10'), { rel: false, x: -10 }); A.deepEqual(C.parseEntry('\u221212'), { rel: false, x: -12 }); A.equal(C.parseEntry('abc'), null);
   const c = up(), S = new Map([[c, [0]]]), fd = 1 / 25, r = C.setField(S, 'rightTime', C.parseEntry('10'), fd).get(c.uid);
   near(C.view(c, r).offset(0, 'o').t / fd, 10);
