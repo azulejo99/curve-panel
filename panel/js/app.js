@@ -9,7 +9,7 @@
   let S = null;               // latest read from After Effects
   let curves = [], shown = [], focus = new Set(), picked = new Map(); // picked: curve id -> key times
   let preview = null;         // uid -> keys while dragging or writing
-  let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false;
+  let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false, glide = null;
   let byList = false, clicked = null; // byList: the selection came from the layer list, not from choosing keyframes
   let W = 0, H = 0, lock = false, drag = null, busy = false, settling = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
 
@@ -17,6 +17,10 @@
   const keysOf = c => preview && preview.get(c.uid) || c.prop.keys;
   const X = t => AXIS + (t - V.t0) / (V.t1 - V.t0) * (W - AXIS), T = x => V.t0 + (x - AXIS) / (W - AXIS) * (V.t1 - V.t0);
   const range = c => {
+    const r = rangeNow(c), was = glide && glide.ranges && glide.ranges.get(c.id); if (!was) return r;
+    const mix = (x, y) => x + (y - x) * glide.q; return { a: mix(was.a, r.a), m: 1 / mix(1 / was.m, 1 / r.m) };
+  };
+  const rangeNow = c => {
     if (!opt.relative) return { a: 0, m: 1 };
     if (frozen && frozen.has(c.id)) return frozen.get(c.id);
     const w = C.view(c, c.prop.keys); let lo = Infinity, hi = -Infinity;
@@ -115,14 +119,14 @@
       const c = curves.find(x => x.uid === uid), op = C.makeOp(c.layer, c.prop, keys);
       if (op) ops.push(op);
     });
-    if (!ops.length) { preview = null; frozen = null; if (followed && opt.autozoom && !ownView) glideTo(() => fit(false)); followed = false; refresh(); return; }
+    if (!ops.length) { preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
     try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
-    busy = false; frozen = null; wanted = null;
+    busy = false; frozen = null; wanted = null; const was = ranges();
     try { await read(ids()); } finally { settling = false; } preview = null;
-    if (failed) Boot.say(failed.message, true); else if (opt.autozoom && !ownView) { if (followed) glideTo(() => fit(false)); else fit(false); }
+    if (failed) Boot.say(failed.message, true); else reframe(was);
     followed = false; refresh(); paint();
   }
   const timesAfter = edited => {
@@ -166,8 +170,8 @@
         if (!button) { await pause(120); while (reading) await pause(15); now = await Host.call('read', { ids: ids() }); }
         if (now && animation(now) !== before) Boot.note(name + ' done by After Effects, now at ' + now.rev);
         else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
-        wanted = null; await read(lock ? ids() : null);
-        if (opt.autozoom && !ownView) fit(false); refresh();
+        wanted = null; const was = ranges(), sig = viewSig; await read(lock ? ids() : null);
+        if (sig === viewSig) reframe(was); refresh();
         paint(); [60, 200, 500].forEach(ms => setTimeout(paint, ms));
         if (!typing()) { window.focus(); cv.focus(); }
       } catch (e) { Boot.note(name + ' failed: ' + e.message); Boot.say(e.message, true); }
@@ -489,14 +493,18 @@
     const t = side(V.t0, V.t1, home.t0, home.t1, v.x), l = side(V.v0, V.v1, home.v0, home.v1, -v.y);
     V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; (d.type === 'key' ? dragKey : dragHandle)(d, mouse, d.mods); dirty = true; fieldsUI();
   }
-  // After following, the view travels to where it belongs instead of jumping
-  let glide = null;
-  function glideTo(set) { const from = V; set(); glide = { from, to: V, at: performance.now(), now: from }; V = from; dirty = true; }
+  // After an edit the view travels quickly to where it belongs instead of jumping. In Relative the curves change scale as well, along the same way.
+  const ranges = () => opt.relative ? new Map(shown.map(c => [c.id, range(c)])) : null;
+  function reframe(was) { const move = opt.autozoom && !ownView; if (move || was) glideTo(() => { if (move) fit(false); }, was); }
+  function glideTo(set, was) {
+    const from = V; glide = null; set(); dirty = true; if (opt.instant) return; // instant: for the tests
+    glide = { from, to: V, at: performance.now(), now: from, ranges: was, q: 0 }; V = from;
+  }
   function gliding() {
-    if (!glide) return; if (V !== glide.now) { glide = null; return; } // something else moved the view
-    const f = C.clamp((performance.now() - glide.at) / 320, 0, 1), q = f * f * (3 - 2 * f), v = {};
+    if (!glide) return; dirty = true; if (V !== glide.now) { glide = null; return; } // something else moved the view
+    const f = C.clamp((performance.now() - glide.at) / 220, 0, 1), q = glide.q = f * f * (3 - 2 * f), v = {};
     Object.keys(glide.to).forEach(k => { v[k] = glide.from[k] + (glide.to[k] - glide.from[k]) * q; });
-    V = f < 1 ? v : glide.to; if (f < 1) glide.now = V; else glide = null; dirty = true;
+    V = f < 1 ? v : glide.to; if (f < 1) glide.now = V; else glide = null;
   }
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); }
@@ -526,7 +534,7 @@
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null; followed = !!d.home && !!preview;
-    if (d.home && !preview && opt.autozoom && !ownView) glideTo(() => fit(false));
+    if (d.home && !preview) reframe();
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
@@ -628,11 +636,11 @@
     busy = true; let r = null;
     try { r = await Host.call('paste', { comp: S.comp, t: S.t, relative: opt.pasteRel, targets: C.pasteNew(clip, ids()) }); }
     catch (e) { Boot.say(e.message, true); }
-    busy = false; wanted = null; focus = new Set(); await read(ids()); if (!r) return;
+    busy = false; wanted = null; const was = ranges(), sig = viewSig; focus = new Set(); await read(ids()); if (!r) return;
     picked = new Map();
     r.made.forEach(m => shown.forEach(c => { if (c.uid === m.layer + ':' + m.path.join('.') && (!m.dims || c.dims.some(d => m.dims.includes(d)))) picked.set(c.id, m.times); }));
     if (r.missed.length) Boot.say('Skipped, no matching property: ' + r.missed.join(', '), true);
-    if (opt.autozoom && !ownView) fit(false); refresh();
+    if (viewSig === sig) reframe(was); refresh();
   }
   function pasteEasing() {
     if (busy || settling || drag) return; if (!clip) return Boot.say('Copy some keyframes first.');

@@ -4,7 +4,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
   const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1100, height: 460 }, deviceScaleFactor: 2 }), errs = [];
   pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) errs.push(m.text()); });
-  pg.setDefaultTimeout(3000); await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') }); await pg.addInitScript(() => { localStorage.opt = '{"live":false}'; }); await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
+  pg.setDefaultTimeout(3000); await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') }); await pg.addInitScript(() => { localStorage.opt = '{"live":false,"instant":true}'; }); await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
   const prop = (l, i) => pg.evaluate(([l, i]) => comp.L[l].kids[0].kids[i].k.map(k => ({ t: +k.t.toFixed(4), v: k.v, it: k.it, ot: k.ot, ei: k.ei.map(e => [e.speed, e.influence]), eo: k.eo.map(e => [e.speed, e.influence]) })), [l, i]);
   const undo = () => pg.evaluate(() => undo.slice()), wait = () => pg.waitForTimeout(120), ok = m => console.log('ok', m);
   const out = process.argv[2], shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
