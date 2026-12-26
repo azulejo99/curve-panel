@@ -514,7 +514,7 @@
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
     if (on) { g.beginPath(); g.arc(q.px, q.py, 2.6, 0, 7); g.fillStyle = '#ffd34d'; g.fill(); } // sitting exactly on a keyframe or on a point of the box
     if (!caught) return; const f = opt.instant ? 1 : Math.min(1, (performance.now() - drag.caughtAt) / 140), e = 1 - (1 - f) * (1 - f); // a ring closes in on the spot at the moment it catches, wide enough to be seen around the pointer
-    g.beginPath(); g.arc(q.px, q.py, 26 - 13 * e, 0, 7); g.globalAlpha = .3 + .7 * e; g.strokeStyle = '#111'; g.lineWidth = 2; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = .75; g.stroke(); g.globalAlpha = 1; g.lineWidth = 1; if (f < 1) dirty = true;
+    g.beginPath(); g.arc(q.px, q.py, 26 - 13 * e, 0, 7); g.globalAlpha = .3 + .7 * e; g.strokeStyle = '#111'; g.lineWidth = 2.5; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; g.lineWidth = 1; if (f < 1) dirty = true;
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
     const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
@@ -543,7 +543,7 @@
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']);
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'move'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? gripCursor(o) : ''; }
+  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? gripCursor(o) : ''; }
   cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
@@ -572,7 +572,7 @@
     if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
     const hk = hitKey(x, y), hh = hitHandle(x, y), piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
       grip = !hk && !hh && hitGrip(x, y);
-    if (piv) { drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
+    if (piv) { document.body.classList.add('anchor'); drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
     } else if (grip) { drag = { type: 'grip', q: grip.q, sx: grip.sx, sy: grip.sy, x, y };
     } else if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
@@ -663,7 +663,7 @@
     if (drag && drag.go && drag.mods) (drag.type === 'key' ? dragKey : dragHandle)(drag, mouse, drag.mods); // keeps up with the mouse
   }
   let movedAt = performance.now();
-  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); }
+  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
   window.addEventListener('mousemove', e => {
     if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
     if (drag.type === 'field') {
