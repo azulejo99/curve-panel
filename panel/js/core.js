@@ -5,7 +5,7 @@
   const clampInf = i => clamp(i, 0.1, 100);
   /* Middle keyframes fit their handles to the keyframes around them. After Effects has no room for a note about that, so the lengths of the handles
      carry it: a tenth of a percent minus .0437, far too little to see. Changing such a handle in any other way takes the mark off. */
-  const MARK = .0437, marked = i => Math.abs(i * 10 + MARK * 10 - Math.round(i * 10 + MARK * 10)) < 4e-3, mark = i => Math.round(clamp(i, 1, 100) * 10) / 10 - MARK, unmark = i => marked(i) ? i + MARK : i;
+  const MARK = .0437, marked = i => Math.abs(i * 10 + MARK * 10 - Math.round(i * 10 + MARK * 10)) < 4e-3, mark = i => Math.floor(clamp(i, .2, 100) * 10 + 1e-6) / 10 - MARK, unmark = i => marked(i) ? i + MARK : i;
   const cloneKeys = keys => keys.map(k => Object.assign({}, k, {
     v: k.v && k.v.slice(), ei: k.ei && k.ei.map(e => e.slice()), eo: k.eo && k.eo.map(e => e.slice()) }));
 
@@ -129,44 +129,57 @@
     return out;
   }
   function isFitted(w, k) { if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); return a.type === 'B' && b.type === 'B' && marked(a.i) && marked(b.i); }
-  /* Both handles in one line and as long as they can be: each reaches the time of the keyframe next to it or its value, and never goes past either,
-     so the curve stays between the two. The line aims at the end of a neighbour's handle, the one that takes the flatter line; steeper or flatter
-     than both would add an extra wave to the curve. */
-  function room(w, k) { // the line the handles lie on, and the longest they can be on it
-    const L = w.seg(k, 'i'), R = w.seg(k, 'o'), p = L.dv / L.dt, q = R.dv / R.dt; let m = 0;
-    if (p * q > 0) {
-      const up = Math.sign(p), aim = (g, n, side) => { if (w.ease(n, side).type === 'H') return Math.abs(g.dv / g.dt); const o = w.offset(n, side), x = g.dt - Math.abs(o.t), y = up * g.dv - Math.abs(o.v) * Math.sign(o.v * up) * (side === 'o' ? 1 : -1); return x > 1e-6 && y > 0 ? y / x : Infinity; };
-      const flat = Math.min(Math.abs(p), Math.abs(q)); m = up * clamp(Math.min(aim(L, k - 1, 'o'), aim(R, k + 1, 'i')), flat, 4 * flat);
+  /* The handles of a middle keyframe: both in one line, and of all angles and lengths the ones that give the smoothest curve through it, given the
+     keyframes on both sides, which stay as they are. Neither handle goes past the time or the value of the keyframe next to it, so the curve cannot either.
+     Smooth means little bending, bending that changes gradually, and no sudden change of it at the keyframe itself, as seen on screen. */
+  const WIDE = 1.4, STEEP = 8 / WIDE, SHORT = .02; // the whole move drawn this much wider than tall; the steepest line; the shortest handle at that angle, as a share of its side
+  function fit(w, k) {
+    const key = w.keys[k], L = w.seg(k, 'i'), R = w.seg(k, 'o'), T = (L.dt + R.dt) / WIDE, V = Math.max(Math.abs(L.dv + R.dv), Math.abs(L.dv), Math.abs(R.dv)) || 1, up = Math.sign(L.dv + R.dv) || 1;
+    const tip = (n, s) => w.ease(n, s).type === 'H' ? { t: 0, v: 0 } : w.offset(n, s), a = tip(k - 1, 'o'), b = tip(k + 1, 'i');
+    // Both halves seen from the middle keyframe, the left one turned round: where the next keyframe is, and the tip of its handle
+    const l = { t: L.dt / T, v: up * L.dv / V, x: (L.dt - a.t) / T, y: up * (L.dv - a.v) / V }, r = { t: R.dt / T, v: up * R.dv / V, x: (R.dt + b.t) / T, y: up * (R.dv + b.v) / V };
+    const N = 20, half = (q, m, h) => {
+      const x1 = h, x2 = q.x - h, x3 = q.t - q.x, y1 = h * m, y2 = q.y - y1, y3 = q.v - q.y; let sum = 0, last = 0, ls = 0, at = 0;
+      for (let n = 0; n <= N; n++) {
+        const u = n / N, z = 1 - u, dx = 3 * (z * z * x1 + 2 * z * u * x2 + u * u * x3), dy = 3 * (z * z * y1 + 2 * z * u * y2 + u * u * y3), ex = 6 * (z * (x2 - x1) + u * (x3 - x2)), ey = 6 * (z * (y2 - y1) + u * (y3 - y2));
+        const g = Math.sqrt(Math.max(1e-5, dx * dx + dy * dy)), c = (dx * ey - dy * ex) / (g * g * g); sum += c * c * g * (n && n < N ? 1 : .5) / N;
+        if (n) sum += .02 * (c - last) * (c - last) / Math.max(1e-3, (g + ls) / 2 / N); else at = c; last = c; ls = g;
+      }
+      return { sum, at };
+    };
+    const inside = l.v > 1e-9 && r.v > 1e-9, most = (q, m) => m ? Math.min(q.t, q.v / m) : q.t, join = (A, B) => A.sum + B.sum + .3 * (A.at + B.at) * (A.at + B.at);
+    const cost = x => { const m = inside ? Math.exp(x[0]) : 0; return join(half(l, m, most(l, m) * x[1]), half(r, m, most(r, m) * x[2])); };
+    let best = [0, .5, .5], least = Infinity, low = 0, high = 0; const F = [.08, .2, .32, .44, .56, .68, .84, 1];
+    if (inside) { high = Math.log(Math.min(STEEP, l.v / l.t / SHORT, r.v / r.t / SHORT)); low = Math.min(high, Math.log(Math.min(l.v / l.t, r.v / r.t) * .6)); } // level when the keyframe is a peak or level with a neighbour
+    for (let n = 0, all = inside ? 24 : 0; n <= all; n++) {
+      const e = low + (all ? n / all : 0) * (high - low), m = inside ? Math.exp(e) : 0, A = F.map(f => half(l, m, most(l, m) * f)), B = F.map(f => half(r, m, most(r, m) * f));
+      A.forEach((x, i) => B.forEach((y, j) => { const c = join(x, y); if (c < least) { least = c; best = [e, F[i], F[j]]; } }));
     }
-    const most = x => m ? Math.min(1, x / m) * 100 : 100; return { m, i: most(p), o: most(q) };
+    for (let step = .1; step > 1e-3; step /= 2) for (let go = true, n = 0; go && n < 40; n++) { go = false;
+      for (const d of inside ? [0, 1, 2] : [1, 2]) for (const s of [-step, step]) { const x = best.slice(); x[d] = d ? clamp(x[d] + s, .08, 1) : clamp(x[0] + s, low, high); const c = cost(x); if (c < least - 1e-9) { least = c; best = x; go = true; } } }
+    const m = inside ? Math.exp(best[0]) : 0; key.it = key.ot = 'B';
+    w.setEase(k, 'i', up * m * V / T, most(l, m) * best[1] / l.t * 100, true); w.setEase(k, 'o', up * m * V / T, most(r, m) * best[2] / r.t * 100, true);
   }
-  // reach: how much of that length to use, 1 is all of it. It is not written down anywhere; reachOf reads it back from the handles.
-  function fit(w, k, reach) { const key = w.keys[k], r = room(w, k); key.it = key.ot = 'B'; w.setEase(k, 'i', r.m, r.i * reach, true); w.setEase(k, 'o', r.m, r.o * reach, true); }
-  function reachOf(w, k) { const r = room(w, k), side = r.i > r.o ? 'i' : 'o'; return clamp(Math.round(unmark(w.ease(k, side).i) / r[side] * 100) / 100, .05, 1); }
-  function fitAll(w, list) { for (let n = 0; n < (list.length > 1 ? 4 : 1); n++) list.forEach(([k, reach]) => fit(w, k, reach)); } // two of them next to each other depend on one another
+  function fitAll(w, list) { for (let n = 0; n < (list.length > 1 ? 4 : 1); n++) list.forEach(k => fit(w, k)); } // two of them next to each other depend on one another
   function refit(sel, out, follow) {
     const mine = new Map(), props = new Map(); sel.forEach((ks, c) => { props.set(c.uid, c); if (!mine.has(c.uid)) mine.set(c.uid, new Set()); ks.forEach(k => mine.get(c.uid).add(k)); });
     props.forEach((c, uid) => { if (c.kind === 't') return; const old = c.prop.keys, now = out.get(uid);
       (c.kind === 's' ? [0] : old[0] ? old[0].v.map((_, d) => d) : []).forEach(d => {
-        const was = view({ dims: [d], kind: c.kind }, old), list = []; now.forEach((key, k) => { if (!key.ins && (follow || !mine.get(uid).has(key.o)) && k && k < now.length - 1 && key.it === 'B' && key.ot === 'B' && isFitted(was, key.o)) list.push([k, reachOf(was, key.o)]); });
+        const was = view({ dims: [d], kind: c.kind }, old), list = []; now.forEach((key, k) => { if (!key.ins && (follow || !mine.get(uid).has(key.o)) && k && k < now.length - 1 && key.it === 'B' && key.ot === 'B' && isFitted(was, key.o)) list.push(k); });
         if (list.length) fitAll(view({ dims: [d], kind: c.kind }, now), list);
       });
     });
   }
-  // The slider below that button is about the middle keyframes among the selected ones. fittedOnes: how long each of those is, null without any
-  const middles = (c, ks) => c.kind === 't' ? [] : ks.filter(k => isFitted(view(c, c.prop.keys), k));
-  function fittedOnes(sel) { const out = [...sel].flatMap(([c, ks]) => middles(c, ks).map(k => reachOf(view(c, c.prop.keys), k))); return out.length ? out : null; }
-  function setReach(sel, reach) { return edit(sel, out => sel.forEach((ks, c) => fitAll(view(c, out.get(c.uid)), middles(c, ks).map(k => [k, reach])))); }
   /* The middle keyframe button. Two selected neighbours get a new keyframe halfway between them, on the curve, which keeps its shape
      around them: their handles only get shorter along with the stretch they belong to.
      Otherwise the selected keyframes that have one on both sides get their handles fitted. */
-  function middle(sel, fd, start, reach = 1) {
+  function middle(sel, fd, start) {
     const pairs = [], inner = new Map();
     sel.forEach((sorted, c) => { if (c.kind === 't') return; const ks = sorted.slice().sort((a, b) => a - b);
       if (ks.length === 2 && ks[1] === ks[0] + 1) { if (c.prop.keys[ks[0]].ot !== 'H') pairs.push([c, ks[0]]); return; } const mid = ks.filter(k => k > 0 && k < c.prop.keys.length - 1); if (mid.length) inner.set(c, mid); });
     if (!pairs.length) return !inner.size ? null : { added: false, keys: edit(inner, out => {
       inner.forEach((ks, c) => ks.forEach(k => storeLook(c, out.get(c.uid)[k], k)));
-      inner.forEach((ks, c) => fitAll(view(c, out.get(c.uid)), ks.map(k => [k, reach])));
+      inner.forEach((ks, c) => fitAll(view(c, out.get(c.uid)), ks));
     }) };
     const out = new Map(), jobs = new Map(); pairs.forEach(([c, a]) => { if (!jobs.has(c.uid)) jobs.set(c.uid, []); jobs.get(c.uid).push({ c, a }); });
     jobs.forEach((list, uid) => {
@@ -178,8 +191,8 @@
       const spot = new Map(); keys.forEach((k, i) => { if (!k.ins) spot.set(k.o, i); }); let done = false;
       list.forEach(({ c, a }) => {
         const k = spot.get(a) + 1; if (!keys[k].ins) return; done = true; const w = view(c, keys), was = view(c, old);
-        fit(w, k, reach);
-        [[k - 1, a], [k + 1, a + 1]].forEach(([n, o]) => { if (isFitted(was, o)) fit(w, n, reachOf(was, o)); });
+        fit(w, k);
+        [[k - 1, a], [k + 1, a + 1]].forEach(([n, o]) => { if (isFitted(was, o)) fit(w, n); });
       });
       if (done) out.set(uid, keys);
     });
@@ -719,6 +732,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, fittedOnes, setReach, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

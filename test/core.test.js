@@ -201,11 +201,11 @@ test('loops repeat, add up or swing back and forth', () => {
   }
   const s = mk([key(0, 0, 0, 20), key(1, 1, 20, 20)]); s.prop.loop = ['continue', 'continue']; near(C.loopedAt(s, s.prop.keys, 3), 60); near(C.loopedAt(s, s.prop.keys, -1), -20);
 });
-test('a middle keyframe has handles as long as possible, and never lets the curve past its neighbours', () => {
+test('a middle keyframe never lets the curve past its neighbours', () => {
   const fd = .04, again = (c, keys) => Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: keys.map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo, si: k.si, so: k.so })) }) });
-  const good = (c, K, tag) => { // both handles touch the time or the value of the neighbour, in one line; the curve only goes one way and waves no more than an S
+  const good = (c, K, tag) => { // both handles in one line and within the time and value of the neighbours; the curve only goes one way and waves no more than an S
     const w = C.view(c, K), v0 = w.val(0), v1 = w.val(2), up = Math.sign(v1 - v0), D = Math.abs(v1 - v0); A.ok(C.isFitted(w, 1), tag); A.ok(w.linked(1), tag);
-    if ((w.val(1) - v0) * up > 0 && (v1 - w.val(1)) * up > 0) for (const [s, n] of [['i', 0], ['o', 2]]) { const o = w.offset(1, s), g = w.seg(1, s); A.ok(Math.abs(o.t) <= g.dt + 1e-9 && Math.abs(o.v) <= Math.abs(g.dv) * 1.0002 + 1e-9, tag); A.ok(w.ease(1, s).i > 99.8 || Math.abs(o.v) > Math.abs(g.dv) * .985, 'maxed out ' + tag + ' ' + w.ease(1, s).i); }
+    if ((w.val(1) - v0) * up > 0 && (v1 - w.val(1)) * up > 0) for (const [s, n] of [['i', 0], ['o', 2]]) { const o = w.offset(1, s), g = w.seg(1, s); A.ok(Math.abs(o.t) <= g.dt + 1e-9 && Math.abs(o.v) <= Math.abs(g.dv) * 1.0002 + 1e-9, tag); }
     const S = Array.from({ length: 401 }, (_, i) => (C.valueAt(c, K, K[0].t + (K[2].t - K[0].t) * i / 400) - v0) / (v1 - v0)), top = Math.max(1, (w.val(1) - v0) / (v1 - v0)), low = Math.min(0, (w.val(1) - v0) / (v1 - v0));
     A.ok(Math.max(...S) <= top + 1e-4 && Math.min(...S) >= low - 1e-4, 'past a neighbour ' + tag); if (top === 1 && low === 0) S.forEach((x, i) => { if (i) A.ok(x >= S[i - 1] - 1e-5, 'turns back ' + tag); });
   };
@@ -224,14 +224,14 @@ test('a middle keyframe has handles as long as possible, and never lets the curv
   const xy = C.buildCurves(77, { path: [1], chain: [['T', 'T']], name: 'p', label: 'p', kind: 'n', dims: 2, keys: [0, 1].map(o => ({ o, t: o * 2, v: [o * 10, 5 - o * 5], it: 'B', ot: 'B', ei: [[0, 40], [0, 20]], eo: [[0, 40], [0, 20]] })) }), q = C.middle(new Map(xy.map(c => [c, [0, 1]])), fd, 0).keys.get(xy[0].uid); A.equal(q.length, 3); xy.forEach(c => good(c, q, c.name));
   const s = mk([0, 1].map(o => ({ o, t: o * 2, v: [o * 300, o * 400], it: 'B', ot: 'B', ei: [[0, 40]], eo: [[0, 40]], si: [0, 0], so: [0, 0] })), { kind: 's', dims: 2 }), z = C.middle(new Map([[s, [0, 1]]]), fd, 0).keys.get(s.uid); near(z[1].v[0], 150, .1); near(z[1].v[1], 200, .1); good(s, z, 'path');
 });
-test('the handles of a middle keyframe can use a part of their longest length, and keep that part', () => {
-  const fd = .04, fresh = (c, keys) => Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: keys.map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo, si: k.si, so: k.so })) }) }), one = m => new Map([[m, [1]]]);
-  for (const [i0, i1] of [[33, 33], [33, 100], [100, 100], [60, 85]]) for (const part of [.1, .5, .85, 1]) {
-    const c = mk([key(0, 0, 0, 0, i0), key(1, 2, 100, 0, i1)]), sel = new Map([[c, [0, 1]]]), K = C.middle(sel, fd, 0, part).keys.get(c.uid), full = C.middle(sel, fd, 0, 1).keys.get(c.uid);
-    for (const e of ['ei', 'eo']) { near(K[1][e][0][1], full[1][e][0][1] * part, .11); near(K[1][e][0][0], full[1][e][0][0]); } let m = fresh(c, K); A.deepEqual(C.fittedOnes(one(m)), [part]);
-    for (let n = 0; n < 60; n++) { const w = C.view(m, m.prop.keys), dv = 50 + 45 * Math.sin(n) - w.val(1), dt = 1 + .8 * Math.sin(n * 1.7) - m.prop.keys[1].t; m = fresh(m, C.dragKeys(one(m), m, dt, dv, true).get(m.uid)); near(C.fittedOnes(one(m))[0], part, .001, 'no drift');
-      let last = -1e-4; for (let t = 0; t <= 2; t += .02) { const v = C.valueAt(m, m.prop.keys, t); A.ok(v >= last - 1e-3 && v <= 100.001, [i0, i1, part, n, t, v, last].join()); last = v; } }
-    const r = C.setReach(one(m), .4), z = fresh(m, r.get(m.uid)); A.deepEqual(C.fittedOnes(one(z)), [.4]); A.deepEqual(r.get(m.uid)[0].eo, m.prop.keys[0].eo); near(z.prop.keys[1].v[0], m.prop.keys[1].v[0]); A.deepEqual(C.fittedOnes(new Map([[m, [0, 1, 2]]])), [part]); A.equal(C.fittedOnes(new Map([[m, [0, 2]]])), null); A.deepEqual(C.setReach(new Map([[m, [0, 1, 2]]]), .4).get(m.uid), r.get(m.uid), 'the others stay');
+test('a middle keyframe turns and stretches its handles for the smoothest curve, and gradually while it moves', () => {
+  const fresh = (c, keys) => Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: keys.map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo })) }) });
+  // how much the direction of the drawn curve changes in all: an S needs little, every wave and corner adds to it
+  const turns = (c, K) => { let sum = 0, last = null; for (let i = 0; i < 400; i++) { const a = Math.atan2((C.valueAt(c, K, (i + 1) / 200) - C.valueAt(c, K, i / 200)) / 100, 1.4 / 400); if (last !== null) sum += Math.abs(a - last); last = a; } return sum; };
+  for (const [i0, i1] of [[33, 33], [33, 100], [75, 100], [100, 100]]) {
+    const c = mk([key(0, 0, 0, 0, i0), key(1, 2, 100, 0, i1)]), m = fresh(c, C.middle(new Map([[c, [0, 1]]]), .04, 0).keys.get(c.uid)), at = (t, v) => C.dragKeys(new Map([[m, [1]]]), m, t - m.prop.keys[1].t, v - m.prop.keys[1].v[0], true).get(m.uid);
+    for (const [t, v] of [[1, 50], [.5, 80], [.4, 95], [1.5, 30], [1, 85], [.6, 30], [1.4, 55]]) { const K = at(t, v), x = turns(m, K); A.ok(x < 2 * Math.PI, [i0, i1, t, v, x].join()); }
+    let jump = 0, where; for (const go of [x => [.3 + 1.4 * x, 50], x => [1, 2 + 96 * x], x => [.3 + 1.4 * x, 95 - 90 * x], x => [.3 + 1.4 * x, 5 + 90 * x]]) { let last = null; for (let x = 0; x <= 1; x += .01) { const K = at(...go(x)), a = Math.atan(K[1].eo[0][0] / 100 * 1.43); if (last !== null && Math.abs(a - last) > jump) { jump = Math.abs(a - last); where = go(x); } last = a; } } A.ok(jump < .45, 'jumps while dragged ' + [i0, i1, jump, where]);
   }
 });
 test('equal handles meet halfway and mirror each other', () => {
