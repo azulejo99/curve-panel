@@ -224,6 +224,16 @@ test('a middle keyframe has handles as long as possible, and never lets the curv
   const xy = C.buildCurves(77, { path: [1], chain: [['T', 'T']], name: 'p', label: 'p', kind: 'n', dims: 2, keys: [0, 1].map(o => ({ o, t: o * 2, v: [o * 10, 5 - o * 5], it: 'B', ot: 'B', ei: [[0, 40], [0, 20]], eo: [[0, 40], [0, 20]] })) }), q = C.middle(new Map(xy.map(c => [c, [0, 1]])), fd, 0).keys.get(xy[0].uid); A.equal(q.length, 3); xy.forEach(c => good(c, q, c.name));
   const s = mk([0, 1].map(o => ({ o, t: o * 2, v: [o * 300, o * 400], it: 'B', ot: 'B', ei: [[0, 40]], eo: [[0, 40]], si: [0, 0], so: [0, 0] })), { kind: 's', dims: 2 }), z = C.middle(new Map([[s, [0, 1]]]), fd, 0).keys.get(s.uid); near(z[1].v[0], 150, .1); near(z[1].v[1], 200, .1); good(s, z, 'path');
 });
+test('the handles of a middle keyframe can use a part of their longest length, and keep that part', () => {
+  const fd = .04, fresh = (c, keys) => Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: keys.map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo, si: k.si, so: k.so })) }) }), one = m => new Map([[m, [1]]]);
+  for (const [i0, i1] of [[33, 33], [33, 100], [100, 100], [60, 85]]) for (const part of [.1, .5, .85, 1]) {
+    const c = mk([key(0, 0, 0, 0, i0), key(1, 2, 100, 0, i1)]), sel = new Map([[c, [0, 1]]]), K = C.middle(sel, fd, 0, part).keys.get(c.uid), full = C.middle(sel, fd, 0, 1).keys.get(c.uid);
+    for (const e of ['ei', 'eo']) { near(K[1][e][0][1], full[1][e][0][1] * part, .11); near(K[1][e][0][0], full[1][e][0][0]); } let m = fresh(c, K); A.deepEqual(C.fittedOnes(one(m)), [part]);
+    for (let n = 0; n < 60; n++) { const w = C.view(m, m.prop.keys), dv = 50 + 45 * Math.sin(n) - w.val(1), dt = 1 + .8 * Math.sin(n * 1.7) - m.prop.keys[1].t; m = fresh(m, C.dragKeys(one(m), m, dt, dv, true).get(m.uid)); near(C.fittedOnes(one(m))[0], part, .001, 'no drift');
+      let last = -1e-4; for (let t = 0; t <= 2; t += .02) { const v = C.valueAt(m, m.prop.keys, t); A.ok(v >= last - 1e-3 && v <= 100.001, [i0, i1, part, n, t, v, last].join()); last = v; } }
+    const r = C.setReach(one(m), .4), z = fresh(m, r.get(m.uid)); A.deepEqual(C.fittedOnes(one(z)), [.4]); A.deepEqual(r.get(m.uid)[0].eo, m.prop.keys[0].eo); near(z.prop.keys[1].v[0], m.prop.keys[1].v[0]); A.deepEqual(C.fittedOnes(new Map([[m, [0, 1, 2]]])), [part]); A.equal(C.fittedOnes(new Map([[m, [0, 2]]])), null); A.deepEqual(C.setReach(new Map([[m, [0, 1, 2]]]), .4).get(m.uid), r.get(m.uid), 'the others stay');
+  }
+});
 test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);

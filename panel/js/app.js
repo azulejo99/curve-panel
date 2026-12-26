@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '', positive: false, stacked: false, transform: true }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '', positive: false, stacked: false, transform: true, reach: 85 }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -509,7 +509,7 @@
     const q = frame(), show = q && !(drag && (drag.type === 'key' || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py] }) : ''; // read by the tests
     if (!show) return;
     const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
-    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
+    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
   }
@@ -924,6 +924,7 @@
     });
     const anyS = shown.some(c => c.kind === 's');
     $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
+    reachUI();
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   // ---------- loops ----------
@@ -1120,9 +1121,25 @@
   };
   $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
-    const r = C.middle(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add one between them, or a keyframe that has others on both sides.');
+    const r = C.middle(selection(), S.fd, S.start, $('reach').value / 100); if (!r) return Boot.say('Select two keyframes next to each other to add one between them, or a keyframe that has others on both sides.');
     if (!r.keys.size) return Boot.say('There is no room for a keyframe in between.');
     Boot.say(''); if (r.added) byList = false; write(r.keys, r.added ? 'Add middle keyframe' : 'Fit handles', r.added ? timesAfter(r.keys) : null);
+  };
+  // How long the handles of middle keyframes are. Shows and changes the selected ones, live while it moves and one undo step when let go; the last setting is used for new ones.
+  let reaching = null;
+  function reachUI() {
+    if (reaching) return; const l = C.fittedOnes(selection()), v = l && l.map(x => Math.round(x * 100)), same = !v || v.every(x => x === v[0]); $('reach').value = v && same ? v[0] : opt.reach; $('reachNum').textContent = same ? $('reach').value + '%' : 'mixed';
+  }
+  $('reach').oninput = () => {
+    if (!reaching) { if (busy || settling || drag || reading) return reachUI(); const sel = selection(); reaching = { sel: C.fittedOnes(sel) && sel }; drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
+    if (!drag) return; // Escape
+    if (reaching.sel) preview = C.setReach(reaching.sel, $('reach').value / 100); $('reachNum').textContent = $('reach').value + '%'; dirty = true;
+  };
+  $('reach').onkeydown = e => { if (e.key !== 'Escape' || !reaching) return; e.preventDefault(); e.stopPropagation(); drag = null; preview = null; frozen = null; ghost = null; dirty = true; };
+  $('reach').onchange = () => {
+    if (!reaching) return; const on = !!drag, r = preview; reaching = null; if (!on) { reachUI(); return cv.focus(); }
+    opt.reach = +$('reach').value; save(); if (r) haunt(); drag = null; cv.focus(); if (!r) { frozen = null; return refresh(); }
+    Boot.say(''); write(r, 'Middle keyframe handles', null);
   };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
