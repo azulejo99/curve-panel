@@ -171,6 +171,17 @@ test('continuous smooth keeps moving through middle keyframes and never overshoo
   let last = -1; for (let t = 0; t <= 2; t += .02) { const v = C.valueAt(c, k, t); A.ok(v >= last - 1e-9 && v <= 90 + 1e-9); last = v; } last = 90; for (let t = 2; t <= 4; t += .02) { const v = C.valueAt(c, k, t); A.ok(v <= last + 1e-9 && v >= 40 - 1e-9); last = v; }
   const T = o => ({ o, t: o, it: 'L', ot: 'L', ei: [[0, 20]], eo: [[0, 20]] }), m = C.buildCurves(81, { path: [1], chain: [], label: 'm', kind: 't', dims: 1, keys: [T(0), T(1), T(2)] })[0]; near(C.setType(new Map([[m, [0, 1, 2]]]), 'flow').get(m.uid)[1].eo[0][0], 1);
 });
+test('the transform box stretches keyframes together with their handles', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 10, 20, 40), key(2, 2, 60, 30, 50), key(3, 4, 0)]), S = new Map([[c, [1, 2]]]), o = C.view(c, c.prop.keys), run = (x, y, at = 1, v = 10) => { const r = C.scaleKeys(S, x, y, at, () => v, .04, 0); return Object.assign(r, { k: r.keys.get(c.uid), w: C.view(c, r.keys.get(c.uid)) }); };
+  let r = run(1, 2); near(r.k[2].v[0], 110); near(r.k[1].v[0], 10); for (const k of [1, 2]) for (const s of ['i', 'o']) { near(r.w.offset(k, s).v, o.offset(k, s).v * 2); near(r.w.offset(k, s).t, o.offset(k, s).t); }
+  for (const t of [1.2, 1.5, 1.9]) near(C.valueAt(c, r.k, t) - 10, 2 * (C.valueAt(c, c.prop.keys, t) - 10), 1e-4);
+  r = run(1, -1); near(r.k[2].v[0], -40); near(C.valueAt(c, r.k, 1.3), 20 - C.valueAt(c, c.prop.keys, 1.3), 1e-4); A.deepEqual(c.prop.keys[2].v, [60]);
+  r = run(2, 1); near(r.k[2].t, 3); near(C.valueAt(c, r.k, 1.6), C.valueAt(c, c.prop.keys, 1.3), 1e-4); near(r.w.offset(2, 'o').t, 1); near(r.w.ease(2, 'o').s, o.ease(2, 'o').s / 2); near(r.w.offset(1, 'i').t, o.offset(1, 'i').t * 2);
+  r = run(-1, 1, 1.5); near(r.k[1].t, 1); near(r.k[1].v[0], 60); near(r.k[2].v[0], 10); for (const t of [1.2, 1.5, 1.8]) near(C.valueAt(c, r.k, t), C.valueAt(c, c.prop.keys, 3 - t), 1e-4);
+  r = run(.0001, 1); A.equal(r.k.length, 4); near(r.k[2].t - r.k[1].t, .04); r = run(-.0001, 1, 1.52); A.equal(r.k.length, 4); near(r.k[2].t - r.k[1].t, .04); near(r.k[1].v[0], 60);
+  r = run(1, 0); near(r.k[2].v[0], 10); near(r.k[2].eo[0][0], 0);
+  const L = mk([key(0, 0, 0), key(1, 1, 80)], { lo: 0, hi: 100 }), q = C.scaleKeys(new Map([[L, [0, 1]]]), 1, 2, 0, () => 0, .04, 0); near(q.keys.get(L.uid)[1].v[0], 100); A.ok(q.clipped);
+});
 test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);

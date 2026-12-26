@@ -389,6 +389,48 @@
       retime(out, sel, t => a + b - t);
     });
   }
+  /* The transform box: stretches the selected keyframes and their handles as one shape. sx and sy are factors, negative ones flip.
+     at: the time that stays where it is; level(curve): the value that stays. Two keyframes never end up on the same frame. */
+  function scaleKeys(sel, sx, sy, at, level, fd, start) {
+    const times = new Map(); sel.forEach((ks, c) => { if (!times.has(c.uid)) times.set(c.uid, new Set()); ks.forEach(k => times.get(c.uid).add(k)); });
+    let lo = Infinity, hi = -Infinity, gap = Infinity, clipped = false;
+    sel.forEach((_, c) => { const ts = [...times.get(c.uid)].map(k => c.prop.keys[k].t).sort((a, b) => a - b); lo = Math.min(lo, ts[0]); hi = Math.max(hi, ts[ts.length - 1]); for (let i = 1; i < ts.length; i++) gap = Math.min(gap, ts[i] - ts[i - 1]); });
+    const least = isFinite(gap) ? Math.min(1, fd / gap + 1e-7) : 1; if (Math.abs(sx) < least) sx = sx < 0 ? -least : least;
+    if (hi - lo < 1e-6 || Math.abs(sx - 1) < 1e-9) sx = 1;
+    const place = t => sx === 1 ? t : Math.round((at + (t - at) * sx + start) / fd) * fd - start, real = sx === 1 ? 1 : (place(hi) - place(lo)) / (hi - lo), back = real < 0;
+    const keys = edit(sel, out => {
+      const done = new Set();
+      sel.forEach((ks, c) => {
+        if (c.kind === 'n' && sy !== 1) { const hold = level(c); ks.forEach(k => c.dims.forEach(d => {
+          const key = out.get(c.uid)[k], v = hold + (key.v[d] - hold) * sy; key.v[d] = limit(c.prop, v); if (Math.abs(key.v[d] - v) > 1e-6) clipped = true;
+          key.ei[d] = [key.ei[d][0] * sy, key.ei[d][1]]; key.eo[d] = [key.eo[d][0] * sy, key.eo[d][1]];
+        })); }
+        if (sx === 1 || done.has(c.uid)) return;
+        done.add(c.uid); const old = c.prop.keys;
+        times.get(c.uid).forEach(k => {
+          const was = old[k], key = out.get(c.uid)[k], ei = key.ei, eo = key.eo;
+          if (back) {
+            key.ot = k > 0 && old[k - 1].ot === 'H' ? 'H' : was.it === 'H' ? 'L' : was.it; key.it = was.ot === 'H' ? 'L' : was.ot;
+            if (c.kind === 's') { const zero = was.v.map(() => 0); key.si = was.so || zero; key.so = was.si || zero; key.sp = true; }
+          }
+          if (ei) { key.ei = back ? eo : ei; key.eo = back ? ei : eo; }
+        });
+        // Dimensions of the same property share their times, so all of them get their speeds adjusted here
+      });
+      if (sx === 1) return;
+      const q = u => u === 'n' ? real : Math.abs(real), kinds = new Map(); sel.forEach((_, c) => kinds.set(c.uid, c)); // travel along a path never runs backwards
+      retime(out, sel, place);
+      kinds.forEach((c, uid) => { const old = c.prop.keys, now = out.get(uid), mine = times.get(uid);
+        now.forEach((key, n) => { if (!key.ei || !mine.has(key.o)) return; ['i', 'o'].forEach(side => {
+          const from = (side === 'o') !== back ? 1 : -1, a = old[key.o + from], b = now[n + (side === 'o' ? 1 : -1)], list = side === 'o' ? key.eo : key.ei;
+          // A handle keeps its share of the new length, also when the keyframe next to it stayed behind
+          const f = a && b ? Math.abs(a.t - old[key.o].t) * Math.abs(real) / Math.abs(b.t - key.t) : 1;
+          list.forEach((e, d) => { if (e) list[d] = [e[0] / q(c.kind), clampInf(Math.abs(f - 1) < 1e-9 ? e[1] : e[1] * f)]; });
+        }); });
+      });
+    });
+    return { keys, sx: real, sy, clipped };
+  }
   function flipValues(sel, pivot) { // turns the selected keyframes upside down around their middle, lowest or highest value
     let clipped = false; sel = new Map([...sel].filter(([c]) => c.kind === 'n')); if (!sel.size) return null;
     const res = edit(sel, out => sel.forEach((ks, c) => c.dims.forEach(d => {
@@ -583,6 +625,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

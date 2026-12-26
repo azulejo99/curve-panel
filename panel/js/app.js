@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '' }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '', transform: true }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -115,6 +115,9 @@
     if (wanted && !drag && !busy) { const w = wanted; wanted = null; await read(w.list); }
   }
   let followed = false; // the last drag moved the view
+  // Which keyframes were selected before and after each edit, so undo and redo can bring that back when keyframes changed their times
+  const trail = new Map(), mark = () => { const k = JSON.stringify([S.comp, S.data]); trail.delete(k); trail.set(k, new Map(picked)); if (trail.size > 30) trail.delete(trail.keys().next().value); };
+  function retrace() { const p = trail.get(JSON.stringify([S.comp, S.data])); if (p) picked = new Map([...p].filter(([id]) => curves.some(c => c.id === id))); }
   async function write(edited, label, pickedAfter) {
     const ops = [];
     edited.forEach((keys, uid) => {
@@ -122,12 +125,12 @@
       if (op) ops.push(op);
     });
     if (!ops.length) { preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
-    preview = edited; busy = true; settling = true; dirty = true;
+    mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
     try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
-    try { await read(ids()); } finally { settling = false; } preview = null;
+    try { await read(ids()); } finally { settling = false; } preview = null; if (!failed && S.comp) mark();
     if (failed) Boot.say(failed.message, true); else reframe(was);
     followed = false; refresh(); paint();
   }
@@ -176,7 +179,7 @@
         if (!button) { await pause(120); while (reading) await pause(15); now = await Host.call('read', { ids: ids() }); }
         if (now && animation(now) !== before) Boot.note(name + ' done by After Effects, now at ' + now.rev);
         else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
-        wanted = null; const was = ranges(), sig = viewSig; await read(lock ? ids() : null);
+        wanted = null; const was = ranges(), sig = viewSig, had = count(); await read(lock ? ids() : null); if (had && S.comp) retrace();
         if (sig === viewSig) reframe(was); refresh();
         paint(); [60, 200, 500].forEach(ms => setTimeout(paint, ms));
         if (!typing()) { window.focus(); cv.focus(); }
@@ -321,6 +324,7 @@
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
+    drawFrame();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     // Numbers all around: time at the top and bottom, values on the left and right
@@ -364,7 +368,59 @@
     shown.forEach(c => { if (c.kind === 't') return; const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
     return best;
   }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
+  // ---------- transform box ----------
+  // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
+  const pivot = { x: .5, y: .5 }, OUT = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right
+  function frame() {
+    if (!opt.transform || !S || !S.comp) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
+    selection().forEach((ks, c) => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); if (c.kind === 'n') tall = true; keys.forEach((key, k) => {
+      if (!C.isPicked(keys, key, ks)) return; const x = X(key.t), y = s.y(w.val(k)); n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); });
+    if (n < 2) return null;
+    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1 }; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
+  }
+  function grips(q) { // sx, sy: which side it pulls, -1 for left or top
+    const out = []; for (const sx of [-1, 0, 1]) for (const sy of [-1, 0, 1]) {
+      if ((!sx && !sy) || (sx && !q.wide) || (sy && !q.tall)) continue;
+      out.push({ sx, sy, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
+    } return out;
+  }
+  function hitGrip(x, y) {
+    const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
+    let best = null, d = 8; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < d) { d = r; best = o; } }); return best && Object.assign(best, { q });
+  }
+  function hitPivot(x, y) { // around a keyframe the ring of the anchor can still be grabbed, just outside the keyframe itself
+    const q = !outside(x, y) && frame(); if (!q) return null;
+    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y); return r < 11 && !(k && k.d < 5.5) ? q : null;
+  }
+  function drawFrame() {
+    const q = frame(); if (!q || (drag && (drag.type === 'key' || drag.type === 'handle'))) return;
+    const r = v => Math.round(v) + .5; g.strokeStyle = 'rgba(200,200,200,.4)'; g.lineWidth = 1; g.strokeRect(r(q.x0 - OUT), r(q.y0 - OUT), Math.round(q.x1 - q.x0 + 2 * OUT), Math.round(q.y1 - q.y0 + 2 * OUT));
+    g.fillStyle = '#d0d0d0'; grips(q).forEach(o => g.fillRect(Math.round(o.x) - 3, Math.round(o.y) - 3, 7, 7));
+    g.strokeStyle = '#ffd34d'; g.lineWidth = 1.4; g.beginPath(); g.arc(q.px, q.py, 8, 0, 7);
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 8, q.py + b * 8); g.lineTo(q.px + a * 12, q.py + b * 12); }); g.stroke(); g.lineWidth = 1;
+  }
+  function dragPivot(d, p) { // catches on the sides, the corners and the middle
+    const q = d.q, put = (v, a, b) => { if (b - a < 1) return .5; const f = (v - a) / (b - a), hit = [0, .5, 1].find(e => near(f * (b - a), e * (b - a), 9)); return hit === undefined ? f : hit; };
+    pivot.x = put(p.x - d.dx, q.x0, q.x1); pivot.y = put(p.y - d.dy, q.y0, q.y1);
+  }
+  function dragGrip(d, p, e) {
+    const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
+    // The still point: the opposite side, or the anchor with Ctrl. An anchor on the very side being pulled cannot hold anything, so the opposite side does.
+    const still = (side, a, b, mid) => e.ctrlKey && !near(mid, side < 0 ? a : b, 1) ? mid : side < 0 ? b : a;
+    const ax = still(sx, q.x0, q.x1, q.px), ay = still(sy, q.y0, q.y1, q.py), ex = (sx < 0 ? q.x0 : q.x1) - ax, ey = (sy < 0 ? q.y0 : q.y1) - ay;
+    let fx = sx ? 1 + dx / ex : 1, fy = sy ? 1 + dy / ey : 1;
+    if (e.shiftKey && sx && sy) fx = fy = 1 + (dx * ex + dy * ey) / (ex * ex + ey * ey);
+    const snap = (f, len) => near(f, -1, Math.min(14 / Math.abs(len), .35)) ? -1 : f; // catches at the exact mirror image
+    if (sx) fx = snap(fx, ex); if (sy) fy = snap(fy, ey);
+    const r = C.scaleKeys(d.sel, fx, fy, T(ax), c => scaleOf(c).v(ay), S.fd, S.start); d.flipX = r.sx < 0; d.flipY = r.sy < 0;
+    preview = r.sx === 1 && r.sy === 1 ? null : r.keys;
+    const row = (name, f) => [name, plain(Math.round(f * 100)) + '%', f === -1 ? 'flipped' : ''];
+    d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']);
+  }
+  const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
+  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'move'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? gripCursor(o) : ''; }
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -390,8 +446,11 @@
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
     if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
-    const hk = hitKey(x, y), hh = hitHandle(x, y);
-    if (hh && (!hk || hh.d < hk.d)) {
+    const hk = hitKey(x, y), hh = hitHandle(x, y), piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
+      grip = !hk && !hh && hitGrip(x, y);
+    if (piv) { drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
+    } else if (grip) { drag = { type: 'grip', q: grip.q, sx: grip.sx, sy: grip.sy, x, y };
+    } else if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
@@ -399,7 +458,7 @@
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
-    if (drag && (drag.type === 'key' || drag.type === 'handle')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
+    if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'grip')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
   });
   function scrub(x) {
@@ -502,11 +561,14 @@
     } else if (d.type === 'key') {
       d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; if (!dragKey(d, p, d.mods)) return;
     }
-    dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
+    else if (d.type === 'pivot') dragPivot(d, p);
+    else if (d.type === 'grip') { d.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(d, p, d.mods); }
+    dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'grip') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null; followed = !!d.home && !!preview;
     if (d.home && !preview) reframe();
+    if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
@@ -524,7 +586,7 @@
     frozen = null; refresh();
   });
   cv.addEventListener('dblclick', e => {
-    const p = at(e), h = hitKey(p.x, p.y); if (!h || p.y < RULER || busy) return;
+    const p = at(e), h = hitKey(p.x, p.y); if (!busy && hitPivot(p.x, p.y)) { pivot.x = pivot.y = .5; dirty = true; return; } if (!h || p.y < RULER || busy) return;
     if (h.hit.curve.kind === 't') return Boot.say('This keyframe has no single number. Edit its value in After Effects.');
     if (h.hit.curve.kind === 's') return Boot.say('Separate X and Y first to type a Position value.');
     const c = h.hit.curve, key = c.prop.keys[h.hit.k], el = $('pop');
@@ -552,6 +614,8 @@
     if (e.key === 'Enter') { const pending = !!nudge; closePop(); cv.focus(); if (!pending && el.value !== el.dataset.was) enter('keyValue', el.value); }
   });
   $('pop').addEventListener('blur', () => { closePop(); if (nudge && nudge.el === $('pop')) endNudge(); });
+
+  ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => { if (drag && drag.type === 'grip' && drag.go && /Control|Shift/.test(e.key)) { drag.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(drag, mouse, drag.mods); dirty = true; fieldsUI(); } }));
 
   // ---------- keys ----------
   const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -773,7 +837,7 @@
       closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
     }
     if (r && r.classList.contains('dim')) return;
-    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.layer ? '.pr[data-curve],.pr[data-name]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.layer ? '.pr[data-curve],.pr[data-name]' : '.ly,.pr[data-curve],.pr[data-name]', free: !C.hasTerms(filter) && !(r && r.dataset.layer), ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
     const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
       if (drag !== d) return clearInterval(d.timer);
       const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
@@ -791,6 +855,12 @@
     list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; if (on) d.hit.push(r); });
     // While filtering, parameters are what gets selected: a layer's name only counts when none of its own parameters were touched
     if (d.find) { const own = new Set(d.hit.filter(r => r.dataset.layer).map(r => r.dataset.layer)); d.hit = d.hit.filter(r => r.dataset.layer || !own.has(r.dataset.id)); }
+    // Started on a layer's name or on empty space: whole layers when the box touches their names, otherwise exactly the parameters it touches
+    if (d.free) {
+      const names = d.hit.filter(r => r.dataset.id), rows = d.hit.filter(r => r.dataset.layer);
+      const layers = !rows.length || (d.row ? names.length > 1 : rows.every(r => names.some(n => n.dataset.id === r.dataset.layer)));
+      d.hit = layers ? names : rows;
+    }
     list.querySelectorAll('.ly,.pr').forEach(r => r.classList.toggle('pick', d.hit.includes(r)));
     // The box itself, kept inside the visible part of the list
     if (!d.box) { d.box = document.createElement('div'); d.box.className = 'band'; list.append(d.box); }
@@ -801,13 +871,13 @@
   window.addEventListener('mouseup', () => {
     const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row;
     list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
-    if (d.go && (d.find || d.hit.some(x => x.dataset.name))) {
+    if (d.go && (d.find || d.hit.some(x => x.dataset.name || (d.free && x.dataset.layer)))) {
       if (!d.hit.length) return;
       return reach(d.hit, d.ctrl);
     }
     if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
       if (!d.hit.length) return;
-      if (d.kind === '.ly') { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(d.ctrl ? [...new Set(ids().concat(got))] : got); }
+      if (d.free) { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(d.ctrl ? [...new Set(ids().concat(got))] : got); }
       if (!d.ctrl) { focus = new Set(); picked = new Map(); }
       d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
     }
@@ -843,8 +913,8 @@
     write(r, 'Align tangents', null);
   };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
