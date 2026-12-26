@@ -921,7 +921,7 @@
     });
     const anyS = shown.some(c => c.kind === 's');
     $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
-    downUI(); $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
+    $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   // ---------- loops ----------
   // A right-click on a parameter in the list says what happens before its first and after its last keyframe. On one of several chosen parameters it is about all of those.
@@ -1115,25 +1115,12 @@
     const r = C.alignTangents(selection(), opt.broken); if (!r) return Boot.say('Select two keyframes next to each other on the same curve.');
     write(r, 'Align tangents', null);
   };
-  // The breakdown sliders, value and time: live while one moves, one undo step when let go
-  let down = null; const DOWN = { breakdown: ['f', 'downNum'], downTime: ['u', 'downWhen'] };
-  function downUI() {
-    if (down) return; const m = C.middleAt(selection()); $('down').classList.toggle('none', !m);
-    Object.keys(DOWN).forEach(id => { const x = m && m[DOWN[id][0]], el = $(id), off = x === null || x === undefined; el.disabled = off; el.value = off || isNaN(x) ? 50 : x * 100; $(DOWN[id][1]).textContent = off ? '' : isNaN(x) ? 'mixed' : Math.round(x * 100) + '%'; });
-  }
-  Object.keys(DOWN).forEach(id => { const el = $(id), [way, num] = DOWN[id];
-    el.oninput = () => {
-      if (!down) { if (busy || settling || drag || reading) return downUI(); down = { sel: selection() }; drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); } if (!drag) return; // Escape
-      const x = el.value / 100; preview = C.breakdown(down.sel, way === 'f' ? x : null, S.fd, S.start, way === 'u' ? x : null); $(num).textContent = Math.round(el.value) + '%'; dirty = true;
-    };
-    el.onkeydown = e => { if (e.key !== 'Escape' || !down) return; e.preventDefault(); e.stopPropagation(); drag = null; preview = null; frozen = null; ghost = null; dirty = true; };
-    el.onchange = () => {
-      if (!down) return; const on = !!drag, r = preview; down = null; if (!on) { downUI(); return cv.focus(); }
-      if (r) haunt(); drag = null; cv.focus(); if (!r) { frozen = null; Boot.say('There is no room for a keyframe in the middle.'); return refresh(); }
-      if (way === 'f' && [...selection().keys()].some(c => c.kind === 's')) Boot.say('Position follows its path here, so it cannot overshoot. Separate X and Y for that.');
-      byList = false; write(r, 'Breakdown', timesAfter(r));
-    };
-  });
+  $('roto').onclick = () => {
+    cv.focus(); if (busy || settling || drag) return;
+    const r = C.roto(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add a round one between them, or a keyframe that has others on both sides.');
+    if (!r.keys.size) return Boot.say('There is no room for a keyframe in between.');
+    Boot.say(''); if (r.how === 'add') byList = false; write(r.keys, r.how === 'add' ? 'Add Roto Bezier keyframe' : r.how === 'on' ? 'Roto Bezier' : 'Ordinary keyframes', r.how === 'add' ? timesAfter(r.keys) : null);
+  };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
   function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }

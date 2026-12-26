@@ -124,7 +124,7 @@
     fn(out); resmooth(sel, out, follow);
     return out;
   }
-  /* A keyframe that smooths itself (made by the breakdown slider) has no handles to look after: its direction follows from where it
+  /* A keyframe that smooths itself (made by the Roto Bezier button) has no handles to look after: its direction follows from where it
      and its neighbours are. Level at a peak, otherwise as smooth as possible without going past a neighbour. After Effects has no room for a
      note about this, so it is recognised by its handles: exactly AUTO % long on both sides, and in the calculated direction. */
   const AUTO = 33.4;
@@ -146,51 +146,40 @@
       });
     });
   }
-  /* The breakdown sliders. For every curve with two selected neighbours: one new self-smoothing keyframe between them, u of the way in time and f of
-     the way in value (0 is the first keyframe, 1 the last, past those is overshoot). With a keyframe already there, that one changes instead.
-     Without f or u, that direction stays as it is, or starts halfway. */
-  function middles(sel) {
-    const list = [];
-    sel.forEach((sorted, c) => { const ks = sorted.slice().sort((a, b) => a - b), n = ks.length, near = ks.every((k, i) => !i || k === ks[i - 1] + 1); if (c.kind === 't' || !near) return;
-      if (n === 2 && c.prop.keys[ks[1]].t > c.prop.keys[ks[0]].t) list.push({ c, a: ks[0], fresh: true });
-      else if ((n === 3 || (n === 1 && ks[0] > 0 && ks[0] < c.prop.keys.length - 1))) list.push({ c, a: n === 3 ? ks[0] : ks[0] - 1, fresh: false }); });
-    return list;
-  }
-  function middleAt(sel) { // where the middle keyframes are now, as fractions { f, u }: null when there is nothing to work on, NaN when they differ
-    const l = middles(sel); if (!l.length) return null;
-    const one = (list, e) => { list = list.filter(x => x !== null); return !list.length ? null : list.every(x => Math.abs(x - list[0]) < e) ? list[0] : NaN; };
-    return { f: one(l.map(({ c, a, fresh }) => { if (fresh) return .5; if (c.kind !== 'n') return null; const w = view(c, c.prop.keys), D = w.val(a + 2) - w.val(a); return isFlat(D) ? null : (w.val(a + 1) - w.val(a)) / D; }), .005),
-      u: one(l.map(({ c, a, fresh }) => { const k = c.prop.keys; return fresh ? .5 : (k[a + 1].t - k[a].t) / (k[a + 2].t - k[a].t); }), .03) }; // times sit on whole frames, so they rarely match exactly
-  }
-  function breakdown(sel, f, fd, start, u) {
-    const none = x => x === null || x === undefined, F = none(f) ? .5 : f, spotAt = (t0, t1) => clamp(Math.round((t0 + (none(u) ? .5 : u) * (t1 - t0) + start) / fd) * fd - start, Math.ceil((t0 + start) / fd + 1 - 1e-6) * fd - start, Math.floor((t1 + start) / fd - 1 + 1e-6) * fd - start); // on a frame, never on a neighbour
-    const jobs = new Map(), out = new Map(); middles(sel).forEach(j => { if (!jobs.has(j.c.uid)) jobs.set(j.c.uid, []); jobs.get(j.c.uid).push(j); });
+  /* The Roto Bezier button. Two selected neighbours get a new self-smoothing keyframe halfway between them, on the curve as it is.
+     Otherwise the selected keyframes that have one on both sides become self-smoothing, or ordinary again when all of them already are. */
+  function roto(sel, fd, start) {
+    const pairs = [], inner = new Map();
+    sel.forEach((sorted, c) => { if (c.kind === 't') return; const ks = sorted.slice().sort((a, b) => a - b);
+      if (ks.length === 2 && ks[1] === ks[0] + 1) pairs.push([c, ks[0]]); const mid = ks.filter(k => k > 0 && k < c.prop.keys.length - 1); if (mid.length) inner.set(c, mid); });
+    if (!pairs.length) {
+      if (!inner.size) return null;
+      const on = ![...inner].every(([c, ks]) => { const w = view(c, c.prop.keys); return ks.every(k => isAuto(w, k)); });
+      return { how: on ? 'on' : 'off', keys: edit(inner, out => {
+        inner.forEach((ks, c) => ks.forEach(k => storeLook(c, out.get(c.uid)[k], k)));
+        inner.forEach((ks, c) => { const w = view(c, out.get(c.uid)); ks.forEach(k => { if (on) makeAuto(w, k); else ['i', 'o'].forEach(s => w.setEase(k, s, w.ease(k, s).s, 100 / 3)); }); });
+      }) };
+    }
+    const out = new Map(), jobs = new Map(); pairs.forEach(([c, a]) => { if (!jobs.has(c.uid)) jobs.set(c.uid, []); jobs.get(c.uid).push({ c, a }); });
     jobs.forEach((list, uid) => {
       const prop = list[0].c.prop, old = prop.keys; let keys = cloneKeys(old);
-      [...new Set(list.filter(j => j.fresh).map(j => j.a))].sort((a, b) => b - a).forEach(a => { // from the back, so the numbers before it stay right
-        const t0 = old[a].t, t1 = old[a + 1].t, t = spotAt(t0, t1), c = Object.assign({}, list[0].c, { prop: Object.assign({}, prop, { keys }) }); if (t - t0 < fd * .5 || t1 - t < fd * .5) return;
-        let from = t;
-        if (prop.kind === 's') { // joined Position: the spot that far along its path
-          const w = view(c, keys), lo = w.val(a), D = w.val(a + 1) - lo, g = clamp(F, .02, .98); if (isFlat(D) || keys[a].ot === 'H') return;
-          let x = t0, y = t1; for (let i = 0; i < 40; i++) { const m = (x + y) / 2; if (valueAt(c, keys, m) < lo + g * D) x = m; else y = m; } from = clamp((x + y) / 2, t0 + 2e-3, t1 - 2e-3);
-        }
-        const r = insertKey(c, from); if (!r) return; keys = r.get(uid); keys[a + 1].t = t; keys[a + 1].o = a;
+      [...new Set(list.map(j => j.a))].sort((a, b) => b - a).forEach(a => { // from the back, so the numbers before it stay right
+        const t0 = old[a].t, t1 = old[a + 1].t, t = Math.round(((t0 + t1) / 2 + start) / fd) * fd - start; if (t - t0 < fd * .5 || t1 - t < fd * .5) return;
+        const r = insertKey(Object.assign({}, list[0].c, { prop: Object.assign({}, prop, { keys }) }), t); if (!r) return; keys = r.get(uid); keys[a + 1].o = a;
       });
       const spot = new Map(); keys.forEach((k, i) => { if (!k.ins) spot.set(k.o, i); }); let done = false;
-      list.forEach(({ c, a, fresh }) => {
-        const k = spot.get(a) + 1; if (fresh && !keys[k].ins) return; done = true;
-        if (!fresh && !none(u)) { const t = spotAt(keys[k - 1].t, keys[k + 1].t); if (t > keys[k - 1].t && t < keys[k + 1].t) keys[k].t = t; }
-        if (c.kind === 'n' && (fresh || !none(f))) { const from = keys[k - 1].v, to = keys[k + 1].v; c.dims.forEach(d => { keys[k].v[d] = limit(prop, from[d] + F * (to[d] - from[d])); }); }
-        const w = view(c, keys);
+      list.forEach(({ c, a }) => {
+        const k = spot.get(a) + 1; if (!keys[k].ins) return; done = true; const w = view(c, keys), was = view(c, old);
+        if (old[a].ot === 'H' && c.kind === 'n') c.dims.forEach(d => { keys[k].v[d] = (keys[k - 1].v[d] + keys[k + 1].v[d]) / 2; }); // it was holding: start halfway
         [[k - 1, 'o'], [k + 1, 'i']].forEach(([n, side]) => { // the outer two: a straight or holding side becomes a soft one, a handle stays as it was
-          const key = keys[n], bare = old[key.o][side === 'o' ? 'ot' : 'it']; if (!fresh) return;
-          const was = view(c, old).ease(key.o, side); if (bare !== 'B') { if (side === 'o') key.ot = 'B'; else key.it = 'B'; w.setEase(n, side, 0, 100 / 3); } else w.setEase(n, side, was.s, was.i);
+          const key = keys[n], bare = old[key.o][side === 'o' ? 'ot' : 'it'] !== 'B', e = was.ease(key.o, side); if (bare) { if (side === 'o') key.ot = 'B'; else key.it = 'B'; }
+          w.setEase(n, side, bare ? 0 : e.s, bare ? 100 / 3 : e.i);
         });
         makeAuto(w, k);
       });
       if (done) out.set(uid, keys);
     });
-    return out.size ? out : null;
+    return { how: 'add', keys: out };
   }
   const isFlat = dv => Math.abs(dv) < 1e-9;
 
@@ -235,6 +224,7 @@
       if (!isFlat(r)) return r;
     }
     const k = ks[0];
+    if (isAuto(w, k) && !isFlat(w.val(k + 1) - w.val(k - 1))) return w.val(k + 1) - w.val(k - 1); // in between: a share of the whole move, so several curves keep the same shape
     if (w.has(k, 'i') && !isFlat(w.seg(k, 'i').dv)) return w.seg(k, 'i').dv;
     return w.has(k, 'o') ? w.seg(k, 'o').dv : 0;
   }
@@ -732,6 +722,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, breakdown, middleAt, isAuto, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, roto, isAuto, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
