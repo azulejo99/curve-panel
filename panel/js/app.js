@@ -536,9 +536,9 @@
     const lines = new Map(), rings = [];
     met.forEach((m, id) => {
       const c = shown.find(x => x.id === m.c), left = m.on ? 1 : opt.instant ? 0 : 1 - (now - m.at) / FLASH; if (left <= 0 || !c || !c.prop.keys[m.k]) return met.delete(id);
-      const x = X(c.prop.keys[m.k].t), y = scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, y, m.since, left]); if (!m.on) dirty = true;
+      const x = X(c.prop.keys[m.k].t), y = scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, y, m.since, .5 * left]); if (!m.on) dirty = true;
     });
-    lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .6 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
+    lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .3 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
     rings.forEach(r => ring(...r)); if (opt.instant) cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); // read by the tests
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
