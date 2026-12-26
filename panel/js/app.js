@@ -418,6 +418,7 @@
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
       g.globalAlpha = 1; g.lineWidth = 1.6; trace(w, y); g.lineWidth = 1;
     });
+    meets(sel);
     shown.forEach(c => {
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
       keys.forEach((key, k) => {
@@ -513,8 +514,32 @@
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
     if (on) { g.beginPath(); g.arc(q.px, q.py, 2.6, 0, 7); g.fillStyle = '#ffd34d'; g.fill(); } // sitting exactly on a keyframe or on a point of the box
-    if (!caught) return; const f = opt.instant ? 1 : Math.min(1, (performance.now() - drag.caughtAt) / 140), e = 1 - (1 - f) * (1 - f); // a ring closes in on the spot at the moment it catches, wide enough to be seen around the pointer
-    g.beginPath(); g.arc(q.px, q.py, 26 - 13 * e, 0, 7); g.globalAlpha = .3 + .7 * e; g.strokeStyle = '#111'; g.lineWidth = 2.5; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; g.lineWidth = 1; if (f < 1) dirty = true;
+    if (caught) ring(q.px, q.py, drag.caughtAt);
+  }
+  function ring(x, y, since, strength = 1) { // closes in on a spot, wide enough to be seen around the pointer
+    const f = opt.instant ? 1 : Math.min(1, (performance.now() - since) / 140), e = 1 - (1 - f) * (1 - f);
+    g.beginPath(); g.arc(x, y, 26 - 13 * e, 0, 7); g.globalAlpha = (.3 + .7 * e) * strength; g.strokeStyle = '#111'; g.lineWidth = 2.5; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; if (f < 1) dirty = true;
+  }
+  // Dragged keyframes that come to the same time as a keyframe of another parameter: a line through both and a ring around the other one. Nothing snaps.
+  // After a fast drag past one, or on moving on, it fades quickly.
+  let met = new Map(), metFrom = null; const FLASH = 350;
+  function meets(sel) {
+    const now = performance.now();
+    if (drag && drag.type === 'key' && drag.go && preview) {
+      const moved = [], own = new Set(); sel.forEach((ks, c) => { own.add(c.uid); const keys = keysOf(c); keys.forEach(key => { if (C.isPicked(keys, key, ks)) moved.push(key.t); }); });
+      const from = metFrom && metFrom.length === moved.length ? metFrom : moved; metFrom = moved;
+      shown.forEach(c => { if (!own.has(c.uid)) c.prop.keys.forEach((key, k) => {
+        const id = c.id + ':' + k, on = moved.some(t => Math.abs(t - key.t) < S.fd * .1), was = met.get(id); if (!on && !moved.some((t, i) => (t - key.t) * (from[i] - key.t) < 0)) { if (was) was.on = false; return; }
+        const m = was && (was.on || now - was.at < FLASH) ? was : { c: c.id, k, since: now }; m.at = now; m.on = on; met.set(id, m);
+      }); });
+    } else { metFrom = null; met.forEach(m => { m.on = false; }); }
+    const lines = new Map(), rings = [];
+    met.forEach((m, id) => {
+      const c = shown.find(x => x.id === m.c), left = m.on ? 1 : opt.instant ? 0 : 1 - (now - m.at) / FLASH; if (left <= 0 || !c || !c.prop.keys[m.k]) return met.delete(id);
+      const x = X(c.prop.keys[m.k].t), y = scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, y, m.since, left]); if (!m.on) dirty = true;
+    });
+    lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .6 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
+    rings.forEach(r => ring(...r)); if (opt.instant) cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); // read by the tests
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
     const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
