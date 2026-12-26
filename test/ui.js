@@ -10,7 +10,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const out = process.argv[2], shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
   A.equal(await pg.locator('.pr').count(), 4); ok('layer list shows 4 animated properties');
   // clicking a property selects all its keyframes; clicking one narrows; double-click edits only that one
-  { const n = () => pg.textContent('#note'), row = t => pg.locator('.pr', { hasText: t }), b0 = await pg.locator('#cv').boundingBox(), px = f => b0.x + 52 + (b0.width - 52) * (.15 + .7 * f), py = f => b0.y + b0.height - (b0.height - 24) * (.15 + .7 * f);
+  { const n = () => pg.textContent('#note'), row = t => pg.locator('.pr', { hasText: t }), b0 = await pg.locator('#cv').boundingBox().then(b => ({ ...b, width: b.width - 52, height: b.height - 20 })), px = f => b0.x + 52 + (b0.width - 52) * (.15 + .7 * f), py = f => b0.y + b0.height - (b0.height - 24) * (.15 + .7 * f);
     await row('Rotation').click(); await wait(); A.match(await n(), /^3 keyframes selected/); await row('Opacity').click({ modifiers: ['Control'] }); A.match(await n(), /^5 keyframes selected/); await row('Opacity').click({ modifiers: ['Control'] }); A.match(await n(), /^3 keyframes/);
     await wait(); await pg.mouse.click(px(.5), py(.5)); A.match(await n(), /^1 keyframe selected/); await row('Rotation').click(); A.match(await n(), /^Select keyframes/); await row('Rotation').click(); await wait(); A.match(await n(), /^3 keyframes/);
     await pg.waitForTimeout(500); await pg.mouse.dblclick(px(.5), py(.5)); await pg.fill('#pop', '45.0'); await pg.press('#pop', 'Escape'); A.match(await n(), /^1 keyframe selected/);
@@ -20,7 +20,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   await pg.locator('.pr', { hasText: 'Rotation' }).click(); await pg.keyboard.press('Alt+e'); await wait();
   let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.equal(r[1].eo[0][0], 0); A.equal(r[1].ei[0][0], 0); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
   // Key positions from auto zoom: 15% margin inside graph area
-  const box = await pg.locator('#cv').boundingBox(), gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, m = f => .15 + .7 * f;
+  const box = await pg.locator('#cv').boundingBox().then(b => ({ ...b, width: b.width - 52, height: b.height - 20 })), gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, m = f => .15 + .7 * f;
   await pg.mouse.click(gx(m(.5)), gy(m(.5))); A.equal(await pg.inputValue('#f_keyValue'), '45'); A.equal(await pg.inputValue('#f_keyTime'), '25'); ok('click selects key; 15% margin exact');
   // drag key by (5 frames, up)
   await pg.mouse.move(gx(m(.5)), gy(m(.5))); await pg.mouse.down(); await pg.mouse.move(gx(m(.6)), gy(m(.7)), { steps: 5 }); await pg.mouse.up(); await wait();
@@ -168,7 +168,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     A.match(await pg.textContent('#msg'), /no way to measure/); A.equal((await read('Path 1').catch(() => pg.evaluate(() => ({ speeds: comp.L[0].kids[0].kids.find(p => p.name === 'Path 1').k.map(k => [k.ei[0].speed, k.eo[0].speed]) })))).speeds[0][1], 0);
     await row('Path 1').click(); await wait(); ok('angled handles on paths and colours match the real motion; easing pastes'); }
   // the work area is lighter than the rest, and follows After Effects even if its change counter does not move
-  { await pg.keyboard.press('h'); await wait(); const tone = f => pg.evaluate(f => { const c = document.getElementById('cv'), r = devicePixelRatio, w = c.width / r; return c.getContext('2d').getImageData(Math.round((52 + (w - 52) * f) * r), c.height - 8, 1, 1).data[0]; }, f);
+  { await pg.keyboard.press('h'); await wait(); const tone = f => pg.evaluate(f => { const c = document.getElementById('cv'), r = devicePixelRatio, w = c.width / r - 52; return c.getContext('2d').getImageData(Math.round((52 + (w - 52) * f) * r), c.height - 28 * r, 1, 1).data[0]; }, f);
     const seen = async () => [await tone(.03), await tone(.4123), await tone(.97)]; const whole = await seen(); A.equal(whole[0], 21); A.equal(whole[1], 28);
     const T = await pg.evaluate(() => { const k = comp.L[0].kids[0].kids.flatMap(p => p.k.map(x => x.t)); return Math.max(...k); }); await pg.evaluate(T => { comp.workAreaStart = T * .6; comp.workAreaDuration = T * .2; }, T); await pg.waitForTimeout(500);
     A.equal(await tone(.4123), 21); A.equal(await tone(m(.7123)), 28); A.equal(await tone(m(.93)), 21); await shot('work-area'); ok('work area is shaded and follows'); await pg.evaluate(() => { comp.workAreaStart = 0; comp.workAreaDuration = 10; }); await pg.waitForTimeout(400); }

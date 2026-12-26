@@ -2,7 +2,7 @@
   'use strict';
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
-  const RULER = 24, AXIS = 52, BLUE = '#4aa3ff';
+  const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
   const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '' }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
@@ -259,8 +259,9 @@
   }
   function draw() {
     dirty = false; tipUI(); const r = devicePixelRatio || 1;
-    if (cv.width !== Math.round(W * r) || cv.height !== Math.round(H * r)) { cv.width = Math.round(W * r); cv.height = Math.round(H * r); }
-    g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = '#1b1b1b'; g.fillRect(0, 0, W, H); g.font = '11px "Segoe UI",sans-serif'; g.textBaseline = 'middle';
+    const all = W + AXIS, high = H + BASE; // with the numbers on the right and at the bottom
+    if (cv.width !== Math.round(all * r) || cv.height !== Math.round(high * r)) { cv.width = Math.round(all * r); cv.height = Math.round(high * r); }
+    g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = '#1b1b1b'; g.fillRect(0, 0, all, high); g.font = '11px "Segoe UI",sans-serif'; g.textBaseline = 'middle';
     if (!S || !S.comp) return;
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const a = C.clamp(X(S.work[0]), AXIS, W), b = C.clamp(X(S.work[1]), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
@@ -314,11 +315,15 @@
     drawRings();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
-    g.fillStyle = '#242424'; g.fillRect(0, 0, W, RULER); g.fillRect(0, RULER, AXIS, H); inOut(0, RULER, '#1e1e1e', '#292929'); g.fillStyle = '#999';
-    g.textAlign = 'right'; { const ink = g.fillStyle; labels.forEach(([v, y]) => { if (y > RULER + 6) { g.fillStyle = SIGN(v); g.fillText(num(v, 4) + (opt.relative ? '%' : ''), AXIS - 6, y); } }); g.fillStyle = ink; }
-    g.textAlign = 'left'; ticks.forEach(([f, x]) => { if (x >= AXIS) { g.fillText(Math.round(f), x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); } });
+    // Numbers all around: time at the top and bottom, values on the left and right
+    g.fillStyle = '#242424'; g.fillRect(0, 0, all, RULER); g.fillRect(0, H, all, BASE); g.fillRect(0, RULER, AXIS, H); g.fillRect(W, RULER, AXIS, H);
+    inOut(0, RULER, '#1e1e1e', '#292929'); inOut(H, BASE, '#1e1e1e', '#292929');
+    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, 4) + (opt.relative ? '%' : ''); g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); });
+    g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
+    ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); });
+    g.restore();
     const cx = Math.round(X(S.t)) + .5;
-    if (cx >= AXIS) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, H); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
+    if (cx >= AXIS && cx <= W + 1) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, high); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
   }
   let frameAt = performance.now(), stalled = false;
   function loop() { frameAt = performance.now(); stalled = false; motion(); if (dirty) draw(); requestAnimationFrame(loop); }
@@ -342,7 +347,7 @@
     });
   }
   function hitRing(x, y) {
-    if (x < AXIS || y < RULER || hitKey(x, y) || hitHandle(x, y)) return null; // keyframes and handles always come first
+    if (x < AXIS || y < RULER || outside(x, y) || hitKey(x, y) || hitHandle(x, y)) return null; // keyframes and handles always come first
     let best = null, d = 7; rings().forEach(q => { const r = Math.abs(Math.hypot(q.x - x, q.y - y) - q.r); if (r < d) { d = r; best = q; } }); return best;
   }
   function drawRings() {
@@ -362,19 +367,22 @@
   }
 
   // ---------- hit testing ----------
+  const outside = (x, y) => x > W || y > H; // over the numbers on the right or at the bottom
   function hitHandle(x, y) {
+    if (outside(x, y)) return null;
     let best = null, d = 9;
     selection().forEach((ks, c) => { const w = C.view(c, c.prop.keys); ks.forEach(k => handles(c, w, k, (side, hx, hy) => { const q = Math.hypot(hx - x, hy - y); if (q < d) { d = q; best = { curve: c, k, side }; } })); });
     return best && { hit: best, d };
   }
   function hitKey(x, y) {
+    if (outside(x, y)) return null;
     let best = null, d = 9;
     shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), on = selIdx(c); w.keys.forEach((key, k) => { const q = Math.hypot(X(key.t) - x, s.y(w.val(k)) - y) - (on.includes(k) ? .5 : 0); if (q < d) { d = q; best = { curve: c, k }; } }); });
     return best && { hit: best, d };
   }
   function hitCurve(x, y) { // nearest point on any visible curve, for adding a keyframe
     let best = null, d = 8;
-    if (x < AXIS || y < RULER) return null;
+    if (x < AXIS || y < RULER || outside(x, y)) return null;
     shown.forEach(c => { if (c.kind === 't') return; const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
     return best;
   }
@@ -403,7 +411,7 @@
     if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
-    if (y < RULER) { drag = { type: 'time' }; scrub(x); return; }
+    if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
     const hk = hitKey(x, y), hh = hitHandle(x, y); const q = !e.ctrlKey && hitRing(x, y);
     if (q) {
       drag = { type: 'rotate', c: q.c, x, y, mx: q.x, my: q.y, last: Math.atan2(y - q.y, x - q.x), turn: 0, shown: 0 };
@@ -864,7 +872,7 @@
     const mv = m => { el.style.width = C.clamp(w + q * (m.clientX - x), 110, 500) + 'px'; size(); }, up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
     addEventListener('mousemove', mv); addEventListener('mouseup', up);
   }));
-  function size() { W = $('graph').clientWidth; H = $('graph').clientHeight; dirty = true; }
+  function size() { W = Math.max(AXIS + 1, $('graph').clientWidth - AXIS); H = Math.max(RULER + 1, $('graph').clientHeight - BASE); dirty = true; }
   addEventListener('resize', size);
   function refresh() {
     $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
