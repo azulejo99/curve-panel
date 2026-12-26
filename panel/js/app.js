@@ -44,13 +44,19 @@
 
   // ---------- colours ----------
   // Every curve its own colour, or one per parameter (the same on every layer), or one per layer
-  const KNOWN = { 'ADBE Position_0': 0, 'ADBE Position_1': 1, 'ADBE Position_2': 2, 'ADBE Scale': 3, 'ADBE Rotate Z': 4, 'ADBE Opacity': 5, 'ADBE Mask Shape': 6, 'ADBE Vector Shape': 7, 'ADBE Position': 8 }, given = new Map();
+  // By parameter follows the custom of 3D software: X is red, Y green, Z blue, for position, scale, rotation and anything else with these directions.
+  // Everything without a direction gets one of the other colours.
+  const KNOWN = { 'ADBE Scale': 3, 'ADBE Opacity': 4, 'ADBE Position': 5, 'ADBE Mask Shape': 6, 'ADBE Vector Shape': 7 }, given = new Map();
+  function axisOf(c) {
+    const name = c.prop.chain[c.prop.chain.length - 1][0], pos = /^ADBE Position_([012])$/.exec(name), rot = /^ADBE Rotate ([XYZ])$/.exec(name); // the Rotation of a 2D layer turns around Z
+    return pos ? +pos[1] : rot ? 'XYZ'.indexOf(rot[1]) : c.kind === 'n' && c.dims.length < c.prop.dims && c.dims[0] < 3 ? c.dims[0] : -1;
+  }
   const spread = n => n < COLORS.length ? COLORS[n] : 'hsl(' + Math.round((n * 137.5 + 20) % 360) + ',62%,' + (n % 2 ? 62 : 74) + '%)'; // never runs out
   const layerColour = i => spread(i - 1);
   function paramColour(c) {
-    const chain = c.prop.chain, id = chain[chain.length - 1][0] + (c.kind === 'n' && c.dims.length < c.prop.dims ? '/' + c.dims[0] : '');
+    const axis = axisOf(c), chain = c.prop.chain, id = chain[chain.length - 1][0]; if (axis >= 0) return COLORS[axis];
     if (id in KNOWN) return COLORS[KNOWN[id]];
-    if (!given.has(id)) given.set(id, Object.keys(KNOWN).length + given.size); // kept for as long as the panel is open
+    if (!given.has(id)) given.set(id, 3 + Object.keys(KNOWN).length + given.size); // kept for as long as the panel is open
     return spread(given.get(id));
   }
   function colourCurves() {
@@ -287,7 +293,6 @@
   const ZERO = '#8c8c8c', SIGN = v => Math.abs(v) < 1e-9 ? '#f0f0f0' : v > 0 ? '#8ccf96' : '#ec8c8c'; // numbers on the left: green above zero, red below
   const SIDE = { i: '#f4ab63', o: '#58d3bd' }; // left and right handles, the same colours as their boxes in style.css
   function handles(c, w, k, fn) {
-    if (c.kind !== 't' && C.isAuto(w, k)) return; // smooths itself: nothing to hold
     ['i', 'o'].forEach(side => { if (w.has(k, side) && w.ease(k, side).type === 'B') { const o = w.offset(k, side), y = scaleOf(c); fn(side, X(w.keys[k].t + o.t), y.y(w.val(k) + o.v)); } });
   }
   // The box beside the pointer while dragging: what has changed, and where it is now
@@ -424,7 +429,7 @@
           g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
           g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 4, 0, 7); g.fill();
         });
-        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); if (c.kind !== 't' && C.isAuto(w, k)) g.arc(x, yy, 4.7, 0, 7); else g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke(); // round: smooths itself
+        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
     drawFrame();
@@ -1115,11 +1120,11 @@
     const r = C.alignTangents(selection(), opt.broken); if (!r) return Boot.say('Select two keyframes next to each other on the same curve.');
     write(r, 'Align tangents', null);
   };
-  $('roto').onclick = () => {
+  $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
-    const r = C.roto(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add a round one between them, or a keyframe that has others on both sides.');
+    const r = C.middle(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add one between them, or a keyframe that has others on both sides.');
     if (!r.keys.size) return Boot.say('There is no room for a keyframe in between.');
-    Boot.say(''); if (r.how === 'add') byList = false; write(r.keys, r.how === 'add' ? 'Add Roto Bezier keyframe' : r.how === 'on' ? 'Roto Bezier' : 'Ordinary keyframes', r.how === 'add' ? timesAfter(r.keys) : null);
+    Boot.say(''); if (r.added) byList = false; write(r.keys, r.added ? 'Add middle keyframe' : 'Fit handles', r.added ? timesAfter(r.keys) : null);
   };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';

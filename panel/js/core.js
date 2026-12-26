@@ -3,6 +3,9 @@
   'use strict';
   const EPS = 1e-6, clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const clampInf = i => clamp(i, 0.1, 100);
+  /* Middle keyframes fit their handles to the keyframes around them. After Effects has no room for a note about that, so the lengths of the handles
+     carry it: a tenth of a percent minus .0437, far too little to see. Changing such a handle in any other way takes the mark off. */
+  const MARK = .0437, marked = i => Math.abs(i * 10 + MARK * 10 - Math.round(i * 10 + MARK * 10)) < 4e-3, mark = i => Math.round(clamp(i, 1, 100) * 10) / 10 - MARK, unmark = i => marked(i) ? i + MARK : i;
   const cloneKeys = keys => keys.map(k => Object.assign({}, k, {
     v: k.v && k.v.slice(), ei: k.ei && k.ei.map(e => e.slice()), eo: k.eo && k.eo.map(e => e.slice()) }));
 
@@ -60,7 +63,8 @@
       const e = ease(k, side), x = e.i / 100 * seg(k, side).dt, q = side === 'o' ? 1 : -1;
       return { t: q * x, v: q * x * e.s };
     }
-    function setEase(k, side, s, i) {
+    function setEase(k, side, s, i, fitted) {
+      i = fitted ? mark(i) : unmark(i);
       if (curve.kind !== 'n') s = Math.max(0, s); // travel along a path, or from one shape to the next, never runs backwards
       const list = side === 'o' ? keys[k].eo : keys[k].ei;
       if (timing) list[0] = [s, clampInf(i)];
@@ -114,52 +118,49 @@
   }
 
   // sel: Map(curve -> array of key indices). Every edit returns Map(uid -> new key list) and leaves the input alone.
-  // Keyframes that smooth themselves are kept smooth; follow: also when they are the ones being edited (moves, not changes of easing).
+  // Middle keyframes keep their handles fitted; follow: also when they are the ones being edited (moves, not changes of easing).
   function edit(sel, fn, follow) {
     const out = new Map(), touched = new Map();
     sel.forEach((ks, c) => {
       if (!out.has(c.uid)) out.set(c.uid, cloneKeys(c.prop.keys));
       touched.set(c.uid, c.prop);
     });
-    fn(out); resmooth(sel, out, follow);
+    fn(out); refit(sel, out, follow);
     return out;
   }
-  /* A keyframe that smooths itself (made by the Roto Bezier button) has no handles to look after: its direction follows from where it
-     and its neighbours are. Level at a peak, otherwise as smooth as possible without going past a neighbour. After Effects has no room for a
-     note about this, so it is recognised by its handles: exactly AUTO % long on both sides, and in the calculated direction. */
-  const AUTO = 33.4;
-  function autoSpeed(w, k) {
-    const a = w.seg(k, 'i'), b = w.seg(k, 'o'), p = a.dv / a.dt, q = b.dv / b.dt; if (p * q <= 0) return 0;
-    const m = 1.5 * (p * b.dt + q * a.dt) / (a.dt + b.dt), most = 2.99 * Math.min(Math.abs(p), Math.abs(q)); return Math.sign(m) * Math.min(Math.abs(m), most);
+  function isFitted(w, k) { if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); return a.type === 'B' && b.type === 'B' && marked(a.i) && marked(b.i); }
+  /* Both handles in one line and as long as they can be: each reaches the time of the keyframe next to it or its value, and never goes past either,
+     so the curve stays between the two. The line aims at the end of a neighbour's handle, the one that takes the flatter line; steeper or flatter
+     than both would add an extra wave to the curve. */
+  function fit(w, k) {
+    const key = w.keys[k], L = w.seg(k, 'i'), R = w.seg(k, 'o'), p = L.dv / L.dt, q = R.dv / R.dt; let m = 0;
+    if (p * q > 0) {
+      const up = Math.sign(p), aim = (g, n, side) => { if (w.ease(n, side).type === 'H') return Math.abs(g.dv / g.dt); const o = w.offset(n, side), x = g.dt - Math.abs(o.t), y = up * g.dv - Math.abs(o.v) * Math.sign(o.v * up) * (side === 'o' ? 1 : -1); return x > 1e-6 && y > 0 ? y / x : Infinity; };
+      const flat = Math.min(Math.abs(p), Math.abs(q)); m = up * clamp(Math.min(aim(L, k - 1, 'o'), aim(R, k + 1, 'i')), flat, 4 * flat);
+    }
+    const most = x => m ? Math.min(1, x / m) * 100 : 100;
+    key.it = key.ot = 'B'; w.setEase(k, 'i', m, most(p), true); w.setEase(k, 'o', m, most(q), true);
   }
-  function isAuto(w, k) {
-    if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); if (a.type !== 'B' || b.type !== 'B' || Math.abs(a.i - AUTO) > .02 || Math.abs(b.i - AUTO) > .02) return false;
-    const s = autoSpeed(w, k), e = 5e-3 * Math.max(.05, Math.abs(s), Math.abs(w.seg(k, 'i').dv / w.seg(k, 'i').dt)); return Math.abs(a.s - s) < e && Math.abs(b.s - s) < e;
-  }
-  function makeAuto(w, k) { const s = autoSpeed(w, k); w.keys[k].it = w.keys[k].ot = 'B'; w.setEase(k, 'i', s, AUTO); w.setEase(k, 'o', s, AUTO); }
-  function resmooth(sel, out, follow) {
+  function refit(sel, out, follow) {
     const mine = new Map(), props = new Map(); sel.forEach((ks, c) => { props.set(c.uid, c); if (!mine.has(c.uid)) mine.set(c.uid, new Set()); ks.forEach(k => mine.get(c.uid).add(k)); });
     props.forEach((c, uid) => { if (c.kind === 't') return; const old = c.prop.keys, now = out.get(uid);
       (c.kind === 's' ? [0] : old[0] ? old[0].v.map((_, d) => d) : []).forEach(d => {
-        const was = view({ dims: [d], kind: c.kind }, old); let w = null;
-        now.forEach((key, k) => { if (key.ins || (!follow && mine.get(uid).has(key.o)) || !k || k === now.length - 1 || key.it !== 'B' || key.ot !== 'B' || !isAuto(was, key.o)) return; w = w || view({ dims: [d], kind: c.kind }, now); makeAuto(w, k); });
+        const was = view({ dims: [d], kind: c.kind }, old), list = []; now.forEach((key, k) => { if (!key.ins && (follow || !mine.get(uid).has(key.o)) && k && k < now.length - 1 && key.it === 'B' && key.ot === 'B' && isFitted(was, key.o)) list.push(k); });
+        if (!list.length) return; const w = view({ dims: [d], kind: c.kind }, now); for (let n = 0; n < (list.length > 1 ? 4 : 1); n++) list.forEach(k => fit(w, k)); // two of them next to each other depend on one another
       });
     });
   }
-  /* The Roto Bezier button. Two selected neighbours get a new self-smoothing keyframe halfway between them, on the curve as it is.
-     Otherwise the selected keyframes that have one on both sides become self-smoothing, or ordinary again when all of them already are. */
-  function roto(sel, fd, start) {
+  /* The middle keyframe button. Two selected neighbours get a new keyframe halfway between them, on the curve, which keeps its shape
+     around them: their handles only get shorter along with the stretch they belong to.
+     Otherwise the selected keyframes that have one on both sides get their handles fitted. */
+  function middle(sel, fd, start) {
     const pairs = [], inner = new Map();
     sel.forEach((sorted, c) => { if (c.kind === 't') return; const ks = sorted.slice().sort((a, b) => a - b);
-      if (ks.length === 2 && ks[1] === ks[0] + 1) pairs.push([c, ks[0]]); const mid = ks.filter(k => k > 0 && k < c.prop.keys.length - 1); if (mid.length) inner.set(c, mid); });
-    if (!pairs.length) {
-      if (!inner.size) return null;
-      const on = ![...inner].every(([c, ks]) => { const w = view(c, c.prop.keys); return ks.every(k => isAuto(w, k)); });
-      return { how: on ? 'on' : 'off', keys: edit(inner, out => {
-        inner.forEach((ks, c) => ks.forEach(k => storeLook(c, out.get(c.uid)[k], k)));
-        inner.forEach((ks, c) => { const w = view(c, out.get(c.uid)); ks.forEach(k => { if (on) makeAuto(w, k); else ['i', 'o'].forEach(s => w.setEase(k, s, w.ease(k, s).s, 100 / 3)); }); });
-      }) };
-    }
+      if (ks.length === 2 && ks[1] === ks[0] + 1) { if (c.prop.keys[ks[0]].ot !== 'H') pairs.push([c, ks[0]]); return; } const mid = ks.filter(k => k > 0 && k < c.prop.keys.length - 1); if (mid.length) inner.set(c, mid); });
+    if (!pairs.length) return !inner.size ? null : { added: false, keys: edit(inner, out => {
+      inner.forEach((ks, c) => ks.forEach(k => storeLook(c, out.get(c.uid)[k], k)));
+      inner.forEach((ks, c) => { const w = view(c, out.get(c.uid)); for (let n = 0; n < (ks.length > 1 ? 4 : 1); n++) ks.forEach(k => fit(w, k)); });
+    }) };
     const out = new Map(), jobs = new Map(); pairs.forEach(([c, a]) => { if (!jobs.has(c.uid)) jobs.set(c.uid, []); jobs.get(c.uid).push({ c, a }); });
     jobs.forEach((list, uid) => {
       const prop = list[0].c.prop, old = prop.keys; let keys = cloneKeys(old);
@@ -170,16 +171,12 @@
       const spot = new Map(); keys.forEach((k, i) => { if (!k.ins) spot.set(k.o, i); }); let done = false;
       list.forEach(({ c, a }) => {
         const k = spot.get(a) + 1; if (!keys[k].ins) return; done = true; const w = view(c, keys), was = view(c, old);
-        if (old[a].ot === 'H' && c.kind === 'n') c.dims.forEach(d => { keys[k].v[d] = (keys[k - 1].v[d] + keys[k + 1].v[d]) / 2; }); // it was holding: start halfway
-        [[k - 1, 'o'], [k + 1, 'i']].forEach(([n, side]) => { // the outer two: a straight or holding side becomes a soft one, a handle stays as it was
-          const key = keys[n], bare = old[key.o][side === 'o' ? 'ot' : 'it'] !== 'B', e = was.ease(key.o, side); if (bare) { if (side === 'o') key.ot = 'B'; else key.it = 'B'; }
-          w.setEase(n, side, bare ? 0 : e.s, bare ? 100 / 3 : e.i);
-        });
-        makeAuto(w, k);
+        fit(w, k);
+        [[k - 1, a], [k + 1, a + 1]].forEach(([n, o]) => { if (isFitted(was, o)) fit(w, n); });
       });
       if (done) out.set(uid, keys);
     });
-    return { how: 'add', keys: out };
+    return { added: true, keys: out };
   }
   const isFlat = dv => Math.abs(dv) < 1e-9;
 
@@ -224,7 +221,7 @@
       if (!isFlat(r)) return r;
     }
     const k = ks[0];
-    if (isAuto(w, k) && !isFlat(w.val(k + 1) - w.val(k - 1))) return w.val(k + 1) - w.val(k - 1); // in between: a share of the whole move, so several curves keep the same shape
+    if (isFitted(w, k) && !isFlat(w.val(k + 1) - w.val(k - 1))) return w.val(k + 1) - w.val(k - 1); // in between: a share of the whole move, so several curves keep the same shape
     if (w.has(k, 'i') && !isFlat(w.seg(k, 'i').dv)) return w.seg(k, 'i').dv;
     return w.has(k, 'o') ? w.seg(k, 'o').dv : 0;
   }
@@ -722,6 +719,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, roto, isAuto, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

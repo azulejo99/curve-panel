@@ -201,30 +201,28 @@ test('loops repeat, add up or swing back and forth', () => {
   }
   const s = mk([key(0, 0, 0, 20), key(1, 1, 20, 20)]); s.prop.loop = ['continue', 'continue']; near(C.loopedAt(s, s.prop.keys, 3), 60); near(C.loopedAt(s, s.prop.keys, -1), -20);
 });
-test('Roto Bezier keyframes smooth themselves', () => {
-  const fd = .04, a = mk([key(0, 0, 0, 0), key(1, 2, 100, 0)]), b = mk([key(0, 0, 50, 0, 20, 'L'), key(1, 2, -50, 0, 20, 'L'), key(2, 3, 0)]), again = (c, keys) => Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: keys.map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo, si: k.si, so: k.so })) }) });
-  const r = C.roto(new Map([[a, [0, 1]], [b, [0, 1]]]), fd, 0); A.equal(r.how, 'add');
-  for (const [c, v] of [[a, 50], [b, 0]]) { const K = r.keys.get(c.uid), w = C.view(c, K); A.equal(K.length, c.prop.keys.length + 1); near(K[1].t, 1); near(K[1].v[0], v); A.ok(K[1].mark && K[1].ins && C.isAuto(w, 1) && w.linked(1)); near(w.ease(2, 'i').s, 0); }
-  // dragged anywhere: every curve keeps the same share of its own move, stays smooth, and never swings past the keyframe itself
-  const m = again(a, r.keys.get(a.uid)), n2 = again(b, r.keys.get(b.uid)), two = new Map([[m, [1]], [n2, [1]]]), auto = (c, r) => C.isAuto(C.view(c, r.get(c.uid)), 1);
-  for (const f of [-.2, 0, .1, .5, .9, 1, 1.2]) for (const dT of [-.92, -.6, 0, .4, .92]) {
-    const d = C.dragKeys(two, m, dT, (f - .5) * 100, false);
-    for (const [c, v0, v1] of [[m, 0, 100], [n2, 50, -50]]) {
-      const K = d.get(c.uid); near(K[1].t, 1 + dT); near(K[1].v[0], v0 + f * (v1 - v0)); A.ok(auto(c, d)); const S = Array.from({ length: 201 }, (_, i) => (C.valueAt(c, K, i / 100) - v0) / (v1 - v0));
-      near(Math.max(...S), Math.max(1, f), 2e-3); near(Math.min(...S), Math.min(0, f), 2e-3); if (f >= 0 && f <= 1) S.forEach((x, i) => { if (i) A.ok(x >= S[i - 1] - 1e-6, 'no wobble at ' + f + ' ' + dT); });
-    }
+test('a middle keyframe has handles as long as possible, and never lets the curve past its neighbours', () => {
+  const fd = .04, again = (c, keys) => Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: keys.map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo, si: k.si, so: k.so })) }) });
+  const good = (c, K, tag) => { // both handles touch the time or the value of the neighbour, in one line; the curve only goes one way and waves no more than an S
+    const w = C.view(c, K), v0 = w.val(0), v1 = w.val(2), up = Math.sign(v1 - v0), D = Math.abs(v1 - v0); A.ok(C.isFitted(w, 1), tag); A.ok(w.linked(1), tag);
+    if ((w.val(1) - v0) * up > 0 && (v1 - w.val(1)) * up > 0) for (const [s, n] of [['i', 0], ['o', 2]]) { const o = w.offset(1, s), g = w.seg(1, s); A.ok(Math.abs(o.t) <= g.dt + 1e-9 && Math.abs(o.v) <= Math.abs(g.dv) * 1.0002 + 1e-9, tag); A.ok(w.ease(1, s).i > 99.8 || Math.abs(o.v) > Math.abs(g.dv) * .985, 'maxed out ' + tag + ' ' + w.ease(1, s).i); }
+    const S = Array.from({ length: 401 }, (_, i) => (C.valueAt(c, K, K[0].t + (K[2].t - K[0].t) * i / 400) - v0) / (v1 - v0)), top = Math.max(1, (w.val(1) - v0) / (v1 - v0)), low = Math.min(0, (w.val(1) - v0) / (v1 - v0));
+    A.ok(Math.max(...S) <= top + 1e-4 && Math.min(...S) >= low - 1e-4, 'past a neighbour ' + tag); if (top === 1 && low === 0) S.forEach((x, i) => { if (i) A.ok(x >= S[i - 1] - 1e-5, 'turns back ' + tag); });
+  };
+  for (const [v0, v1] of [[0, 100], [50, -50]]) for (const [i0, i1] of [[33.3, 33.3], [.1, 100], [33.3, 100], [75, 100], [100, 100], [100, 20], [60, 85]]) {
+    const c = mk([key(0, 0, v0, 0, i0), key(1, 2, v1, 0, i1)]), r = C.middle(new Map([[c, [0, 1]]]), fd, 0), K = r.keys.get(c.uid); A.ok(r.added && K[1].mark && K.length === 3); near(K[1].t, 1); near(K[1].v[0], C.valueAt(c, c.prop.keys, 1), 1e-6); near(K[0].eo[0][0], 0); near(K[2].ei[0][0], 0); good(c, K, 'added ' + [v0, i0, i1]);
+    const m = again(c, K); for (const dT of [-.8, -.4, 0, .4, .8]) for (const f of [-.1, 0, .05, .3, .5, .8, .95, 1, 1.1]) { const R = C.dragKeys(new Map([[m, [1]]]), m, dT, v0 + f * (v1 - v0) - K[1].v[0], true).get(m.uid); near(R[1].t, 1 + dT); good(m, R, ['dragged', v0, i0, i1, dT, f].join(' ')); A.deepEqual([R[0].eo, R[2].ei], [K[0].eo, K[2].ei], 'the outer two are left alone'); }
   }
-  // moving a neighbour or typing keeps it, changing its easing makes it ordinary, the button switches it off and on
-  const one = new Map([[m, [1]]]); A.ok(auto(m, C.dragKeys(new Map([[m, [2]]]), m, .4, 60, true))); A.ok(auto(m, C.setField(one, 'keyValue', { rel: true, x: 7 }, fd, 0))); A.ok(auto(m, C.scaleKeys(new Map([[m, [0, 1, 2]]]), 1.5, -.7, 0, () => 10, fd, 0).keys));
-  A.ok(!auto(m, C.setField(one, 'rightValue', { rel: true, x: 7 }, fd, 0))); A.ok(!auto(m, C.setType(one, 'linear')));
-  const off = C.roto(one, fd, 0); A.equal(off.how, 'off'); A.ok(!auto(m, off.keys)); for (let i = 0; i <= 20; i++) near(C.valueAt(m, off.keys.get(m.uid), i / 10), C.valueAt(m, m.prop.keys, i / 10), .3);
-  const on = C.roto(new Map([[again(m, off.keys.get(m.uid)), [1]]]), fd, 0); A.equal(on.how, 'on'); A.ok(auto(m, on.keys)); A.equal(C.roto(new Map([[m, [0]]]), fd, 0), null);
-  A.equal(C.roto(new Map([[mk([key(0, 0, 0), key(1, .04, 9)]), [0, 1]]]), fd, 0).keys.size, 0);
-  // Scale: X and Y share their keyframes; joined Position stays on its path
-  const xy = C.buildCurves(77, { path: [1], chain: [['T', 'T']], name: 'p', label: 'p', kind: 'n', dims: 2, keys: [0, 1].map(o => ({ o, t: o * 2, v: [o * 10, 5 - o * 5], it: 'B', ot: 'B', ei: [[0, 40], [0, 20]], eo: [[0, 40], [0, 20]] })) }); A.equal(xy.length, 2);
-  const q = C.roto(new Map(xy.map(c => [c, [0, 1]])), fd, 0).keys.get(xy[0].uid); A.equal(q.length, 3); near(q[1].v[0], 5); near(q[1].v[1], 2.5); near(q[2].ei[0][1], 40);
-  const s = mk([0, 1].map(o => ({ o, t: o * 2, v: [o * 300, o * 400], it: 'B', ot: 'B', ei: [[0, 40]], eo: [[0, 40]], si: [0, 0], so: [0, 0] })), { kind: 's', dims: 2 }), z = C.roto(new Map([[s, [0, 1]]]), fd, 0).keys.get(s.uid); near(z[1].v[0], 150, .1); near(z[1].v[1], 200, .1); A.ok(C.isAuto(C.view(s, z), 1));
-  const zs = again(s, z), late = C.dragKeys(new Map([[zs, [1]]]), zs, .4, 0, false); near(late.get(s.uid)[1].t, 1.4); A.ok(auto(zs, late));
+  // it adapts to its neighbours; once its own handles are changed it stays as it is
+  const c = mk([key(0, 0, 0, 0), key(1, 2, 100, 0, 80)]), m = again(c, C.middle(new Map([[c, [0, 1]]]), fd, 0).keys.get(c.uid)), one = new Map([[m, [1]]]), is = r => C.isFitted(C.view(m, r.get(m.uid)), 1);
+  good(m, C.dragHandles(new Map([[m, [2]]]), { curve: m, k: 2, side: 'i' }, 15, 0, 'free', false, true).get(m.uid), 'neighbour handle'); good(m, C.dragKeys(new Map([[m, [2]]]), m, .4, 60, true).get(m.uid), 'neighbour moved'); A.ok(is(C.setField(one, 'keyValue', { rel: true, x: 3 }, fd, 0)));
+  const free = C.dragHandles(one, { curve: m, k: 1, side: 'o' }, -20, 0, 'free', false, true); A.ok(!is(free)); A.ok(!is(C.dragHandles(one, { curve: m, k: 1, side: 'o' }, 0, 5, 'angle', false, true))); A.ok(!is(C.setType(one, 'linear')));
+  const f = again(m, free.get(m.uid)), moved = C.dragKeys(new Map([[f, [1]]]), f, .2, 5, true).get(f.uid); near(moved[1].eo[0][1], f.prop.keys[1].eo[0][1]);
+  const back = C.middle(new Map([[f, [1]]]), fd, 0); A.ok(!back.added); good(f, back.keys.get(f.uid), 'fitted again'); A.equal(C.middle(new Map([[m, [0]]]), fd, 0), null); A.equal(C.middle(new Map([[mk([key(0, 0, 0), key(1, .04, 9)]), [0, 1]]]), fd, 0).keys.size, 0);
+  // several curves follow in proportion; X and Y share their keyframes; joined Position stays on its path
+  const d = mk([key(0, 0, 50, 0), key(1, 2, -50, 0, 80)]), n2 = again(d, C.middle(new Map([[d, [0, 1]]]), fd, 0).keys.get(d.uid)), both = C.dragKeys(new Map([[m, [1]], [n2, [1]]]), m, 0, -30, false); near(m.prop.keys[1].v[0] - both.get(m.uid)[1].v[0], 30); near(both.get(n2.uid)[1].v[0] - n2.prop.keys[1].v[0], 30);
+  const xy = C.buildCurves(77, { path: [1], chain: [['T', 'T']], name: 'p', label: 'p', kind: 'n', dims: 2, keys: [0, 1].map(o => ({ o, t: o * 2, v: [o * 10, 5 - o * 5], it: 'B', ot: 'B', ei: [[0, 40], [0, 20]], eo: [[0, 40], [0, 20]] })) }), q = C.middle(new Map(xy.map(c => [c, [0, 1]])), fd, 0).keys.get(xy[0].uid); A.equal(q.length, 3); xy.forEach(c => good(c, q, c.name));
+  const s = mk([0, 1].map(o => ({ o, t: o * 2, v: [o * 300, o * 400], it: 'B', ot: 'B', ei: [[0, 40]], eo: [[0, 40]], si: [0, 0], so: [0, 0] })), { kind: 's', dims: 2 }), z = C.middle(new Map([[s, [0, 1]]]), fd, 0).keys.get(s.uid); near(z[1].v[0], 150, .1); near(z[1].v[1], 200, .1); good(s, z, 'path');
 });
 test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
