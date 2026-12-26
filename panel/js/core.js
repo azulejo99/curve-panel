@@ -130,11 +130,11 @@
   const AUTO = 33.4;
   function autoSpeed(w, k) {
     const a = w.seg(k, 'i'), b = w.seg(k, 'o'), p = a.dv / a.dt, q = b.dv / b.dt; if (p * q <= 0) return 0;
-    const m = 1.5 * (p * b.dt + q * a.dt) / (a.dt + b.dt), most = 3 * Math.min(Math.abs(p), Math.abs(q)); return Math.sign(m) * Math.min(Math.abs(m), most);
+    const m = 1.5 * (p * b.dt + q * a.dt) / (a.dt + b.dt), most = 2.99 * Math.min(Math.abs(p), Math.abs(q)); return Math.sign(m) * Math.min(Math.abs(m), most);
   }
   function isAuto(w, k) {
     if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); if (a.type !== 'B' || b.type !== 'B' || Math.abs(a.i - AUTO) > .02 || Math.abs(b.i - AUTO) > .02) return false;
-    const s = autoSpeed(w, k), e = 2e-3 * Math.max(.05, Math.abs(s), Math.abs(w.seg(k, 'i').dv / w.seg(k, 'i').dt)); return Math.abs(a.s - s) < e && Math.abs(b.s - s) < e;
+    const s = autoSpeed(w, k), e = 5e-3 * Math.max(.05, Math.abs(s), Math.abs(w.seg(k, 'i').dv / w.seg(k, 'i').dt)); return Math.abs(a.s - s) < e && Math.abs(b.s - s) < e;
   }
   function makeAuto(w, k) { const s = autoSpeed(w, k); w.keys[k].it = w.keys[k].ot = 'B'; w.setEase(k, 'i', s, AUTO); w.setEase(k, 'o', s, AUTO); }
   function resmooth(sel, out, follow) {
@@ -146,29 +146,32 @@
       });
     });
   }
-  /* The breakdown slider. For every curve with two selected neighbours: one new self-smoothing keyframe halfway between them in time, f of the
-     way in value (0 is the first keyframe, 1 the last, past those is overshoot). With such a keyframe already there, that one changes instead. */
+  /* The breakdown sliders. For every curve with two selected neighbours: one new self-smoothing keyframe between them, u of the way in time and f of
+     the way in value (0 is the first keyframe, 1 the last, past those is overshoot). With a keyframe already there, that one changes instead.
+     Without f or u, that direction stays as it is, or starts halfway. */
   function middles(sel) {
     const list = [];
     sel.forEach((sorted, c) => { const ks = sorted.slice().sort((a, b) => a - b), n = ks.length, near = ks.every((k, i) => !i || k === ks[i - 1] + 1); if (c.kind === 't' || !near) return;
       if (n === 2 && c.prop.keys[ks[1]].t > c.prop.keys[ks[0]].t) list.push({ c, a: ks[0], fresh: true });
-      else if ((n === 3 || (n === 1 && ks[0] > 0 && ks[0] < c.prop.keys.length - 1)) && c.kind === 'n') list.push({ c, a: n === 3 ? ks[0] : ks[0] - 1, fresh: false }); });
+      else if ((n === 3 || (n === 1 && ks[0] > 0 && ks[0] < c.prop.keys.length - 1))) list.push({ c, a: n === 3 ? ks[0] : ks[0] - 1, fresh: false }); });
     return list;
   }
-  function middleAt(sel) { // where the middle keyframes are now: a fraction, null when there is nothing to work on, NaN when they differ
+  function middleAt(sel) { // where the middle keyframes are now, as fractions { f, u }: null when there is nothing to work on, NaN when they differ
     const l = middles(sel); if (!l.length) return null;
-    const fs = l.map(({ c, a, fresh }) => { if (fresh) return .5; const w = view(c, c.prop.keys), D = w.val(a + 2) - w.val(a); return isFlat(D) ? null : (w.val(a + 1) - w.val(a)) / D; }).filter(f => f !== null);
-    return !fs.length ? null : fs.every(f => Math.abs(f - fs[0]) < .005) ? fs[0] : NaN;
+    const one = (list, e) => { list = list.filter(x => x !== null); return !list.length ? null : list.every(x => Math.abs(x - list[0]) < e) ? list[0] : NaN; };
+    return { f: one(l.map(({ c, a, fresh }) => { if (fresh) return .5; if (c.kind !== 'n') return null; const w = view(c, c.prop.keys), D = w.val(a + 2) - w.val(a); return isFlat(D) ? null : (w.val(a + 1) - w.val(a)) / D; }), .005),
+      u: one(l.map(({ c, a, fresh }) => { const k = c.prop.keys; return fresh ? .5 : (k[a + 1].t - k[a].t) / (k[a + 2].t - k[a].t); }), .03) }; // times sit on whole frames, so they rarely match exactly
   }
-  function breakdown(sel, f, fd, start) {
+  function breakdown(sel, f, fd, start, u) {
+    const none = x => x === null || x === undefined, F = none(f) ? .5 : f, spotAt = (t0, t1) => clamp(Math.round((t0 + (none(u) ? .5 : u) * (t1 - t0) + start) / fd) * fd - start, Math.ceil((t0 + start) / fd + 1 - 1e-6) * fd - start, Math.floor((t1 + start) / fd - 1 + 1e-6) * fd - start); // on a frame, never on a neighbour
     const jobs = new Map(), out = new Map(); middles(sel).forEach(j => { if (!jobs.has(j.c.uid)) jobs.set(j.c.uid, []); jobs.get(j.c.uid).push(j); });
     jobs.forEach((list, uid) => {
       const prop = list[0].c.prop, old = prop.keys; let keys = cloneKeys(old);
       [...new Set(list.filter(j => j.fresh).map(j => j.a))].sort((a, b) => b - a).forEach(a => { // from the back, so the numbers before it stay right
-        const t0 = old[a].t, t1 = old[a + 1].t, t = Math.round(((t0 + t1) / 2 + start) / fd) * fd - start, c = Object.assign({}, list[0].c, { prop: Object.assign({}, prop, { keys }) }); if (t - t0 < fd * .5 || t1 - t < fd * .5) return;
+        const t0 = old[a].t, t1 = old[a + 1].t, t = spotAt(t0, t1), c = Object.assign({}, list[0].c, { prop: Object.assign({}, prop, { keys }) }); if (t - t0 < fd * .5 || t1 - t < fd * .5) return;
         let from = t;
         if (prop.kind === 's') { // joined Position: the spot that far along its path
-          const w = view(c, keys), lo = w.val(a), D = w.val(a + 1) - lo, g = clamp(f, .02, .98); if (isFlat(D) || keys[a].ot === 'H') return;
+          const w = view(c, keys), lo = w.val(a), D = w.val(a + 1) - lo, g = clamp(F, .02, .98); if (isFlat(D) || keys[a].ot === 'H') return;
           let x = t0, y = t1; for (let i = 0; i < 40; i++) { const m = (x + y) / 2; if (valueAt(c, keys, m) < lo + g * D) x = m; else y = m; } from = clamp((x + y) / 2, t0 + 2e-3, t1 - 2e-3);
         }
         const r = insertKey(c, from); if (!r) return; keys = r.get(uid); keys[a + 1].t = t; keys[a + 1].o = a;
@@ -176,7 +179,8 @@
       const spot = new Map(); keys.forEach((k, i) => { if (!k.ins) spot.set(k.o, i); }); let done = false;
       list.forEach(({ c, a, fresh }) => {
         const k = spot.get(a) + 1; if (fresh && !keys[k].ins) return; done = true;
-        if (c.kind === 'n') { const from = keys[k - 1].v, to = keys[k + 1].v; c.dims.forEach(d => { keys[k].v[d] = limit(prop, from[d] + f * (to[d] - from[d])); }); }
+        if (!fresh && !none(u)) { const t = spotAt(keys[k - 1].t, keys[k + 1].t); if (t > keys[k - 1].t && t < keys[k + 1].t) keys[k].t = t; }
+        if (c.kind === 'n' && (fresh || !none(f))) { const from = keys[k - 1].v, to = keys[k + 1].v; c.dims.forEach(d => { keys[k].v[d] = limit(prop, from[d] + F * (to[d] - from[d])); }); }
         const w = view(c, keys);
         [[k - 1, 'o'], [k + 1, 'i']].forEach(([n, side]) => { // the outer two: a straight or holding side becomes a soft one, a handle stays as it was
           const key = keys[n], bare = old[key.o][side === 'o' ? 'ot' : 'it']; if (!fresh) return;

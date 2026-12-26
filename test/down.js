@@ -1,4 +1,4 @@
-// The breakdown slider
+// The breakdown sliders
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), p = require('path'), A = require('assert');
 (async () => {
   const root = p.join(__dirname, '../panel'), mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
@@ -22,6 +22,8 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const at = (k, i = 0) => { const g = x => Array.isArray(x.v) ? x.v[i] : x.v; return (g(k[1]) - g(k[0])) / (g(k[2]) - g(k[0])); }; near(at(o), .8, .02); near(at(q), .8, .02); near(o[1].t, (O3[0].t + O3[1].t) / 2, .021); A.match(await note(), /^2 key/); near(parseFloat(await pct()), 80, 1.6); await shot('down'); ok('one slider, a middle keyframe on every curve');
   // again: the same keyframes change, past the end is overshoot
   await slide(parseFloat(await pct()), 120); q = await K(1); A.equal(q.length, 3); near(at(q), 1.2, .02); A.equal(await undos(), n0 + 2); await shot('down-over');
+  // the other slider moves them in time and leaves their value alone
+  { const T = pg.locator('#downTime'), b = await T.boundingBox(), y = b.y + b.height / 2, x = f => b.x + 6 + (b.width - 12) * f, v0 = q[1].v, t0 = q[1].t; await pg.mouse.move(x(.5), y); await pg.mouse.down(); await pg.mouse.move(x(.25), y, { steps: 5 }); await shot('down-time'); await pg.mouse.up(); await wait(700); q = await K(1); o = await K(3); A.equal(q.length, 3); A.deepEqual(q[1].v, v0); near(q[1].t, (q[0].t + .25 * (q[2].t - q[0].t)), .05); near(o[1].t, (o[0].t + .25 * (o[2].t - o[0].t)), .05); near(parseFloat(await pg.textContent('#downWhen')), 25, 4); A.equal(await undos(), n0 + 3); await undo(); q = await K(1); near(q[1].t, t0, 1e-6); await wait(300); ok('left and right in time'); }
   // dragging the keyframe in the graph keeps it smooth, without handles
   { const g = await pg.locator('#cv').boundingBox(), L = () => pg.evaluate(() => JSON.parse(document.getElementById('cv').dataset.lines)), s = (await L()).find(c => c.name === 'Scale').keys[1], raw = () => pg.evaluate(() => { const k = comp.L[0].kids[0].kids[1].k[1]; return JSON.stringify(k); }), before = await raw(); await pg.mouse.click(g.x + s[0], g.y + s[1]); await wait(); await pg.mouse.move(g.x + s[0], g.y + s[1]); await pg.mouse.down(); await pg.mouse.move(g.x + s[0] - 40, g.y + s[1] - 60, { steps: 5 }); await pg.mouse.up(); await wait(700); A.notEqual(await raw(), before); await shot('down-moved'); const w = await pct(); A.match(w, /%$/); await slide(parseFloat(w), 60); near(at(await K(1)), .6, .02); await undo(); await undo(); }
   ok('drag it in the graph, then slide on'); await undo(); await undo(); A.deepEqual(await K(3), O3); A.deepEqual(await K(1), P1); ok('undo');
