@@ -123,7 +123,7 @@
   let lastData = '', readMs = 0;
   async function read(list, quiet) { // list null: follow After Effects' selection. quiet: a routine check, redraw only if something changed
     if (reading) { if (!quiet) wanted = { list }; return; }
-    reading = true; const began = performance.now();
+    reading = true; wanted = null; const began = performance.now(); // anything still waiting is older than this read
     try {
       const d = await Host.call('read', { ids: list }); readMs = performance.now() - began;
       if (!drag && !busy) {
@@ -483,8 +483,8 @@
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
-      const add = e.shiftKey; if (!has(hk.hit) || add) pick(hk.hit, add);
-      drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add } : null;
+      const add = e.shiftKey, held = e.ctrlKey && !add && !e.altKey ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit) || add) pick(hk.hit, add);
+      drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add, held } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
     if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'grip')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
@@ -610,6 +610,8 @@
       if (x1 - x0 > 3 || y1 - y0 > 3) shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), l = picked.get(c.id) || []; w.keys.forEach((k, i) => { const x = X(k.t), y = s.y(w.val(i)); if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !l.includes(k.t)) l.push(k.t); }); picked.set(c.id, l); });
     }
     if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? d.label : 'Adjust handles', timesAfter(preview));
+    // Ctrl+click adds a keyframe to the selection or takes it out; only a Ctrl+drag duplicates
+    if (d.type === 'key' && !d.go && d.held) { picked = d.held.picked; pick(d.h, true); frozen = null; return refresh(); }
     // A plain click on one of several selected keyframes narrows the selection to it
     if (d.type === 'key' && !d.go && !d.was && count() > 1) { clicked = { picked, byList, at: performance.now() }; pick(d.h, false); }
     frozen = null; refresh();

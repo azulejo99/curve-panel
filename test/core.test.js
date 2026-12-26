@@ -182,6 +182,15 @@ test('the transform box stretches keyframes together with their handles', () => 
   r = run(1, 0); near(r.k[2].v[0], 10); near(r.k[2].eo[0][0], 0);
   const L = mk([key(0, 0, 0), key(1, 1, 80)], { lo: 0, hi: 100 }), q = C.scaleKeys(new Map([[L, [0, 1]]]), 1, 2, 0, () => 0, .04, 0); near(q.keys.get(L.uid)[1].v[0], 100); A.ok(q.clipped);
 });
+test('handles of the first and last selected key move together, also with others in between', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 30), key(2, 2, 60), key(3, 3, 90)]), S = new Map([[c, [0, 3]]]), o = C.view(c, c.prop.keys);
+  for (const [k, side, sign] of [[0, 'o', 1], [3, 'i', -1]]) for (const mode of ['free', 'length']) {
+    const w = C.view(c, C.dragHandles(S, { curve: c, k, side }, 20, mode === 'free' ? 9 * sign : 0, mode).get(c.uid));
+    near(w.ease(0, 'o').i, 100 / 3 + 20); near(w.ease(3, 'i').i, 100 / 3 + 20); near(w.offset(0, 'o').v, -w.offset(3, 'i').v); if (mode === 'free') near(w.offset(0, 'o').v, 9);
+    for (const m of [1, 2]) for (const x of ['i', 'o']) near(w.ease(m, x).i, o.ease(m, x).i);
+  }
+  const one = C.view(c, C.dragHandles(S, { curve: c, k: 0, side: 'o' }, 20, 9, 'free', true).get(c.uid)); near(one.ease(3, 'i').i, 100 / 3);
+});
 test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);

@@ -106,7 +106,7 @@
 
   /* grab: {curve,k,side}; dInf: change in influence; dV: change in handle value on the grabbed curve.
      mode: 'free' | 'angle' | 'length'; single: move only the grabbed side.
-     When both keys of a move are selected, the handle at its far end moves as a mirror image. */
+     The first and last selected keys belong together, whatever lies between them: the handle at the far end moves as a mirror image. */
   function dragHandles(sel, grab, dInf, dV, mode, single, same) {
     const gs = view(grab.curve, grab.curve.prop.keys).seg(grab.k, grab.side);
     const frac = same || isFlat(gs.dv) ? null : dV / gs.dv;
@@ -119,7 +119,7 @@
         return (s === 'o' ? 1 : -1) * (base.offset(k, s).v + move) / (inf(e.i) / 100 * g.dt);
       };
       ks.forEach(k => {
-        const near = bez(k, side), far = !single && bez(k, other) && ks.includes(k - step), pair = near && !single && bez(k, other);
+        const near = bez(k, side), far = !single && bez(k, other) && ks.some(x => (k - x) * step > 0), pair = near && !single && bez(k, other);
         if (mode === 'length') {
           if (near) { const e = base.ease(k, side); w.setEase(k, side, e.s, e.i + dInf); }
           if (pair || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + dInf); }
