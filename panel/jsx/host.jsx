@@ -228,10 +228,24 @@ $.global.CurvePanel = (function () {
     }
 
     function workArea(c) { return [c.workAreaStart, c.workAreaStart + c.workAreaDuration]; }
+    // What is selected in the timeline: [layer id, path, 1 for a parameter or 0 for a group, numbers of its selected keyframes]
+    function chosen(c) {
+        var out = [], s, i, j, p, q, path, keys, sk;
+        try { s = c.selectedProperties; } catch (e0) { return out; }
+        for (i = 0; s && i < s.length && i < 300; i++) {
+            try {
+                p = s[i]; q = p; path = []; keys = [];
+                while (q.parentProperty) { path.unshift(q.propertyIndex); q = q.parentProperty; }
+                if (p.propertyType === PropertyType.PROPERTY) { sk = p.selectedKeys; for (j = 0; sk && j < sk.length; j++) { keys.push(sk[j]); } }
+                out.push([q.id, path.join("."), p.propertyType === PropertyType.PROPERTY ? 1 : 0, keys]);
+            } catch (e1) { continue; }
+        }
+        return out;
+    }
     function poll() {
         var c = getComp();
         if (!c) { return { comp: 0 }; }
-        return { comp: c.id, t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c) };
+        return { comp: c.id, t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c), props: chosen(c) };
     }
     // req.ids: layers to read; null means whatever is selected in After Effects
     function read(req) {

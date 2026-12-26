@@ -160,6 +160,23 @@
     selection().forEach((ks, c) => m.set(c.id, (edited.get(c.uid) || c.prop.keys).filter((k, _, all) => C.isPicked(all, k, ks)).map(k => k.t)));
     return m;
   };
+  /* Selecting parameters in After Effects' timeline shows just those here, with the same keyframes selected.
+     Only a new choice made there counts; changes that come from the panel's own edits are taken as they are. */
+  let timeline = '[]', acted = 0, theirs = null; // theirs: what is shown because of the timeline, until something else is chosen here
+  function followTimeline(p, acts) {
+    const now = JSON.stringify(p.props || []); if (now === timeline && acts === acted) return;
+    if (acts === acted && !lock && String(p.sel) !== String(S.sel)) return; // the layers are read first
+    const own = acts !== acted, same = now === timeline; timeline = now; acted = acts; if (own || same || lock) return;
+    const leaves = p.props.filter(x => x[2]), hits = new Map();
+    leaves.forEach(([layer, path, , keys]) => curves.forEach(c => { if (c.uid === layer + ':' + path) hits.set(c.id, keys); }));
+    if (!hits.size) p.props.filter(x => !x[2]).forEach(([layer, path]) => curves.forEach(c => { if (c.uid.startsWith(layer + ':' + path + '.')) hits.set(c.id, []); })); // a whole group, such as Transform
+    if (hits.size) {
+      focus = new Set(hits.keys()); byList = true;
+      picked = new Map([...hits].map(([id, keys]) => { const all = allKeys(id), some = keys.map(k => all[k - 1]).filter(t => t !== undefined); if (some.length && some.length < all.length) byList = false; return [id, some.length ? some : all]; }));
+      theirs = [...focus].join(); return accept(S);
+    }
+    if (!p.props.length && theirs !== null && theirs === [...focus].join()) { theirs = null; focus = new Set(); picked = new Map(); accept(S); } // nothing chosen there any more: everything again
+  }
   let polls = 0, polling = false, resting = 0;
   Boot.state = () => 'checks ' + polls + (polling ? ' (waiting)' : '') + ', hidden ' + document.hidden + ', busy ' + [busy, settling, reading, !!drag].map(Number).join('') + ', read ' + Math.round(readMs) + ' ms, lock ' + lock;
   async function tick() {
@@ -171,7 +188,7 @@
       if (S && S.comp && shown.length && sig === viewSig && !drag && !busy && !settling && JSON.stringify(S.data) !== old) reframe(was);
     };
     try {
-      const p = await Host.call('poll'); polls++;
+      const acts = Host.acts(), p = await Host.call('poll'); polls++;
       if (drag || busy || settling || reading) return;
       if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; toggles(); await read(null); } return; }
       if (!p.comp) return;
@@ -182,6 +199,7 @@
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
       else if (polls % 6 === 0 && readMs < 60) await follows(ids(), true);
+      if (acts === Host.acts() && !drag && !busy && !settling && !reading) followTimeline(p, acts);
       await learnValues(); if (polls % 6 === 3 && readMs < 60) await learnValues(null, true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }

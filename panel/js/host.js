@@ -6,7 +6,9 @@
     const t = setTimeout(() => no(new Error('After Effects is busy.')), 60000);
     cep.evalScript(script, r => { clearTimeout(t); ok(r); });
   });
+  let acts = 0; // how often the panel itself did something that can change what is selected in After Effects
   async function call(name, arg) {
+    if (/^(apply|paste|separate|history|select)$/.test(name)) acts++;
     const json = JSON.stringify(arg === undefined ? null : arg).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
     const r = await raw('$.global.CurvePanel.' + name + '(' + json + ')');
     let x; try { x = JSON.parse(r); } catch (e) { throw new Error('After Effects did not answer (' + name + ').'); }
@@ -25,5 +27,5 @@
       { keyCode: 38, altKey: true }, { keyCode: 40, altKey: true }, { keyCode: 65, ctrlKey: true }, { keyCode: 67, ctrlKey: true }, { keyCode: 86, ctrlKey: true },
       { keyCode: 90, ctrlKey: true }, { keyCode: 90, ctrlKey: true, shiftKey: true }]));
   }
-  window.Host = { call, start };
+  window.Host = { call, start, acts: () => acts };
 })();
