@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '', transform: true }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '', positive: false, transform: true }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -27,6 +27,8 @@
     const w = C.view(c, c.prop.keys); let lo = Infinity, hi = -Infinity;
     for (let k = 0; k < w.n; k++) { const v = w.val(k); lo = Math.min(lo, v); hi = Math.max(hi, v); }
     if (hi - lo < 1e-9) { const u = Math.max(1, Math.abs(hi) * .1); lo -= u / 2; hi = lo + u; }
+    // Relative +: a curve that goes down is shown upside down, so every curve rises. Only the picture changes, never the values.
+    if (opt.positive && w.n > 1) { const first = w.val(0), net = w.val(w.n - 1) - first; if (net < -1e-9 || (Math.abs(net) <= 1e-9 && first - lo > hi - first + 1e-9)) return { a: hi, m: -100 / (hi - lo) }; }
     return { a: lo, m: 100 / (hi - lo) };
   };
   const scaleOf = c => {
@@ -136,7 +138,7 @@
   }
   const timesAfter = edited => {
     const m = new Map();
-    selection().forEach((ks, c) => m.set(c.id, edited.get(c.uid).filter((k, _, all) => C.isPicked(all, k, ks)).map(k => k.t)));
+    selection().forEach((ks, c) => m.set(c.id, (edited.get(c.uid) || c.prop.keys).filter((k, _, all) => C.isPicked(all, k, ks)).map(k => k.t)));
     return m;
   };
   let polls = 0, polling = false, resting = 0;
@@ -270,6 +272,7 @@
     return [['Influence', plain(C.view(now, now.prop.keys).ease(k, d.h.side).i) + '%'], ['Time', signed(f('Time')) + ' frames'], ['Value', signed(f('Value'))]];
   }
   function draw() {
+    rowsUI();
     dirty = false; tipUI(); const r = devicePixelRatio || 1;
     const all = W + AXIS, high = H + BASE; // with the numbers on the right and at the bottom
     if (cv.width !== Math.round(all * r) || cv.height !== Math.round(high * r)) { cv.width = Math.round(all * r); cv.height = Math.round(high * r); }
@@ -572,7 +575,7 @@
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
-      cv.focus(); if (preview) return write(preview, 'Set value', timesAfter(preview));
+      cv.focus(); if (preview) return write(preview, 'Set value', selectedAfter(d.el, preview));
       frozen = null; return refresh();
     }
     if (d.type === 'box') {
@@ -695,11 +698,23 @@
   $('flipT').onclick = () => { cv.focus(); flip(true); }; $('flipV').onclick = () => { cv.focus(); flip(false); };
   $('pivot').value = opt.pivot || 'mid'; $('pivot').onchange = () => { opt.pivot = $('pivot').value; save(); cv.focus(); };
   $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
-  function enter(field, text) {
-    const x = C.parseEntry(text), sel = selection();
+  /* What a number box acts on. On the right: every selected keyframe. In the list: the selected keyframes of that parameter,
+     or with none selected the value at the playhead, which gets a keyframe if there is none yet. */
+  function target(el) {
+    if (!el || !el.curve) return selection();
+    const c = curves.find(x => x.id === el.curve); if (!c || c.kind !== 'n') return new Map();
+    const ks = selIdx(c); if (ks.length) return new Map([[c, ks]]);
+    const k = keyNow(c); if (k >= 0) return new Map([[c, [k]]]);
+    const t = Math.round((S.t + S.start) / S.fd) * S.fd - S.start, made = C.insertKey(c, t); if (!made) return new Map();
+    const keys = made.get(c.uid); return new Map([[Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }), [keys.findIndex(q => q.ins)]]]);
+  }
+  const keyNow = c => c.prop.keys.findIndex(k => Math.abs(k.t - S.t) < S.fd / 2);
+  const selectedAfter = (el, r) => el && el.curve && !(picked.get(el.curve) || []).length ? undefined : timesAfter(r);
+  function enter(field, text, el) {
+    const x = C.parseEntry(text), sel = target(el);
     if (!x) { Boot.say('Type a number, such as 12 or -5. To add or take away, type +=5 or -=5.'); return refresh(); }
     if (!sel.size || busy || settling) return refresh();
-    const r = C.setField(sel, field, x, S.fd, S.start, opt.broken); write(r, 'Set value', timesAfter(r));
+    const r = C.setField(sel, field, x, S.fd, S.start, opt.broken); write(r, 'Set value', selectedAfter(el, r));
   }
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
   const shownNum = x => num(Math.abs(x) < 5e-5 ? 0 : x).replace('-', '\u2212');
@@ -707,24 +722,27 @@
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : 'Value';
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
+    wire(i, f);
+  });
+  function wire(i, f) {
     i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
     // Drag right to raise the number, left to lower it. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
       e.preventDefault(); if (busy || settling || drag) return;
       closePop(); if (typing()) document.activeElement.blur();
-      drag = { type: 'field', field: f, el: i, x: e.clientX, total: 0, sel: selection() };
+      drag = { type: 'field', field: f, el: i, x: e.clientX, total: 0, sel: target(i) };
       frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     });
-    i.addEventListener('focus', () => i.select()); keepAll(i);
+    i.addEventListener('focus', () => { if (!moving) i.select(); }); keepAll(i);
     i.addEventListener('keydown', e => {
       e.stopPropagation();
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow(f, i, arrowStep(e, f)); }
       if (e.ctrlKey && e.keyCode === 90 && !nudge && i.value === i.dataset.was) { e.preventDefault(); i.blur(); cv.focus(); return history(e.shiftKey); }
       if (e.key === 'Escape') dropNudge();
       if (e.key === 'Enter') { i.dataset.go = 1; i.blur(); cv.focus(); } if (e.key === 'Escape') { i.value = i.dataset.was; i.blur(); } });
-    i.addEventListener('blur', () => { if (nudge && nudge.el === i) { delete i.dataset.go; return endNudge(); } const go = i.dataset.go; delete i.dataset.go; if (go && i.value !== i.dataset.was) enter(f, i.value); else fieldsUI(); });
-  });
+    i.addEventListener('blur', () => { if (moving) return; if (nudge && nudge.el === i) { delete i.dataset.go; return endNudge(); } const go = i.dataset.go; delete i.dataset.go; if (go && i.value !== i.dataset.was) enter(f, i.value, i); else { if (i.curve) i.value = i.dataset.was; fieldsUI(); } });
+  }
   function fieldText(f, sel) {
     const vals = [];
     sel.forEach((ks, c) => { const keys = keysOf(c), now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (C.isPicked(keys, key, ks)) { const v = C.readField(now, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
@@ -741,7 +759,7 @@
     const n = nudge; if (!n) return;
     if (!n.sel) {
       if (busy || settling || drag) { n.timer = setTimeout(showNudge, 25); return; }
-      n.sel = selection(); drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
+      n.sel = target(n.el); if (!n.sel.size) { nudge = null; return; } drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
     preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start, opt.broken);
@@ -750,10 +768,28 @@
   async function endNudge() {
     const n = nudge; if (!n) return; clearTimeout(n.timer);
     if (!n.sel) { n.timer = setTimeout(endNudge, 25); return; }
-    nudge = null; drag = null; const r = preview; await write(r, 'Set value', timesAfter(r));
-    if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = boxText(n.el, n.f, selection()); n.el.select(); }
+    nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
+    if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = n.el.curve ? rowText(n.el.curve) : boxText(n.el, n.f, selection()); n.el.select(); }
   }
   function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
+  // The number beside each parameter in the list. The boxes themselves are kept while the list is rebuilt, so typing in one is never interrupted.
+  let moving = false; const boxes = new Map();
+  function rowText(id) {
+    const c = curves.find(x => x.id === id); if (!c) return '';
+    const ks = selIdx(c); return ks.length ? fieldText('keyValue', new Map([[c, ks]])) : shownNum(C.valueAt(c, keysOf(c), S.t));
+  }
+  function rowBox(c) {
+    let i = boxes.get(c.id); if (!i) { i = document.createElement('input'); i.curve = c.id; i.className = 'val'; wire(i, 'keyValue'); boxes.set(c.id, i); }
+    i.setAttribute('aria-label', c.name + ' value'); return i;
+  }
+  function rowsUI() {
+    if (!S || !S.comp) return;
+    boxes.forEach((i, id) => {
+      if (!i.isConnected) return; const c = curves.find(x => x.id === id); if (!c) return;
+      i.classList.toggle('set', selIdx(c).length > 0 || keyNow(c) >= 0); if (document.activeElement === i) return;
+      const text = rowText(id); if (i.value !== text) i.value = text; i.dataset.was = text;
+    });
+  }
   function fieldsUI() {
     const sel = selection(); let spatial = false;
     sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; });
@@ -781,6 +817,7 @@
   const seen = new Set(); // layers that have been selected; they stay open in the list afterwards, until their arrow is clicked
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   function layersUI() {
+    const live = document.activeElement && document.activeElement.curve ? document.activeElement : null, caret = live && [live.selectionStart, live.selectionEnd]; moving = true;
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
     if (S && S.comp) {
       const on = new Set(ids()), finding = C.hasTerms(filter);
@@ -800,11 +837,14 @@
         }
         mine.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p);
-          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) line(c.name, focus.has(c.id) ? ' on' : focus.size ? ' off' : '', c.color).dataset.curve = c.id; }); else if (C.nameMatches(p.label, filter)) fixed(p.label);
+          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) { const q = line(c.name, focus.has(c.id) ? ' on' : focus.size ? ' off' : '', c.color); q.dataset.curve = c.id; if (c.kind === 'n') q.append(rowBox(c)); } }); else if (C.nameMatches(p.label, filter)) fixed(p.label);
         });
       });
     }
     box.appendChild(f); box.scrollTop = top;
+    if (live && live.isConnected) { live.focus({ preventScroll: true }); live.setSelectionRange(...caret); } moving = false;
+    if (live && !live.isConnected) { dropNudge(); cv.focus(); }
+    boxes.forEach((i, id) => { if (!i.isConnected && !curves.some(c => c.id === id)) boxes.delete(id); }); rowsUI();
   }
   // Filter: the search box above the layers
   function setFilter(text) {
@@ -829,6 +869,7 @@
   const allKeys = id => curves.find(x => x.id === id).prop.keys.map(k => k.t);
   list.addEventListener('mousedown', e => {
     if (e.button || busy || settling || drag || !S || !S.comp || e.clientX > list.getBoundingClientRect().left + list.clientWidth) return;
+    if (e.target.tagName === 'INPUT') return;
     e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr');
     if (r && e.target.className === 'tw' && e.target.textContent) {
       const id = +r.dataset.id; if (C.hasTerms(filter)) { shut.has(id) ? shut.delete(id) : shut.add(id); return layersUI(); }
@@ -913,9 +954,11 @@
     write(r, 'Align tangents', null);
   };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); $('relative').classList.toggle('on', opt.relative && !opt.positive); $('positive').classList.toggle('on', opt.relative && opt.positive); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['relative', 'same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'relative' || (k === 'autozoom' && opt[k])) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
+  // Relative and Relative + take each other's place; clicking the active one goes back to real values
+  [['relative', false], ['positive', true]].forEach(([id, plus]) => { $(id).onclick = () => { const on = opt.relative && opt.positive === plus; opt.relative = !on; opt.positive = plus && !on; save(); toggles(); ownView = false; fit(false); size(); cv.focus(); }; });
   $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {

@@ -1,13 +1,13 @@
 {
- "version": "0.26.0",
+ "version": "0.27.0",
  "files": {
   "CSXS/manifest.xml": "e74a13eeba6fbccfb6ecc1ed0bc2d0c861f81ae5e04f7a63dc55bd5e13e31b45",
-  "index.html": "16407428d49e42fc2b860bd9a52a1086db94c156bfc7df15f69cb33b4c47cb3c",
-  "js/app.js": "a6c1e4d6f360b0bfb490dceb34fcddf3562c8996123952085068fd4d68c67fc1",
+  "index.html": "14484809cf19c46f4b29d488ae9e102055ff29db2c79183aac729740c3362a27",
+  "js/app.js": "da19a5c39f1bb30686135992570e45f6c60050dfdde5a30f8edc4739a6f4a920",
   "js/boot.js": "0c5c9961c3584832a54f3c6c756d271dd7b61fa1247c3e75ac11c36cd62269ec",
   "js/core.js": "63c5027bac360265d22eb97b591b3f3567c3a79894870ff5adfa108d503095e2",
   "js/host.js": "bcc0a2924a718ac31caadc1656f832126f87ffc4353d8940db0e4544ba09b0fc",
   "jsx/host.jsx": "f97b5af26c2276b1cf699260277933f4f934f83cd62596553dce3462615de331",
-  "style.css": "a33eb1b675845e133c21765a1e9aff4153e7c1519b2e5c0a7daa4e7695aa62da"
+  "style.css": "8e7a57aa1a87c8e64b9b4b4643e49f84ad2fbc8f9273b122b9a2483ba483fa66"
  }
 }
