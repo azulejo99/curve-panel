@@ -603,7 +603,7 @@
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
-      const add = e.shiftKey, held = e.ctrlKey && !add && !e.altKey ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit) || add) pick(hk.hit, add);
+      const add = e.shiftKey, held = (add ? has(hk.hit) : e.ctrlKey && !e.altKey) ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit)) pick(hk.hit, add); // Shift on a selected one: a click lets go of it, a drag takes it along
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add, held } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
@@ -632,7 +632,8 @@
   function dragKey(d, p, e) {
     p = hold(d, p);
     let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return false; d.go = true;
-    if (e.shiftKey && !d.was) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+    // Shift: only sideways, or only up and down. The first bit of the way decides, and that stays until Shift is let go, also back at the start.
+    if (!e.shiftKey) { d.axis = ''; d.sure = false; } else { if (!d.sure) d.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; if (Math.hypot(dx, dy) >= 12) d.sure = true; if (d.axis === 'x') dy = 0; else dx = 0; }
     if (d.h.curve.kind === 's' && !e.altKey && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && !d.told) {
       d.told = true; $('separate').classList.add('hint');
       Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
