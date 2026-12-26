@@ -506,20 +506,26 @@
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
   function drawFrame() {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
-    const q = frame(), show = q && !(drag && (drag.type === 'key' || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py] }) : ''; // read by the tests
+    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && (drag.type === 'key' || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
     const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
     g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
+    if (on) { g.beginPath(); g.arc(q.px, q.py, 2.6, 0, 7); g.fillStyle = '#ffd34d'; g.fill(); } // sitting exactly on a keyframe or on a point of the box
+    if (!caught) return; const f = opt.instant ? 1 : Math.min(1, (performance.now() - drag.caughtAt) / 140), e = 1 - (1 - f) * (1 - f); // a ring closes in on the spot at the moment it catches, wide enough to be seen around the pointer
+    g.beginPath(); g.arc(q.px, q.py, 26 - 13 * e, 0, 7); g.globalAlpha = .3 + .7 * e; g.strokeStyle = '#111'; g.lineWidth = 3.5; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.5; g.stroke(); g.globalAlpha = 1; g.lineWidth = 1; if (f < 1) dirty = true;
   }
-  function dragPivot(d, p) { // catches on keyframes and on the eight points of the box, whichever is nearest; free everywhere else, also along the sides
-    const q = d.q, x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a); let best = [x, y], far = 11;
-    const offer = (px, py, r) => { if (r < far) { far = r; best = [px, py]; } }, away = (a, b) => Math.hypot(a - x, b - y);
-    shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c); w.keys.forEach((key, k) => { const kx = X(key.t), ky = s.y(w.val(k)); offer(kx, ky, away(kx, ky)); }); });
+  function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
+    const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
     // The box is drawn a little outside the keyframes; the anchor lands level with the keyframes, whether it comes near that spot or near the dot
-    grips(q).forEach(o => { const px = o.x - o.sx * OUT, py = o.y - o.sy * OUT; offer(px, py, Math.min(away(px, py), away(o.x, o.y))); });
-    pivot.x = on(best[0], q.x0, q.x1); pivot.y = on(best[1], q.y0, q.y1);
+    grips(q).forEach(o => out.push({ x: o.x - o.sx * OUT, y: o.y - o.sy * OUT, dot: o })); return out;
+  }
+  function dragPivot(d, p) { // catches on the nearest spot; free everywhere else, also along the sides
+    const q = d.q, x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a), away = o => Math.hypot(o.x - x, o.y - y); let best = { x, y }, far = 11;
+    spots(q).forEach(o => { const r = o.dot ? Math.min(away(o), away(o.dot)) : away(o); if (r < far) { far = r; best = o; } });
+    const now = far < 11 ? best.x.toFixed(1) + ' ' + best.y.toFixed(1) : ''; if (now !== d.caught) { d.caught = now; d.caughtAt = performance.now(); }
+    pivot.x = on(best.x, q.x0, q.x1); pivot.y = on(best.y, q.y0, q.y1);
   }
   function dragGrip(d, p, e) {
     const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
