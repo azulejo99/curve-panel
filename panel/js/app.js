@@ -421,14 +421,8 @@
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
     const q = frame(), show = q && !(drag && (drag.type === 'key' || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py] }) : ''; // read by the tests
     if (!show) return;
-    const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q), style = window.boxStyle || 'corners';
-    if (style === 'corners') { // corner brackets and a short bar on each side, no lines in between
-      const n = Math.min(12, (x1 - x0) / 4), m = Math.min(12, (y1 - y0) / 4); g.fillStyle = 'rgba(255,255,255,.025)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = '#b9c4d0'; g.lineWidth = 2; g.beginPath();
-      G.forEach(o => { const x = o.sx < 0 ? x0 : o.sx ? x1 : r(o.x), y = o.sy < 0 ? y0 : o.sy ? y1 : r(o.y);
-        if (o.sx && o.sy) { g.moveTo(x - o.sx * n, y); g.lineTo(x, y); g.lineTo(x, y - o.sy * m); } else if (o.sx) { g.moveTo(x, y - 7); g.lineTo(x, y + 7); } else { g.moveTo(x - 7, y); g.lineTo(x + 7, y); } }); g.stroke();
-    }
-    if (style === 'soft') { g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); }); }
-    if (style === 'line') { g.strokeStyle = 'rgba(74,163,255,.55)'; g.lineWidth = 1; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = '#1c1c1c'; g.strokeStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3.5, 0, 7); g.fill(); g.stroke(); }); }
+    const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
+    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
     g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.beginPath(); g.arc(q.px, q.py, 5.5, 0, 7);
     [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 5.5, q.py + b * 5.5); g.lineTo(q.px + a * 8.5, q.py + b * 8.5); }); g.stroke(); g.lineWidth = 1;
   }
@@ -753,7 +747,7 @@
   C.FIELDS.forEach(f => {
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : 'Value';
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
-    i.id = 'f_' + f; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
+    i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
     wire(i, f);
   });
   function wire(i, f) {
@@ -943,23 +937,23 @@
   }
   window.addEventListener('mousemove', e => { const d = drag; if (!d || d.type !== 'list') return; d.y = e.clientY; d.x = e.clientX; if (!d.go && Math.abs(listY(d.y) - d.from) < 5) return; d.go = true; band(d); });
   window.addEventListener('mouseup', () => {
-    const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row;
+    const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row, add = d.ctrl || d.shift; // Shift or Ctrl adds to what is selected
     list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
     if (d.go && (d.find || d.hit.some(x => x.dataset.name || (d.free && x.dataset.layer)))) {
       if (!d.hit.length) return;
-      return reach(d.hit, d.ctrl);
+      return reach(d.hit, add);
     }
     if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
       if (!d.hit.length) return;
-      if (d.free) { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(d.ctrl ? [...new Set(ids().concat(got))] : got); }
-      if (!d.ctrl) { focus = new Set(); picked = new Map(); }
+      if (d.free) { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(add ? [...new Set(ids().concat(got))] : got); }
+      if (!add) { focus = new Set(); picked = new Map(); }
       d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
     }
-    if (!r) { if (!d.ctrl && !d.shift && ids().length) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
-    if (r.dataset.name) return reach([r], d.ctrl);
+    if (!r) { if (!add && ids().length) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
+    if (r.dataset.name) return reach([r], add);
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
-      const id = r.dataset.curve, off = focus.has(id) && (d.ctrl || focus.size === 1);
-      if (!d.ctrl) { focus = new Set(); picked = new Map(); }
+      const id = r.dataset.curve, off = focus.has(id) && (add || focus.size === 1);
+      if (!add) { focus = new Set(); picked = new Map(); }
       if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, allKeys(id)); }
       byList = true; return accept(S);
     }
