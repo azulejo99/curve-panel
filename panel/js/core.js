@@ -130,10 +130,12 @@
   }
   function isFitted(w, k) { if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); return a.type === 'B' && b.type === 'B' && marked(a.i) && marked(b.i); }
   /* The handles of a middle keyframe: both in one line, and of all angles and lengths the ones that give the smoothest curve through it, given the
-     keyframes on both sides, which stay as they are. Neither handle goes past the time or the value of the keyframe next to it, so the curve cannot either.
+     keyframes on both sides. Those stay as they are, except that a handle reaching (almost) all the way to this keyframe is shortened to ROOM: longer than that
+     leaves no room to turn, and always gives a kink. Neither handle goes past the time or the value of the keyframe next to it, so the curve cannot either.
      Smooth means little bending, bending that changes gradually, and no sudden change of it at the keyframe itself, as seen on screen. */
-  const WIDE = 1.4, STEEP = 8 / WIDE, SHORT = .02; // the whole move drawn this much wider than tall; the steepest line; the shortest handle at that angle, as a share of its side
+  const WIDE = 1.4, STEEP = 8 / WIDE, SHORT = .02, ROOM = 85; // the whole move drawn this much wider than tall; the steepest line; the shortest handle at that angle, as a share of its side
   function fit(w, k) {
+    [[k - 1, 'o'], [k + 1, 'i']].forEach(([n, s]) => { const e = w.ease(n, s); if (e.type === 'B' && e.i > ROOM + .05 && !isFitted(w, n)) w.setEase(n, s, e.s, ROOM); });
     const key = w.keys[k], L = w.seg(k, 'i'), R = w.seg(k, 'o'), T = (L.dt + R.dt) / WIDE, V = Math.max(Math.abs(L.dv + R.dv), Math.abs(L.dv), Math.abs(R.dv)) || 1, up = Math.sign(L.dv + R.dv) || 1;
     const tip = (n, s) => w.ease(n, s).type === 'H' ? { t: 0, v: 0 } : w.offset(n, s), a = tip(k - 1, 'o'), b = tip(k + 1, 'i');
     // Both halves seen from the middle keyframe, the left one turned round: where the next keyframe is, and the tip of its handle
