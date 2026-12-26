@@ -62,7 +62,7 @@
       p.keys.forEach((k, i) => { k.o = i; });
       C.buildCurves(L.id, p).forEach(c => curves.push(c));
     }));
-    S.data.forEach(L => { called[L.id] = namesOf(L.props); }); learnNames();
+    S.data.forEach(L => { called[L.id] = namesOf(L.props); seen.add(L.id); }); learnNames();
     colourCurves();
     const ids = new Set(curves.map(c => c.id));
     if (aim && aim.whole.concat(aim.far.map(x => x[0])).every(id => S.data.some(L => L.id === id))) {
@@ -80,10 +80,11 @@
   let called = {}, learning = false;
   const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => ({ name: c.name })) : [{ name: p.label, fixed: p.kind === 'x' }]; }); // fixed: not editable here
   async function learnNames() {
-    if (learning || !C.hasTerms(filter) || !S || !S.comp) return; learning = true;
+    const lacking = () => S && S.comp ? S.layers.filter(L => !called[L.id] && (C.hasTerms(filter) || seen.has(L.id))) : [];
+    if (learning || !lacking().length) return; learning = true;
     try {
       for (;;) {
-        const part = C.hasTerms(filter) && S.comp ? S.layers.filter(L => !called[L.id]).slice(0, 5).map(L => L.id) : []; if (!part.length) break;
+        const part = lacking().slice(0, 5).map(L => L.id); if (!part.length) break;
         if (busy || settling || drag) { await new Promise(r => setTimeout(r, 60)); continue; }
         const r = await Host.call('names', { ids: part }); part.forEach((id, i) => { called[id] = namesOf(r[i] || []); }); layersUI(); refresh();
       }
@@ -141,6 +142,10 @@
     if (polling || busy || settling || drag || reading) return;
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
+    const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
+      const was = ranges(), sig = viewSig, old = S && JSON.stringify(S.data); await read(list, quiet);
+      if (S && S.comp && shown.length && sig === viewSig && !drag && !busy && !settling && JSON.stringify(S.data) !== old) reframe(was);
+    };
     try {
       const p = await Host.call('poll'); polls++;
       if (drag || busy || settling || reading) return;
@@ -149,10 +154,10 @@
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? polls % 6 === 0 : p.rev !== S.rev;
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
       if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; }
-      if (moved && !lock) await read(null);
-      else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await read(ids()); }
+      if (moved && !lock) await follows(null);
+      else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
-      else if (polls % 6 === 0 && readMs < 60) await read(ids(), true);
+      else if (polls % 6 === 0 && readMs < 60) await follows(ids(), true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
   }
@@ -243,9 +248,7 @@
   function tipUI() {
     const el = $('tip'), rows = drag && preview && drag.tip; el.hidden = !rows; if (!rows) return;
     el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
-    // While rotating it sits still in the corner farthest from the pair, so it never covers what is turning
-    if (drag.type === 'rotate') { el.style.transform = 'translate(' + (drag.mx > (AXIS + W) / 2 ? AXIS + 10 : W - el.offsetWidth - 10) + 'px,' + (drag.my > (RULER + H) / 2 ? RULER + 10 : H - el.offsetHeight - 10) + 'px)'; return; }
-    // Otherwise it waits in the top right corner, and in the bottom right one when the drag comes close to it
+    // It waits in the top right corner, and in the bottom right one when the drag comes close to it
     const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
@@ -318,7 +321,6 @@
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
-    drawRings();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     // Numbers all around: time at the top and bottom, values on the left and right
@@ -341,36 +343,6 @@
     paint();
   }, 40);
 
-  // ---------- rotating two keyframes ----------
-  // Each selected pair gets a faint circle around it, with a small cross at the middle. Drag the circle to turn the pair.
-  let hot = null; // the circle under the mouse
-  function rings() {
-    if (drag && drag.type !== 'rotate') return [];
-    const sel = drag ? drag.sel : selection(), list = S && S.comp && !busy ? C.pairs(sel) : null;
-    return (list || []).map(({ c, ks }) => {
-      const s = scaleOf(c), K = c.prop.keys, w = C.view(c, K), [x0, x1] = ks.map(k => X(K[k].t)), [y0, y1] = ks.map(k => s.y(w.val(k)));
-      return { c, x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.hypot(x1 - x0, y1 - y0) / 2 + 16 };
-    });
-  }
-  function hitRing(x, y) {
-    if (x < AXIS || y < RULER || outside(x, y) || hitKey(x, y) || hitHandle(x, y)) return null; // keyframes and handles always come first
-    let best = null, d = 7; rings().forEach(q => { const r = Math.abs(Math.hypot(q.x - x, q.y - y) - q.r); if (r < d) { d = r; best = q; } }); return best;
-  }
-  function drawRings() {
-    rings().forEach(q => {
-      const lit = drag ? drag.c === q.c : hot === q.c.id; g.strokeStyle = BLUE;
-      g.globalAlpha = lit ? .65 : .25; g.lineWidth = lit ? 1.25 : 1; g.beginPath(); g.arc(q.x, q.y, q.r, 0, 7); g.stroke();
-      g.globalAlpha = lit ? .7 : .35; g.lineWidth = 1; g.beginPath(); g.moveTo(q.x - 5, q.y); g.lineTo(q.x + 5, q.y); g.moveTo(q.x, q.y - 5); g.lineTo(q.x, q.y + 5); g.stroke(); g.globalAlpha = 1;
-    });
-  }
-  function rotate(d, p) {
-    const now = Math.atan2(p.y - d.my, p.x - d.mx), step = Math.atan2(Math.sin(now - d.last), Math.cos(now - d.last)); d.last = now; d.turn -= step; // screen y points down
-    if (!d.go && Math.hypot(p.x - d.x, p.y - d.y) < 3) return; d.go = true;
-    const r = C.rotatePairs(d.sel, d.c, d.turn, c => ({ t: (W - AXIS) / (V.t1 - V.t0), v: 1 / Math.abs(scaleOf(c).per) }), S.fd, S.start, opt.same);
-    preview = r.angle ? r.keys : null; d.shown = r.angle;
-    const keys = r.keys.get(d.c.uid), row = (name, k) => [name, plain(Math.round((keys[k].t + S.start) / S.fd)) + ' f', 'value ' + plain(keys[k].v[d.c.dims[0]])], ks = d.sel.get(d.c);
-    d.tip = [['Angle', signed(r.angle * 180 / Math.PI) + '\u00B0'], row('First', ks[0]), row('Second', ks[1])];
-  }
 
   // ---------- hit testing ----------
   const outside = (x, y) => x > W || y > H; // over the numbers on the right or at the bottom
@@ -392,7 +364,7 @@
     shown.forEach(c => { if (c.kind === 't') return; const s = scaleOf(c); for (let q = -8; q <= 8; q += 2) { const r = Math.hypot(q, s.y(C.valueAt(c, c.prop.keys, T(x + q))) - y); if (r < d) { d = r; best = { curve: c, t: T(x + q) }; } } });
     return best;
   }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), ring = !e.ctrlKey && hitRing(p.x, p.y), id = ring ? ring.c.id : null; if (id !== hot) { hot = id; dirty = true; } cv.style.cursor = ring ? 'grab' : e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''; });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -418,10 +390,8 @@
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
     if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
-    const hk = hitKey(x, y), hh = hitHandle(x, y); const q = !e.ctrlKey && hitRing(x, y);
-    if (q) {
-      drag = { type: 'rotate', c: q.c, x, y, mx: q.x, my: q.y, last: Math.atan2(y - q.y, x - q.x), turn: 0, shown: 0 };
-    } else if (hh && (!hk || hh.d < hk.d)) {
+    const hk = hitKey(x, y), hh = hitHandle(x, y);
+    if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
@@ -429,7 +399,7 @@
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
-    if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'rotate')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
+    if (drag && (drag.type === 'key' || drag.type === 'handle')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
   });
   function scrub(x) {
@@ -532,8 +502,7 @@
     } else if (d.type === 'key') {
       d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; if (!dragKey(d, p, d.mods)) return;
     }
-    else if (d.type === 'rotate') rotate(d, p);
-    dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'rotate') fieldsUI();
+    dirty = true; if (d.type === 'key' || d.type === 'handle') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null; followed = !!d.home && !!preview;
@@ -549,7 +518,6 @@
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
       if (x1 - x0 > 3 || y1 - y0 > 3) shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), l = picked.get(c.id) || []; w.keys.forEach((k, i) => { const x = X(k.t), y = s.y(w.val(i)); if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !l.includes(k.t)) l.push(k.t); }); picked.set(c.id, l); });
     }
-    if (d.type === 'rotate') { if (preview) return write(preview, 'Rotate keyframes', timesAfter(preview)); frozen = null; return refresh(); }
     if (preview && (d.type === 'key' || d.type === 'handle')) return write(preview, d.type === 'key' ? d.label : 'Adjust handles', timesAfter(preview));
     // A plain click on one of several selected keyframes narrows the selection to it
     if (d.type === 'key' && !d.go && !d.was && count() > 1) { clicked = { picked, byList, at: performance.now() }; pick(d.h, false); }
@@ -746,6 +714,7 @@
 
   // ---------- layer list ----------
   const shut = new Set(); // the same while filtering; every new filter starts with all of them open
+  const seen = new Set(); // layers that have been selected; they stay open in the list afterwards, until their arrow is clicked
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   function layersUI() {
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
@@ -755,11 +724,11 @@
         if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), found = finding && !mine && called[L.id], open = finding ? (mine || found) && !shut.has(L.id) : mine && !closed.has(L.id); tw.className = 'tw'; tw.textContent = mine && !mine.props.length ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), found = !mine && (finding || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
         if (!open) return;
         const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
-        if (found) { // while filtering, layers that are not selected list their matching parameters too
+        if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
           const times = {}; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
             const q = line(n.name, ' far', opt.colour === 'layer' ? layerColour(L.i) : '#8a8a8a'); q.dataset.name = n.name; q.dataset.nth = nth;
@@ -799,11 +768,12 @@
     e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr');
     if (r && e.target.className === 'tw' && e.target.textContent) {
       const id = +r.dataset.id; if (C.hasTerms(filter)) { shut.has(id) ? shut.delete(id) : shut.add(id); return layersUI(); }
+      if (seen.has(id) && called[id] && !closed.has(id) && !ids().includes(id)) { closed.add(id); return layersUI(); } // closing never changes the selection
       if (!ids().includes(id)) { closed.delete(id); anchor = id; const keep = focus; choose(ids().concat(id)).then(() => { focus = keep; accept(S); }); return; }
       closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
     }
     if (r && r.classList.contains('dim')) return;
-    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.curve ? '.pr[data-curve]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.layer ? '.pr[data-curve],.pr[data-name]' : '.ly', ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
     const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
       if (drag !== d) return clearInterval(d.timer);
       const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
@@ -831,7 +801,7 @@
   window.addEventListener('mouseup', () => {
     const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row;
     list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
-    if (d.go && d.find) {
+    if (d.go && (d.find || d.hit.some(x => x.dataset.name))) {
       if (!d.hit.length) return;
       return reach(d.hit, d.ctrl);
     }
