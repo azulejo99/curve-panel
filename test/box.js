@@ -7,15 +7,9 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   pg.on('pageerror', e => errs.push(e.message)); pg.setDefaultTimeout(4000);
   await pg.addInitScript(() => { localStorage.opt = localStorage.opt || JSON.stringify({ instant: true }); });
   await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') });
-  await pg.addInitScript(() => { // the box as drawn: grips are the only 7 x 7 squares, the anchor the only yellow ring
-    window.seen = { grips: [], ring: null, at: 0 }; const P = CanvasRenderingContext2D.prototype, r = P.fillRect, a = P.arc, c = P.clearRect;
-    const fresh = () => { const n = performance.now(); if (n - seen.at > 4) seen = { grips: [], ring: null, at: n }; else seen.at = n; };
-    P.fillRect = function (x, y, w, h) { fresh(); if (w === 7 && h === 7) seen.grips.push([x + 3, y + 3]); return r.apply(this, arguments); };
-    P.arc = function (x, y, d) { fresh(); if (d === 8) seen.ring = [x, y]; return a.apply(this, arguments); };
-  });
   await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
   const box = await pg.locator('#cv').boundingBox(), out = process.argv[2], ok = m => console.log('ok', m), wait = (ms = 400) => pg.waitForTimeout(ms), shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
-  const look = async () => { await pg.evaluate(() => { seen.at = 0; window.dispatchEvent(new Event('resize')); }); await wait(60); const s = await pg.evaluate(() => seen), G = s.grips, xs = G.map(g => g[0]), ys = G.map(g => g[1]); return { n: G.length, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), ring: s.ring }; };
+  const look = async () => { await pg.evaluate(() => window.dispatchEvent(new Event('resize'))); await wait(60); const s = JSON.parse(await pg.evaluate(() => document.getElementById('cv').dataset.frame) || '{"grips":[],"ring":null}'), G = s.grips, xs = G.map(g => g[0]), ys = G.map(g => g[1]); return { n: G.length, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), ring: s.ring }; };
   const go = (x, y) => pg.mouse.move(box.x + x, box.y + y, { steps: 5 }), K = () => pg.evaluate(() => comp.L[0].kids[0].kids[2].k.map(k => ({ t: k.t, v: k.v }))), undos = () => pg.evaluate(() => undo.length), tip = () => pg.locator('#tip').evaluate(e => e.hidden ? '' : e.textContent), cur = () => pg.evaluate(() => document.getElementById('cv').style.cursor);
   const pull = async (a, z, mod, hold) => { await go(...a); if (mod) await pg.keyboard.down(mod); await pg.mouse.down(); await go(...z); const t = await tip(); if (hold) await hold(); await pg.mouse.up(); if (mod) await pg.keyboard.up(mod); await wait(); return t; };
   const near = (a, b, e, m) => A.ok(Math.abs(a - b) < e, (m || '') + ' ' + a + ' != ' + b), back = async () => { await pg.click('#undo'); await wait(450); A.deepEqual(await K(), k0, 'undone'); n0 = await undos(); };
@@ -37,6 +31,13 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   t = await pull([mx, q.y0], [mx, Math.min(q.y0 + 2 * h + 5, box.height - 25)], 'Control'); k = await K(); if (/flipped/.test(t)) k.forEach((x, i) => near(x.v, 2 * lo - k0[i].v, .001)); else A.ok(Math.min(...vs(k)) < lo); await back();
   await pg.keyboard.press('h'); await wait(); q = await look(); await pull([q.ring[0], q.ring[1] - 9], [q.x0 + 14, q.y1 - 23]); q = await look(); near(q.ring[0], q.x0 + 11, 1.5); near(q.ring[1], q.y1 - 11, 1.5); await pull([q.ring[0] + 9, q.ring[1]], [mx, my]); q = await look(); near(q.ring[0], mx, 12);
   await pg.mouse.dblclick(box.x + q.ring[0] + 9, box.y + q.ring[1]); await wait(); q = await look(); near(q.ring[0], (q.x0 + q.x1) / 2, 2); near(q.ring[1], (q.y0 + q.y1) / 2, 2); A.equal(await undos(), n0); ok('anchor snaps to sides and corners');
+  // and on a keyframe anywhere in the box; stretching around it leaves that keyframe where it is
+  { const set = v => pg.evaluate(v => { comp.L[0].kids[0].kids[2].k[1].v = v; }, v), was = k0[1].v; await set(20); await wait(1900); const a = await K(); k0 = a; q = await look(); A.equal(q.n, 8); const H = q.y1 - q.y0 - 22, ky = q.y1 - 11 - 20 / 90 * H;
+    await pull([q.ring[0] + 9, q.ring[1]], [mx + 9 + 6, ky - 6]); q = await look(); near(q.ring[0], mx, 1.5); near(q.ring[1], ky, 1.5); await shot('box-key'); await pull([q.x1, q.y0], [q.x1 - 60, q.y0 + 60], 'Control'); const z = await K(); near(z[1].v, 20, .01); near(z[1].t, a[1].t, .001); A.ok(z[2].v < 89 && z[0].v > 1); await back();
+    q = await look(); await pull([q.ring[0] + 9, q.ring[1]], [mx + 9 + 40, ky - 40]); q = await look(); near(q.ring[0], mx + 40, 2, 'free elsewhere'); await pg.mouse.dblclick(box.x + q.ring[0] + 9, box.y + q.ring[1]); await set(was); await wait(1900); k0 = await K(); q = await look(); ok('anchor snaps to a keyframe'); }
+  // a new selection starts with the anchor in the middle; an edit does not move it
+  { const again = async () => { const l = pg.locator('.pr:not(.far)', { hasText: 'Rotation' }); await pg.keyboard.press('Escape'); await wait(150); if (await l.evaluate(e => e.classList.contains('on'))) { await l.click(); await wait(200); } await l.click(); await wait(); };
+    q = await look(); const y0 = q.ring[1]; await pull([q.ring[0] + 9, q.ring[1]], [mx + 9, q.y1 - 14]); q = await look(); A.ok(q.ring[1] > y0 + 50); await pull([q.x1, q.y0], [q.x1 - 60, q.y0]); q = await look(); near(q.ring[1], q.y1 - 11, 2, 'stays after an edit'); await back(); await again(); q = await look(); A.equal(q.n, 8); near(q.ring[1], (q.y0 + q.y1) / 2, 2); near(q.ring[0], (q.x0 + q.x1) / 2, 2); ok('anchor resets with a new selection'); }
   // corners, Shift, keyframes still win, a plain click on a grip changes nothing
   t = await pull([q.x1, q.y0], [q.x1 - w / 2, q.y0 + 20], 'Shift'); { const f = [...t.matchAll(/(?:Width|Height)(\d+)%/g)].map(m => +m[1]); A.equal(f.length, 2, t); near(f[0], f[1], 3); } await back(); q = await look(); await go(q.x1, my); await pg.mouse.down(); await pg.mouse.up(); await wait(); A.equal((await look()).n, 8); A.equal(await undos(), n0); ok('corners keep proportions with Shift');
   // the button

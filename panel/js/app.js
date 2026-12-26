@@ -64,7 +64,7 @@
       p.keys.forEach((k, i) => { k.o = i; });
       C.buildCurves(L.id, p).forEach(c => curves.push(c));
     }));
-    S.data.forEach(L => { called[L.id] = namesOf(L.props); seen.add(L.id); }); learnNames();
+    S.data.forEach(L => { called[L.id] = namesOf(L.props); seen.add(L.id); }); keep(S, S.data); learnNames(); learnValues();
     colourCurves();
     const ids = new Set(curves.map(c => c.id));
     if (aim && aim.whole.concat(aim.far.map(x => x[0])).every(id => S.data.some(L => L.id === id))) {
@@ -91,6 +91,25 @@
         const r = await Host.call('names', { ids: part }); part.forEach((id, i) => { called[id] = namesOf(r[i] || []); }); layersUI(); refresh();
       }
     } catch (e) { Boot.note('NAMES ' + e.message); } finally { learning = false; }
+  }
+  // Listed layers that are not selected still show their numbers. Their keyframes are remembered, and read again after anything changed.
+  const kept = new Map(); let keptComp = 0, fetching = false; // layer id -> { rev, curves }
+  function keep(from, data) {
+    if (from.comp !== keptComp) { kept.clear(); keptComp = from.comp; }
+    data.forEach(L => { const list = []; L.props.forEach(p => { p.keys.forEach((k, i) => { k.o = i; }); C.buildCurves(L.id, p).forEach(c => list.push(c)); }); kept.set(L.id, { rev: from.rev, at: performance.now(), curves: list }); });
+  }
+  const curveOf = id => curves.find(c => c.id === id) || [...kept.values()].reduce((a, L) => a || L.curves.find(c => c.id === id), null) || undefined;
+  async function learnValues(now, again) { // now: layers just changed from here, read at once; again: a routine check of the ones read longest ago
+    if (!S || !S.comp || (fetching && !now)) return;
+    const mine = new Set(ids()), finding = C.hasTerms(filter), shutNow = finding ? shut : closed;
+    const need = now || S.layers.map(L => L.id).filter(id => !mine.has(id) && (finding || seen.has(id)) && called[id] && !shutNow.has(id) && (again || !kept.has(id) || kept.get(id).rev !== S.rev)).sort((a, b) => again ? (kept.has(a) ? kept.get(a).at : 0) - (kept.has(b) ? kept.get(b).at : 0) : 0).slice(0, again ? 3 : 5);
+    if (!need.length) return; fetching = true;
+    try {
+      const rev = S.rev, r = await Host.call('read', { ids: need }); if (!S || r.comp !== S.comp || (!now && (drag || busy || settling))) return;
+      const before = JSON.stringify(need.map(id => kept.has(id) && kept.get(id).curves.map(c => c.prop))); keep({ comp: r.comp, rev }, r.data); r.data.forEach(L => { called[L.id] = namesOf(L.props); });
+      need.forEach(id => { if (!kept.has(id)) kept.set(id, { rev, at: performance.now(), curves: [] }); });
+      if (now || JSON.stringify(need.map(id => kept.get(id).curves.map(c => c.prop))) !== before) layersUI();
+    } catch (e) { Boot.note('VALUES ' + e.message); } finally { fetching = false; }
   }
   let filter = ''; // only parameters with a matching name are listed and drawn; never saved, so nothing stays hidden by surprise
   function applyFocus() {
@@ -123,7 +142,7 @@
   async function write(edited, label, pickedAfter) {
     const ops = [];
     edited.forEach((keys, uid) => {
-      const c = curves.find(x => x.uid === uid), op = C.makeOp(c.layer, c.prop, keys);
+      const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), op = C.makeOp(c.layer, c.prop, keys);
       if (op) ops.push(op);
     });
     if (!ops.length) { preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
@@ -132,7 +151,7 @@
     try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
-    try { await read(ids()); } finally { settling = false; } preview = null; if (!failed && S.comp) mark();
+    try { await read(ids()); } finally { settling = false; } { const away = [...new Set(ops.map(o => o.layer))].filter(id => !ids().includes(id)); if (away.length) await learnValues(away); } preview = null; if (!failed && S.comp) mark();
     if (failed) Boot.say(failed.message, true); else reframe(was);
     followed = false; refresh(); paint();
   }
@@ -163,6 +182,7 @@
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
       else if (polls % 6 === 0 && readMs < 60) await follows(ids(), true);
+      await learnValues(); if (polls % 6 === 3 && readMs < 60) await learnValues(null, true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
   }
@@ -396,16 +416,28 @@
     const q = !outside(x, y) && frame(); if (!q) return null;
     const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y); return r < 11 && !(k && k.d < 5.5) ? q : null;
   }
+  let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
   function drawFrame() {
-    const q = frame(); if (!q || (drag && (drag.type === 'key' || drag.type === 'handle'))) return;
-    const r = v => Math.round(v) + .5; g.strokeStyle = 'rgba(200,200,200,.4)'; g.lineWidth = 1; g.strokeRect(r(q.x0 - OUT), r(q.y0 - OUT), Math.round(q.x1 - q.x0 + 2 * OUT), Math.round(q.y1 - q.y0 + 2 * OUT));
-    g.fillStyle = '#d0d0d0'; grips(q).forEach(o => g.fillRect(Math.round(o.x) - 3, Math.round(o.y) - 3, 7, 7));
-    g.strokeStyle = '#ffd34d'; g.lineWidth = 1.4; g.beginPath(); g.arc(q.px, q.py, 8, 0, 7);
-    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 8, q.py + b * 8); g.lineTo(q.px + a * 12, q.py + b * 12); }); g.stroke(); g.lineWidth = 1;
+    if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
+    const q = frame(), show = q && !(drag && (drag.type === 'key' || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py] }) : ''; // read by the tests
+    if (!show) return;
+    const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q), style = window.boxStyle || 'corners';
+    if (style === 'corners') { // corner brackets and a short bar on each side, no lines in between
+      const n = Math.min(12, (x1 - x0) / 4), m = Math.min(12, (y1 - y0) / 4); g.fillStyle = 'rgba(255,255,255,.025)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = '#b9c4d0'; g.lineWidth = 2; g.beginPath();
+      G.forEach(o => { const x = o.sx < 0 ? x0 : o.sx ? x1 : r(o.x), y = o.sy < 0 ? y0 : o.sy ? y1 : r(o.y);
+        if (o.sx && o.sy) { g.moveTo(x - o.sx * n, y); g.lineTo(x, y); g.lineTo(x, y - o.sy * m); } else if (o.sx) { g.moveTo(x, y - 7); g.lineTo(x, y + 7); } else { g.moveTo(x - 7, y); g.lineTo(x + 7, y); } }); g.stroke();
+    }
+    if (style === 'soft') { g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); }); }
+    if (style === 'line') { g.strokeStyle = 'rgba(74,163,255,.55)'; g.lineWidth = 1; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = '#1c1c1c'; g.strokeStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3.5, 0, 7); g.fill(); g.stroke(); }); }
+    g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.beginPath(); g.arc(q.px, q.py, 5.5, 0, 7);
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 5.5, q.py + b * 5.5); g.lineTo(q.px + a * 8.5, q.py + b * 8.5); }); g.stroke(); g.lineWidth = 1;
   }
-  function dragPivot(d, p) { // catches on the sides, the corners and the middle
+  function dragPivot(d, p) { // catches on keyframes first, then on the sides, the corners and the middle
     const q = d.q, put = (v, a, b) => { if (b - a < 1) return .5; const f = (v - a) / (b - a), hit = [0, .5, 1].find(e => near(f * (b - a), e * (b - a), 9)); return hit === undefined ? f : hit; };
-    pivot.x = put(p.x - d.dx, q.x0, q.x1); pivot.y = put(p.y - d.dy, q.y0, q.y1);
+    const x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a); let best = null, far = 11;
+    shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c); w.keys.forEach((key, k) => { const kx = X(key.t), ky = s.y(w.val(k)), r = Math.hypot(kx - x, ky - y); if (r < far) { far = r; best = [kx, ky]; } }); });
+    if (best) { pivot.x = on(best[0], q.x0, q.x1); pivot.y = on(best[1], q.y0, q.y1); return; }
+    pivot.x = put(x, q.x0, q.x1); pivot.y = put(y, q.y0, q.y1);
   }
   function dragGrip(d, p, e) {
     const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
@@ -702,7 +734,7 @@
      or with none selected the value at the playhead, which gets a keyframe if there is none yet. */
   function target(el) {
     if (!el || !el.curve) return selection();
-    const c = curves.find(x => x.id === el.curve); if (!c || c.kind !== 'n') return new Map();
+    const c = curveOf(el.curve); if (!c || c.kind !== 'n') return new Map();
     const ks = selIdx(c); if (ks.length) return new Map([[c, ks]]);
     const k = keyNow(c); if (k >= 0) return new Map([[c, [k]]]);
     const t = Math.round((S.t + S.start) / S.fd) * S.fd - S.start, made = C.insertKey(c, t); if (!made) return new Map();
@@ -775,7 +807,7 @@
   // The number beside each parameter in the list. The boxes themselves are kept while the list is rebuilt, so typing in one is never interrupted.
   let moving = false; const boxes = new Map();
   function rowText(id) {
-    const c = curves.find(x => x.id === id); if (!c) return '';
+    const c = curveOf(id); if (!c) return '';
     const ks = selIdx(c); return ks.length ? fieldText('keyValue', new Map([[c, ks]])) : shownNum(C.valueAt(c, keysOf(c), S.t));
   }
   function rowBox(c) {
@@ -785,7 +817,7 @@
   function rowsUI() {
     if (!S || !S.comp) return;
     boxes.forEach((i, id) => {
-      if (!i.isConnected) return; const c = curves.find(x => x.id === id); if (!c) return;
+      if (!i.isConnected) return; const c = curveOf(id); if (!c) return;
       i.classList.toggle('set', selIdx(c).length > 0 || keyNow(c) >= 0); if (document.activeElement === i) return;
       const text = rowText(id); if (i.value !== text) i.value = text; i.dataset.was = text;
     });
@@ -833,6 +865,7 @@
           const times = {}; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
             const q = line(n.name, ' far', opt.colour === 'layer' ? layerColour(L.i) : '#8a8a8a'); q.dataset.name = n.name; q.dataset.nth = nth;
+            const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1]; if (c && c.kind === 'n') q.append(rowBox(c));
           });
         }
         mine.props.forEach(p => {
@@ -844,7 +877,7 @@
     box.appendChild(f); box.scrollTop = top;
     if (live && live.isConnected) { live.focus({ preventScroll: true }); live.setSelectionRange(...caret); } moving = false;
     if (live && !live.isConnected) { dropNudge(); cv.focus(); }
-    boxes.forEach((i, id) => { if (!i.isConnected && !curves.some(c => c.id === id)) boxes.delete(id); }); rowsUI();
+    boxes.forEach((i, id) => { if (!i.isConnected && !curveOf(id)) boxes.delete(id); }); rowsUI();
   }
   // Filter: the search box above the layers
   function setFilter(text) {
