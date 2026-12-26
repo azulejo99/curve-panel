@@ -423,8 +423,8 @@
     if (!show) return;
     const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
     g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
-    g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.beginPath(); g.arc(q.px, q.py, 5.5, 0, 7);
-    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 5.5, q.py + b * 5.5); g.lineTo(q.px + a * 8.5, q.py + b * 8.5); }); g.stroke(); g.lineWidth = 1;
+    g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
+    g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
   }
   function dragPivot(d, p) { // catches on keyframes first, then on the sides, the corners and the middle
     const q = d.q, put = (v, a, b) => { if (b - a < 1) return .5; const f = (v - a) / (b - a), hit = [0, .5, 1].find(e => near(f * (b - a), e * (b - a), 9)); return hit === undefined ? f : hit; };
@@ -745,7 +745,7 @@
     const r = C.setField(sel, field, x, S.fd, S.start, opt.broken); write(r, 'Set value', selectedAfter(el, r));
   }
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
-  const shownNum = x => num(Math.abs(x) < 5e-5 ? 0 : x).replace('-', '\u2212');
+  const shownNum = x => num(Math.abs(x) < 5e-3 ? 0 : x, 2).replace('-', '\u2212');
   C.FIELDS.forEach(f => {
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : 'Value';
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
@@ -884,6 +884,12 @@
   function refilter() { clearTimeout(later); if (busy || settling || drag || reading) { later = setTimeout(refilter, 40); return; } if (S && S.comp) accept(S); }
   $('find').addEventListener('input', () => setFilter($('find').value));
   $('find').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); setFilter(''); cv.focus(); } if (e.key === 'Enter') cv.focus(); });
+  // Escape empties the filter wherever the mouse or the cursor is. Only without a filter does it let go of the keyframes.
+  window.addEventListener('keydown', e => {
+    if (e.keyCode !== 27 || !$('find').value || e.target === $('find')) return;
+    if (!typing()) { e.preventDefault(); e.stopImmediatePropagation(); setFilter(''); cv.focus(); return; }
+    setTimeout(() => setFilter('')); // a number being typed is dropped first, as always
+  }, true);
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
