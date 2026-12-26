@@ -201,6 +201,27 @@ test('loops repeat, add up or swing back and forth', () => {
   }
   const s = mk([key(0, 0, 0, 20), key(1, 1, 20, 20)]); s.prop.loop = ['continue', 'continue']; near(C.loopedAt(s, s.prop.keys, 3), 60); near(C.loopedAt(s, s.prop.keys, -1), -20);
 });
+test('breakdown adds a keyframe in the middle that stays smooth by itself', () => {
+  const fd = .04, a = mk([key(0, 0, 0, 0), key(1, 2, 100, 0)]), b = mk([key(0, 0, 50, 0, 20, 'L'), key(1, 2, -50, 0, 20, 'L'), key(2, 3, 0)]), sel = new Map([[a, [0, 1]], [b, [0, 1]]]);
+  for (const f of [0, .2, .5, .8, .95, 1, 1.2, -.2]) {
+    const r = C.breakdown(sel, f, fd, 0);
+    for (const [c, v0, v1] of [[a, 0, 100], [b, 50, -50]]) {
+      const K = r.get(c.uid), w = C.view(c, K); A.equal(K.length, c.prop.keys.length + 1); near(K[1].t, 1); near(K[1].v[0], v0 + f * (v1 - v0)); A.ok(K[1].mark && K[1].ins); A.ok(C.isAuto(w, 1)); A.ok(w.linked(1)); near(w.ease(2, 'i').s, 0);
+      const S = Array.from({ length: 201 }, (_, i) => (C.valueAt(c, K, i / 100) - v0) / (v1 - v0)), top = Math.max(...S), low = Math.min(...S); near(top, Math.max(1, f), 1e-3); near(low, Math.min(0, f), 1e-3); // the keyframe itself is the peak
+      if (f >= 0 && f <= 1) S.forEach((x, i) => { if (i) A.ok(x >= S[i - 1] - 1e-6, 'no wobble at ' + f); });
+    }
+  }
+  // moving it, or a neighbour, smooths it again; changing its easing makes it an ordinary keyframe
+  const K = C.breakdown(sel, .8, fd, 0).get(a.uid).map((k, o) => ({ o, t: k.t, v: k.v, it: k.it, ot: k.ot, ei: k.ei, eo: k.eo })), m = Object.assign({}, a, { prop: Object.assign({}, a.prop, { keys: K }) }), auto = r => C.isAuto(C.view(m, r.get(m.uid)), 1);
+  near(C.middleAt(new Map([[m, [1]]])), .8); near(C.middleAt(new Map([[m, [0, 1, 2]]])), .8); A.equal(C.middleAt(new Map([[m, [0]]])), null); near(C.middleAt(sel), .5); A.ok(isNaN(C.middleAt(new Map([[m, [1]], [b, [0, 1]]]))));
+  A.ok(auto(C.dragKeys(new Map([[m, [1]]]), m, .4, 9, true))); A.ok(auto(C.dragKeys(new Map([[m, [2]]]), m, .4, 60, true))); A.ok(auto(C.setField(new Map([[m, [1]]]), 'keyValue', { rel: true, x: 7 }, fd, 0))); A.ok(auto(C.scaleKeys(new Map([[m, [0, 1, 2]]]), 1.5, -.7, 0, () => 10, fd, 0).keys));
+  A.ok(!auto(C.setField(new Map([[m, [1]]]), 'rightValue', { rel: true, x: 7 }, fd, 0))); A.ok(!auto(C.setType(new Map([[m, [1]]]), 'linear')));
+  const again = C.breakdown(new Map([[m, [1]]]), 1.1, fd, 0).get(m.uid); A.equal(again.length, 3); near(again[1].v[0], 110); near(again[1].ei[0][0], 0);
+  // Scale: X and Y share their keyframes, joined Position stays on its path
+  const two = C.buildCurves(77, { path: [1], chain: [['T', 'T']], name: 'p', label: 'p', kind: 'n', dims: 2, keys: [0, 1].map(o => ({ o, t: o * 2, v: [o * 10, 5 - o * 5], it: 'B', ot: 'B', ei: [[0, 40], [0, 20]], eo: [[0, 40], [0, 20]] })) }); A.equal(two.length, 2);
+  const q = C.breakdown(new Map(two.map(c => [c, [0, 1]])), 1.2, fd, 0).get(two[0].uid); A.equal(q.length, 3); near(q[1].v[0], 12); near(q[1].v[1], -1); near(q[2].ei[0][1], 40);
+  const s = mk([0, 1].map(o => ({ o, t: o * 2, v: [o * 300, o * 400], it: 'B', ot: 'B', ei: [[0, 40]], eo: [[0, 40]], si: [0, 0], so: [0, 0] })), { kind: 's', dims: 2 }), z = C.breakdown(new Map([[s, [0, 1]]]), .8, fd, 0).get(s.uid); near(z[1].t, 1); near(z[1].v[0], 240, .1); near(z[1].v[1], 320, .1); A.ok(C.isAuto(C.view(s, z), 1));
+});
 test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);

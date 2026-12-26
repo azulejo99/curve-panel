@@ -287,6 +287,7 @@
   const ZERO = '#8c8c8c', SIGN = v => Math.abs(v) < 1e-9 ? '#f0f0f0' : v > 0 ? '#8ccf96' : '#ec8c8c'; // numbers on the left: green above zero, red below
   const SIDE = { i: '#f4ab63', o: '#58d3bd' }; // left and right handles, the same colours as their boxes in style.css
   function handles(c, w, k, fn) {
+    if (c.kind !== 't' && C.isAuto(w, k)) return; // smooths itself: nothing to hold
     ['i', 'o'].forEach(side => { if (w.has(k, side) && w.ease(k, side).type === 'B') { const o = w.offset(k, side), y = scaleOf(c); fn(side, X(w.keys[k].t + o.t), y.y(w.val(k) + o.v)); } });
   }
   // The box beside the pointer while dragging: what has changed, and where it is now
@@ -423,7 +424,7 @@
           g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
           g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 4, 0, 7); g.fill();
         });
-        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
+        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); if (c.kind !== 't' && C.isAuto(w, k)) g.arc(x, yy, 4.7, 0, 7); else g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke(); // round: smooths itself
       });
     });
     drawFrame();
@@ -920,13 +921,16 @@
     });
     const anyS = shown.some(c => c.kind === 's');
     $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
-    $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
+    downUI(); $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
   // ---------- loops ----------
   // A right-click on a parameter in the list says what happens before its first and after its last keyframe. On one of several chosen parameters it is about all of those.
   const LOOPS = [['', 'Hold'], ['continue', 'Continue'], ['cycle', 'Repeat'], ['offset', 'Offset repeat'], ['pingpong', 'Oscillate']], loopName = t => LOOPS.find(x => x[0] === t)[1];
-  function loopMark(c, row) { // a small sign on looped parameters
-    const l = c.prop.loop; if (!l || !l.join('')) return; const m = document.createElement('em'); m.className = 'lp'; m.textContent = '\u21BB';
+  // Each kind has its own sign, in the list and in the menu: level, straight on, round again, a staircase, back and forth
+  const LOOPSIGN = { '': 'M2 8h12', continue: 'M2 13L13 3.5M7.5 3h6v6', cycle: 'M13.2 8.6A5.3 5.3 0 1 1 11.6 4.2M12.2 1v3.6H8.6', offset: 'M1.5 14h4V9.7h4V5.4h4V1.5', pingpong: 'M1.2 12.5L4.6 3.5L8 12.5L11.4 3.5L14.8 12.5' };
+  function loopSign(type) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); s.dataset.loop = type; p.setAttribute('d', LOOPSIGN[type]); s.append(p); return s; }
+  function loopMark(c, row) { // on looped parameters: one sign, or two when before and after are different
+    const l = c.prop.loop; if (!l || !l.join('')) return; const m = document.createElement('em'); m.className = 'lp'; [...new Set(l.filter(Boolean))].forEach(t => m.append(loopSign(t)));
     m.title = [l[0] && 'Before: ' + loopName(l[0]), l[1] && 'After: ' + loopName(l[1])].filter(Boolean).join(', '); row.append(m);
   }
   async function setLoop(list, side, type) {
@@ -946,7 +950,7 @@
     const list = focus.has(id) && focus.size > 1 ? curves.filter(x => focus.has(x.id)) : [c], m = $('menu'), h = document.createElement('h4'); h.textContent = list.length > 1 ? list.length + ' parameters' : c.name; m.textContent = ''; m.append(h);
     [['Before first keyframe', 0], ['After last keyframe', 1]].forEach(([title, side]) => {
       const col = document.createElement('div'), t = document.createElement('i'); t.textContent = title; col.append(t); col.dataset.side = side;
-      LOOPS.forEach(([type, name]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.type = type; if (list.every(x => x.prop.loop && x.prop.loop[side] === type)) b.className = 'on'; b.onclick = () => { closeMenu(); cv.focus(); setLoop(list, side, type); }; col.append(b); }); m.append(col);
+      LOOPS.forEach(([type, name]) => { const b = document.createElement('button'); b.append(loopSign(type), name); b.dataset.type = type; if (list.every(x => x.prop.loop && x.prop.loop[side] === type)) b.className = 'on'; b.onclick = () => { closeMenu(); cv.focus(); setLoop(list, side, type); }; col.append(b); }); m.append(col);
     });
     document.querySelectorAll('#layers .pr').forEach(r => { if (list.some(x => x.id === (r.dataset.curve || r.dataset.kept))) r.classList.add('menu'); });
     m.hidden = false; m.style.left = Math.max(4, Math.min(e.clientX + 2, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(4, Math.min(e.clientY + 2, innerHeight - m.offsetHeight - 6)) + 'px';
@@ -1110,6 +1114,22 @@
     cv.focus(); if (busy || settling || drag) return;
     const r = C.alignTangents(selection(), opt.broken); if (!r) return Boot.say('Select two keyframes next to each other on the same curve.');
     write(r, 'Align tangents', null);
+  };
+  // The breakdown slider: live while it moves, one undo step when let go
+  let down = null;
+  function downUI() {
+    if (down) return; const f = C.middleAt(selection()), el = $('breakdown'); el.disabled = f === null; $('down').classList.toggle('none', f === null); el.value = f === null || isNaN(f) ? 50 : f * 100; $('downNum').textContent = f === null ? '' : isNaN(f) ? 'mixed' : Math.round(f * 100) + '%';
+  }
+  $('breakdown').oninput = () => {
+    const el = $('breakdown'); if (!down) { if (busy || settling || drag || reading) return downUI(); down = { sel: selection() }; drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); } if (!drag) return; // Escape
+    preview = C.breakdown(down.sel, el.value / 100, S.fd, S.start); $('downNum').textContent = Math.round(el.value) + '%'; dirty = true;
+  };
+  $('breakdown').onkeydown = e => { if (e.key !== 'Escape' || !down) return; e.preventDefault(); e.stopPropagation(); drag = null; preview = null; frozen = null; ghost = null; $('downNum').textContent = ''; dirty = true; };
+  $('breakdown').onchange = () => {
+    if (!down) return; const on = !!drag, r = preview; down = null; if (!on) { downUI(); return cv.focus(); }
+    if (r) haunt(); drag = null; cv.focus(); if (!r) { frozen = null; Boot.say('There is no room for a keyframe in the middle.'); return refresh(); }
+    if ([...selection().keys()].some(c => c.kind === 's')) Boot.say('Position follows its path here, so it cannot overshoot. Separate X and Y for that.');
+    byList = false; write(r, 'Breakdown', timesAfter(r));
   };
   $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
