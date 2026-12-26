@@ -536,15 +536,32 @@
       });
     });
   }
-  // Left and right handles become mirror images, halfway between the two. Null when no selected keyframe has both.
+  /* Left and right handles become mirror images, halfway between the two. A side without a handle gets a copy of the other one.
+     The first and last keyframe of a curve only have one: selected together, those become each other's mirror image. Null when nothing can be matched. */
   function equalHandles(sel) {
-    let done = false;
-    const keys = edit(sel, out => sel.forEach((ks, c) => ks.forEach(k => {
-      const base = view(c, c.prop.keys); if (!['i', 'o'].every(s => base.has(k, s) && base.ease(k, s).type === 'B')) return;
-      const a = base.offset(k, 'i'), b = base.offset(k, 'o'), t = (b.t - a.t) / 2, v = (b.v - a.v) / 2, l = base.seg(k, 'i').dt, r = base.seg(k, 'o').dt, w = view(c, out.get(c.uid));
-      const fit = clamp(t, Math.max(l, r) / 1000, Math.min(l, r)); // a handle cannot reach past the next keyframe
-      w.setEase(k, 'i', v / t, fit / l * 100); w.setEase(k, 'o', v / t, fit / r * 100); done = true;
-    })));
+    let done = false; const single = [];
+    const keys = edit(sel, out => {
+      sel.forEach((ks, c) => { const lone = []; ks.forEach(k => {
+        const base = view(c, c.prop.keys), w = view(c, out.get(c.uid)), sides = ['i', 'o'].filter(s => base.has(k, s) && base.ease(k, s).type === 'B'); if (!sides.length) return;
+        const near = sides[0], far = near === 'i' ? 'o' : 'i';
+        if (sides.length === 1 && !(base.has(k, far) && base.ease(k, far).type === 'L')) { lone.push({ c, k, side: near, w, base }); return; }
+        let t, v; const l = base.seg(k, 'i').dt, r = base.seg(k, 'o').dt;
+        if (sides.length === 2) { const a = base.offset(k, 'i'), b = base.offset(k, 'o'); t = (b.t - a.t) / 2; v = (b.v - a.v) / 2; }
+        else {
+          const o = base.offset(k, near), q = near === 'o' ? 1 : -1, key = w.keys[k]; t = q * o.t; v = q * o.v;
+          if (c.kind === 'n') { const a = c.prop.keys[far === 'o' ? k : k - 1], b = c.prop.keys[far === 'o' ? k + 1 : k], list = far === 'o' ? key.eo : key.ei; list.forEach((_, d) => { list[d] = [(b.v[d] - a.v[d]) / (b.t - a.t), 100 / 6]; }); } // the other dimensions keep their straight line
+          if (far === 'o') key.ot = 'B'; else key.it = 'B';
+        }
+        const fit = clamp(t, Math.max(l, r) / 1000, Math.min(l, r)); // a handle cannot reach past the next keyframe
+        w.setEase(k, 'i', v / t, fit / l * 100); w.setEase(k, 'o', v / t, fit / r * 100); done = true;
+      }); if (lone.length > 1) match(lone, true); else single.push(...lone); });
+      if (single.length > 1) match(single, false); // on different curves only the length is shared, each keeps its own angle
+    });
+    function match(list, angle) {
+      const at = list.map(x => { const o = x.base.offset(x.k, x.side), q = x.side === 'o' ? 1 : -1; return { t: q * o.t, v: q * o.v }; }), mean = f => at.reduce((s, o) => s + o[f], 0) / at.length;
+      const room = list.map(x => x.base.seg(x.k, x.side).dt), t = mean('t'), v = mean('v'), fit = clamp(t, Math.max(...room) / 1000, Math.min(...room));
+      list.forEach((x, n) => x.w.setEase(x.k, x.side, angle ? v / t : x.base.ease(x.k, x.side).s, fit / room[n] * 100)); done = true;
+    }
     return done ? keys : null;
   }
   /* Like Align Tangents in Cinema 4D: on each curve with two neighbouring keyframes selected, the handles between them

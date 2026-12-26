@@ -291,6 +291,7 @@
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
     return [['Influence', plain(C.view(now, now.prop.keys).ease(k, d.h.side).i) + '%'], ['Time', signed(f('Time')) + ' frames'], ['Value', signed(f('Value'))]];
   }
+  let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when the mouse was let go
   function draw() {
     rowsUI();
     dirty = false; tipUI(); const r = devicePixelRatio || 1;
@@ -333,12 +334,16 @@
       }
       g.stroke();
     };
-    // While something is being dragged, a faint dashed copy shows where each changed curve was
-    if (drag && preview) shown.forEach(c => {
-      if (!preview.has(c.uid) || !c.prop.keys.length) return; const w = C.view(c, c.prop.keys), y = scaleOf(c);
-      g.strokeStyle = c.color; g.globalAlpha = .5; g.lineWidth = 1.2; g.setLineDash([5, 4]); trace(w, y); g.setLineDash([]); g.lineWidth = 1;
-      w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1;
+    // While something is being dragged, a faint dashed copy shows where each changed curve was. After letting go it fades away.
+    if (drag && preview) ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) };
+    else if (ghost && !ghost.at) ghost = preview && !drag && !opt.instant ? Object.assign(ghost, { at: performance.now() }) : null; // dropped at once when nothing was changed after all
+    const left = !ghost ? 0 : ghost.at ? 1 - (performance.now() - ghost.at) / FADE : 1; if (left <= 0) ghost = null;
+    if (ghost) ghost.list.forEach(o => {
+      const c = shown.find(x => x.id === o.id); if (!c) return; const w = C.view(c, o.keys), y = scaleOf(c);
+      g.strokeStyle = c.color; g.globalAlpha = .45 * left; g.lineWidth = .8; g.setLineDash([3, 2]); trace(w, y); g.setLineDash([]);
+      w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1; g.lineWidth = 1;
     });
+    if (ghost && ghost.at) dirty = true; // keep drawing until it is gone
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
       g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
@@ -989,7 +994,7 @@
   $('equal').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
     const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
-    const r = C.equalHandles(sel); if (!r) return Boot.say('Select a smooth keyframe that has a handle on both sides.');
+    const r = C.equalHandles(sel); if (!r) return Boot.say('This keyframe has only one handle. Select another keyframe too, such as the first and the last, to make their handles equal.');
     write(r, 'Equal handles', null);
   };
   $('align').onclick = () => {

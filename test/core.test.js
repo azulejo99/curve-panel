@@ -196,7 +196,13 @@ test('equal handles meet halfway and mirror each other', () => {
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);
   q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[-30, 50]], eo: [[30, 50]] }), key(2, 2, 0)], 1); [a, b] = both(q.w, 1); near(a.v, 0); near(b.v, 0); near(b.t, .5);
   q = run([key(0, 0, 0), Object.assign(key(1, 5, 50), { ei: [[10, 100]], eo: [[10, 100]] }), key(2, 5.2, 60)], [0, 1, 2]); [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(b.v, 2);
-  A.equal(run([key(0, 0, 0), key(1, 1, 50)], [0, 1]).r, null); A.equal(run([key(0, 0, 0), key(1, 1, 5, 0, 30, 'L'), key(2, 2, 9)], 1).r, null);
+  A.equal(run([key(0, 0, 0), key(1, 1, 50)], [0]).r, null); A.equal(run([key(0, 0, 0), key(1, 1, 5, 0, 30, 'L'), key(2, 2, 9)], 1).r, null);
+  // one handle each: the first and last keyframe, also with others in between
+  const ends = () => [Object.assign(key(0, 0, 0), { eo: [[0, 20]] }), key(1, 1, 30), Object.assign(key(2, 3, 90), { ei: [[10, 40]] })]; q = run(ends(), [0, 2]); near(q.w.offset(0, 'o').t, .5); near(q.w.offset(2, 'i').t, -.5); near(q.w.offset(0, 'o').v, 4); near(q.w.offset(2, 'i').v, -4); near(q.w.offset(1, 'i').t, -1 / 3);
+  // one side curved, the other straight: the straight side gets the mirror image
+  q = run([key(0, 0, 0), Object.assign(key(1, 1, 50, 20, 40), { ot: 'L' }), key(2, 3, 60)], 1); [a, b] = both(q.w, 1); A.equal(q.w.keys[1].ot, 'B'); near(a.t, -.4); near(b.t, .4); near(a.v, -8); near(b.v, 8);
+  // single handles on two curves share their length and keep their angle
+  { const x = mk([Object.assign(key(0, 0, 0), { eo: [[0, 20]] }), key(1, 1, 30)]), y = mk([Object.assign(key(0, 0, 0), { eo: [[50, 60]] }), key(1, 1, 500)]), r = C.equalHandles(new Map([[x, [0]], [y, [0]]])), X = C.view(x, r.get(x.uid)).ease(0, 'o'), Y = C.view(y, r.get(y.uid)).ease(0, 'o'); near(X.i, 40); near(Y.i, 40); near(X.s, 0); near(Y.s, 50); }
 });
 test('align tangents makes the curve between two neighbours straight', () => {
   const c = mk([key(0, 0, 0), key(1, 1, 20, 5), key(2, 3, 100, 70), key(3, 4, 0)]), run = (ks, br, x = c) => { const r = C.alignTangents(new Map([[x, ks]]), br); return r && r.get(x.uid); };
