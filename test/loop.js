@@ -1,0 +1,30 @@
+// Loops before and after the keyframes
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), p = require('path'), A = require('assert');
+(async () => {
+  const root = p.join(__dirname, '../panel'), mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
+  const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
+  const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1200, height: 560 } }), errs = [];
+  pg.on('pageerror', e => errs.push(e.message)); pg.setDefaultTimeout(4000);
+  await pg.addInitScript(() => { localStorage.opt = localStorage.opt || JSON.stringify({ instant: true }); });
+  await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') });
+  await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
+  const out = process.argv[2], ok = m => console.log('ok', m), wait = (ms = 400) => pg.waitForTimeout(ms), shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });
+  const K = i => pg.evaluate(i => comp.L[0].kids[0].kids[i].k.map(k => ({ t: k.t, v: k.v })), i), near = (a, b, e = .011, m = '') => A.ok(Math.abs(a - b) < e, m + ' ' + a + ' != ' + b), undo = async () => { await pg.keyboard.press('Escape'); await pg.click('#undo'); await wait(450); };
+  if (!await pg.locator('.ly').nth(0).evaluate(e => e.classList.contains('on'))) { await pg.locator('.ly').nth(0).click(); await wait(); }
+  const row = n => pg.locator('.pr[data-curve]', { hasText: n }), X = i => pg.evaluate(i => comp.L[0].kids[0].kids[i].expression, i), pick = async n => { await row(n).click({ position: { x: 80, y: 10 } }); await wait(300); }, say = () => pg.textContent('#msg'), num = async n => parseFloat((await row(n).locator('input').inputValue()).replace('\u2212', '-'));
+  const open = async l => { await l.click({ button: 'right', position: { x: 80, y: 10 } }); await wait(80); A.ok(await pg.locator('#menu').isVisible()); }, item = (side, t) => pg.locator('#menu [data-side="' + side + '"] button[data-type="' + t + '"]'), set = async (n, side, t) => { await open(row(n)); await item(side, t).click(); await wait(); A.ok(!await pg.locator('#menu').isVisible()); };
+  const state = async l => { await open(l); const r = await pg.locator('#menu .on').allTextContents(); await pg.keyboard.press('Escape'); A.ok(!await pg.locator('#menu').isVisible()); return r.join(); }, on = () => pg.locator('.pr.on').count(), mark = n => row(n).locator('.lp').count(), sel = () => pg.evaluate(() => comp.L.map(l => +l.selected).join(''));
+  const R = await K(2), end = R[2].t; A.equal(await state(row('Rotation')), 'Hold,Hold'); A.equal(await mark('Rotation'), 0); A.equal(await on(), 0);
+  for (const [t, name] of [['cycle', 'Repeat'], ['offset', 'Offset repeat'], ['pingpong', 'Oscillate'], ['continue', 'Continue']]) { await set('Rotation', 1, t); A.match(await X(2), new RegExp('^// Curve Panel loop\\nloopOut\\("' + t + '"\\)$')); A.equal(await state(row('Rotation')), 'Hold,' + name); A.equal(await mark('Rotation'), 1); }
+  ok('after the last keyframe'); await pick('Rotation'); await set('Rotation', 1, 'offset'); await set('Rotation', 0, 'pingpong'); A.match(await X(2), /time < key\(1\)\.time \? loopIn\("pingpong"\) : loopOut\("offset"\)$/); A.equal(await state(row('Rotation')), 'Oscillate,Offset repeat'); await open(row('Rotation')); await shot('loop-menu'); await pg.mouse.click(500, 300); A.ok(!await pg.locator('#menu').isVisible(), 'a click elsewhere closes it'); A.deepEqual(await K(2), R); ok('both sides, keyframes untouched');
+  // the number at the playhead includes the loop
+  if (await on()) await pick('Rotation'); await pg.keyboard.press('Escape'); await pg.evaluate(t => { comp.time = t; }, end + R[1].t); await wait(600); near(await num('Rotation'), R[1].v + R[2].v - R[0].v, .02);
+  await undo(); A.match(await X(2), /^\/\/ Curve Panel loop\nloopOut\("offset"\)$/); await set('Rotation', 1, ''); A.equal(await X(2), ''); A.equal(await mark('Rotation'), 0); ok('undo, and back to Hold');
+  // several chosen ones at once; one that is not among them only itself
+  await pick('Rotation'); await pg.keyboard.down('Shift'); await pick('Opacity'); await pg.keyboard.up('Shift'); A.equal(await on(), 2); await open(row('Rotation')); A.match(await pg.textContent('#menu h4'), /^2 param/); await item(1, 'cycle').click(); await wait(); A.match(await X(2), /cycle/); A.match(await X(3), /cycle/); await set('Scale', 1, 'pingpong'); A.match(await X(1), /pingpong/); A.match(await X(2), /cycle/); await set('Rotation', 1, ''); A.equal(await X(3), '');
+  // an expression of the user's own is left alone, a typed loop is recognised
+  await pg.evaluate(() => { comp.L[0].kids[0].kids[2].expression = 'wiggle(2, 30)'; }); await wait(1000); await pick('Scale'); await set('Rotation', 1, 'cycle'); A.equal(await X(2), 'wiggle(2, 30)'); A.match(await say(), /own expression/); await pg.evaluate(() => { comp.L[0].kids[0].kids[2].expression = "loopOut('pingpong');"; }); await wait(1000); A.equal(await state(row('Rotation')), 'Hold,Oscillate'); ok('several, own expressions left alone, typed loops recognised');
+  // a layer that is not selected stays that way
+  await pg.locator('.ly').nth(2).click(); await wait(900); A.equal(await sel(), '001'); const far = pg.locator('.pr.far', { hasText: 'Rotation' }).first(); A.equal(await far.locator('.lp').count(), 1); await open(far); await item(1, 'offset').click(); await wait(600); A.match(await X(2), /offset/); A.equal(await sel(), '001'); A.equal(await state(far), 'Hold,Offset repeat'); ok('also on layers that are not selected');
+  A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();
+})().catch(e => { console.log(e.message.slice(0, 600), (e.stack.match(/loop\.js:\d+:\d+/g) || []).slice(0, 2)); process.exit(1); });

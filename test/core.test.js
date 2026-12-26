@@ -191,6 +191,16 @@ test('handles of the first and last selected key move together, also with others
   }
   const one = C.view(c, C.dragHandles(S, { curve: c, k: 0, side: 'o' }, 20, 9, 'free', true).get(c.uid)); near(one.ease(3, 'i').i, 100 / 3);
 });
+test('loops repeat, add up or swing back and forth', () => {
+  const c = mk([key(0, 1, 10, 0), key(1, 2, 40, 30), key(2, 3, 50, 0)]), K = c.prop.keys, at = (loop, t) => { c.prop.loop = loop; return C.loopedAt(c, K, t); }, v = t => C.valueAt(c, K, t);
+  for (const x of [.1, .9, 1.3, 1.95]) {
+    near(at(['', 'cycle'], 3 + x), v(1 + x), 1e-4); near(at(['', 'cycle'], 7 + x), v(1 + x), 1e-4); near(at(['', 'offset'], 3 + x), v(1 + x) + 40, 1e-4); near(at(['', 'offset'], 5 + x), v(1 + x) + 80, 1e-4);
+    near(at(['', 'pingpong'], 3 + x), v(3 - x), 1e-4); near(at(['', 'pingpong'], 5 + x), v(1 + x), 1e-4); near(at(['', 'pingpong'], 7 + x), v(3 - x), 1e-4);
+    near(at(['cycle', ''], 1 - x), v(3 - x), 1e-4); near(at(['offset', ''], 1 - x), v(3 - x) - 40, 1e-4); near(at(['pingpong', ''], 1 - x), v(1 + x), 1e-4); near(at(['pingpong', ''], -1 - x), v(3 - x), 1e-4);
+    near(at(['', ''], 3 + x), 50); near(at(['cycle', ''], 3 + x), 50); near(at(['cycle', 'cycle'], 1 + x), v(1 + x), 1e-9);
+  }
+  const s = mk([key(0, 0, 0, 20), key(1, 1, 20, 20)]); s.prop.loop = ['continue', 'continue']; near(C.loopedAt(s, s.prop.keys, 3), 60); near(C.loopedAt(s, s.prop.keys, -1), -20);
+});
 test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);

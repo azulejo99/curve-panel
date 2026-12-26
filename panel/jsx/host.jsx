@@ -206,7 +206,37 @@ $.global.CurvePanel = (function () {
         label = labelOf(p, path);
         var chain = [], q = p;
         while (q && q.parentProperty) { chain.unshift([q.matchName, q.name]); q = q.parentProperty; }
-        return { path: path, chain: chain, name: p.name, is3d: !!layer.threeDLayer, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, keys: keys };
+        return { path: path, chain: chain, name: p.name, is3d: !!layer.threeDLayer, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, loop: loopOf(p), keys: keys };
+    }
+    // Loops before the first and after the last keyframe are small expressions of After Effects' own loop functions.
+    // Gives [before, after] for one of those, null for any other expression, and ["", ""] without one.
+    function loopOf(p) {
+        var x = "", m, one = /^(loopIn|loopOut)\((?:"(\w+)")?\)$/, two = /^time<key\(1\)\.time\?loopIn\((?:"(\w+)")?\):loopOut\((?:"(\w+)")?\)$/;
+        try { if (!p.canSetExpression || !p.expressionEnabled) { return ["", ""]; } x = String(p.expression); } catch (e) { return ["", ""]; }
+        x = x.replace(/\/\/[^\r\n]*/g, "").replace(/\s+/g, "").replace(/'/g, "\"").replace(/;$/, "");
+        if (!x) { return ["", ""]; }
+        m = one.exec(x); if (m) { return m[1] === "loopIn" ? [m[2] || "cycle", ""] : ["", m[2] || "cycle"]; }
+        m = two.exec(x); if (m) { return [m[1] || "cycle", m[2] || "cycle"]; }
+        return null;
+    }
+    // req.before, req.after: a loop type, "" for none, null to leave that side as it is
+    function loop(req) {
+        var c = getComp(), i, p, now, a, b, x, was, on, bad, own = [], failed = [], list = [];
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        for (i = 0; i < req.ops.length; i++) { list.push(findProp(c, req.ops[i])); }
+        app.beginUndoGroup("Curve Panel: Loop");
+        try {
+            for (i = 0; i < list.length; i++) {
+                p = list[i]; now = loopOf(p);
+                if (!now) { own.push(p.name); continue; }
+                a = req.before === null ? now[0] : req.before; b = req.after === null ? now[1] : req.after;
+                x = !a && !b ? "" : "// Curve Panel loop\n" + (a && b ? "time < key(1).time ? loopIn(\"" + a + "\") : loopOut(\"" + b + "\")" : a ? "loopIn(\"" + a + "\")" : "loopOut(\"" + b + "\")");
+                was = ""; on = false; bad = false;
+                try { was = p.expression; on = p.expressionEnabled; p.expression = x; if (x) { p.expressionEnabled = true; bad = !!p.expressionError; } } catch (e) { bad = true; }
+                if (bad) { failed.push(p.name); try { p.expression = was; if (was) { p.expressionEnabled = on; } } catch (e2) { } }
+            }
+        } finally { app.endUndoGroup(); }
+        return { own: own, failed: failed };
     }
     // how: false reads everything, true stops at the first animated property, "names" is brief
     function walk(g, path, layer, out, how) {
@@ -478,6 +508,6 @@ $.global.CurvePanel = (function () {
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
     return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
-             apply: guard(apply), paste: guard(paste), separate: guard(separate), info: guard(info) };
+             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), info: guard(info) };
 }());
 "loaded";

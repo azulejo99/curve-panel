@@ -8,7 +8,7 @@
   });
   let acts = 0; // how often the panel itself did something that can change what is selected in After Effects
   async function call(name, arg) {
-    if (/^(apply|paste|separate|history|select)$/.test(name)) acts++;
+    if (/^(apply|paste|separate|loop|history|select)$/.test(name)) acts++;
     const json = JSON.stringify(arg === undefined ? null : arg).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
     const r = await raw('$.global.CurvePanel.' + name + '(' + json + ')');
     let x; try { x = JSON.parse(r); } catch (e) { throw new Error('After Effects did not answer (' + name + ').'); }

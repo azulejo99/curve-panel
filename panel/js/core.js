@@ -92,6 +92,27 @@
     return f(1, (lo + hi) / 2);
   }
 
+  /* Loops outside the keyframes. Round n (1, 2, ...) of one side as a mapping of the animation itself:
+     cycle repeats it, offset repeats it from where it ended, pingpong plays every other round backwards. */
+  function loopRound(type, after, n, t0, t1, v0, v1) {
+    const D = t1 - t0, q = after ? 1 : -1;
+    if (type === 'pingpong' && n % 2) { const about = after ? t1 + (n - 1) / 2 * D : t0 - (n - 1) / 2 * D; return { t: t => 2 * about - t, v: v => v, back: true }; }
+    return { t: t => t + q * n * D, v: v => v + (type === 'offset' ? q * n * (v1 - v0) : 0), back: false };
+  }
+  // The speed with which 'continue' goes on
+  function endSpeed(w, after) {
+    const k = after ? w.n - 1 : 0, side = after ? 'i' : 'o'; if (w.n < 2) return 0;
+    return w.ease(k, side).type === 'H' || (after && w.keys[k - 1].ot === 'H') ? 0 : w.ease(k, side).s;
+  }
+  // The value including loops
+  function loopedAt(curve, keys, t) {
+    const w = view(curve, keys), last = w.n - 1, t0 = keys[0].t, t1 = keys[last].t, D = t1 - t0, after = t > t1, type = (curve.prop.loop || [])[after ? 1 : 0];
+    if ((t >= t0 && t <= t1) || !type || D < 1e-6) return valueAt(curve, keys, t);
+    if (type === 'continue') return w.val(after ? last : 0) + (t - (after ? t1 : t0)) * endSpeed(w, after);
+    const past = after ? t - t1 : t0 - t, n = Math.floor(past / D + 1e-9) + 1, r = loopRound(type, after, n, t0, t1, w.val(0), w.val(last)), at = r.t(0), local = r.back ? at - t : t - at; // undo the mapping of time
+    return r.v(valueAt(curve, keys, clamp(local, t0, t1)));
+  }
+
   // sel: Map(curve -> array of key indices). Every edit returns Map(uid -> new key list) and leaves the input alone.
   function edit(sel, fn) {
     const out = new Map(), touched = new Map();
@@ -642,6 +663,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

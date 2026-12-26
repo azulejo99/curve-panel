@@ -145,7 +145,7 @@
       const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), op = C.makeOp(c.layer, c.prop, keys);
       if (op) ops.push(op);
     });
-    if (!ops.length) { preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
+    if (!ops.length) { ghost = null; preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
     try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
@@ -309,7 +309,8 @@
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
     return [['Influence', plain(C.view(now, now.prop.keys).ease(k, d.h.side).i) + '%'], ['Time', signed(f('Time')) + ' frames'], ['Value', signed(f('Value'))]];
   }
-  let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when the mouse was let go
+  let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
+  const haunt = () => { ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
   function draw() {
     rowsUI();
     dirty = false; tipUI(); const r = devicePixelRatio || 1;
@@ -352,20 +353,36 @@
       }
       g.stroke();
     };
+    // Before the first and after the last keyframe: a level line, or the loop
+    const beyond = (c, w, y) => [false, true].forEach(after => {
+      const last = w.n - 1, end = after ? last : 0, t0 = w.keys[0].t, t1 = w.keys[last].t, D = t1 - t0, x = X(w.keys[end].t), edge = after ? W : AXIS, type = (c.prop.loop || [])[after ? 1 : 0], wide = X(D) - X(0);
+      if (after ? x > W : x < AXIS) return; g.beginPath(); g.moveTo(x, y.y(w.val(end)));
+      if (!type || last < 1 || D < 1e-6 || (type !== 'continue' && wide < 3)) { g.globalAlpha = .35; g.lineTo(edge, y.y(w.val(end))); return g.stroke(); }
+      g.globalAlpha = .5; g.lineWidth = 1.2;
+      if (type === 'continue') g.lineTo(edge, y.y(w.val(end) + (T(edge) - w.keys[end].t) * C.endSpeed(w, after)));
+      else for (let n = Math.max(1, Math.floor((after ? AXIS - x : x - W) / wide)); (n - 1) * wide < Math.abs(edge - x); n++) {
+        const r = C.loopRound(type, after, n, t0, t1, w.val(0), w.val(last)), put = (t, v) => [X(r.t(t)), y.y(r.v(v))], line = (t, v) => g.lineTo(...put(t, v)), fromStart = after !== r.back;
+        if (fromStart) line(t0, w.val(0)); else line(t1, w.val(last));
+        for (let i = 0; i < last; i++) { // forwards, or backwards when the round is drawn from its end
+          const k = fromStart ? i : last - 1 - i, b = w.bezier(k), a = [w.keys[k].t, w.val(k)], z = [w.keys[k + 1].t, w.val(k + 1)];
+          if (!b) { line(...(fromStart ? [z[0], a[1]] : [z[0], a[1]])); line(...(fromStart ? z : a)); }
+          else if (fromStart) g.bezierCurveTo(...put(b[2], b[3]), ...put(b[4], b[5]), ...put(...z)); else g.bezierCurveTo(...put(b[4], b[5]), ...put(b[2], b[3]), ...put(...a));
+        }
+      }
+      g.stroke(); g.lineWidth = 1;
+    });
     // While something is being dragged, a faint dashed copy shows where each changed curve was. After letting go it fades away.
-    if (drag && preview) ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) };
-    else if (ghost && !ghost.at) ghost = preview && !drag && !opt.instant ? Object.assign(ghost, { at: performance.now() }) : null; // dropped at once when nothing was changed after all
-    const left = !ghost ? 0 : ghost.at ? 1 - (performance.now() - ghost.at) / FADE : 1; if (left <= 0) ghost = null;
+    if (drag && preview) haunt(); else if (ghost && (busy || settling || !ghost.at)) ghost.at = performance.now(); // the second starts when After Effects is done with the change
+    const left = !ghost ? 0 : drag && preview ? 1 : 1 - (performance.now() - ghost.at) / FADE; if (left <= 0 || (opt.instant && !drag)) ghost = null;
     if (ghost) ghost.list.forEach(o => {
       const c = shown.find(x => x.id === o.id); if (!c) return; const w = C.view(c, o.keys), y = scaleOf(c);
       g.strokeStyle = c.color; g.globalAlpha = .45 * left; g.lineWidth = .8; g.setLineDash([3, 2]); trace(w, y); g.setLineDash([]);
       w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1; g.lineWidth = 1;
     });
-    if (ghost && ghost.at) dirty = true; // keep drawing until it is gone
+    if (ghost && !drag) dirty = true; // keep drawing until it is gone
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
-      g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
-      g.moveTo(X(w.keys[last].t), y.y(w.val(last))); g.lineTo(W, y.y(w.val(last))); g.stroke();
+      g.strokeStyle = c.color; beyond(c, w, y);
       g.globalAlpha = 1; g.lineWidth = 1.6; trace(w, y); g.lineWidth = 1;
     });
     shown.forEach(c => {
@@ -627,7 +644,7 @@
     dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'grip') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
-    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; drag = null; followed = !!d.home && !!preview;
+    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); drag = null; followed = !!d.home && !!preview;
     if (d.home && !preview) reframe();
     if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
     if (d.type === 'field') {
@@ -766,7 +783,8 @@
     const ks = selIdx(c); if (ks.length) return new Map([[c, ks]]);
     const k = keyNow(c); if (k >= 0) return new Map([[c, [k]]]);
     const t = Math.round((S.t + S.start) / S.fd) * S.fd - S.start, made = C.insertKey(c, t); if (!made) return new Map();
-    const keys = made.get(c.uid); return new Map([[Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }), [keys.findIndex(q => q.ins)]]]);
+    const keys = made.get(c.uid), looped = C.loopedAt(c, c.prop.keys, t); if ((c.prop.loop || []).join('') && (t < c.prop.keys[0].t || t > c.prop.keys[c.prop.keys.length - 1].t)) c.dims.forEach(d => { keys.find(q => q.ins).v[d] = looped; }); // start from the number that was showing
+    return new Map([[Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }), [keys.findIndex(q => q.ins)]]]);
   }
   const keyNow = c => c.prop.keys.findIndex(k => Math.abs(k.t - S.t) < S.fd / 2);
   const selectedAfter = (el, r) => el && el.curve && !(picked.get(el.curve) || []).length ? undefined : timesAfter(r);
@@ -828,15 +846,15 @@
   async function endNudge() {
     const n = nudge; if (!n) return; clearTimeout(n.timer);
     if (!n.sel) { n.timer = setTimeout(endNudge, 25); return; }
-    nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
+    if (preview) haunt(); nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
     if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = n.el.curve ? rowText(n.el.curve) : boxText(n.el, n.f, selection()); n.el.select(); }
   }
-  function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
+  function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { ghost = null; drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
   // The number beside each parameter in the list. The boxes themselves are kept while the list is rebuilt, so typing in one is never interrupted.
   let moving = false; const boxes = new Map();
   function rowText(id) {
     const c = curveOf(id); if (!c) return '';
-    const ks = selIdx(c); return ks.length ? fieldText('keyValue', new Map([[c, ks]])) : shownNum(C.valueAt(c, keysOf(c), S.t));
+    const ks = selIdx(c); return ks.length ? fieldText('keyValue', new Map([[c, ks]])) : shownNum(C.loopedAt(c, keysOf(c), S.t));
   }
   function rowBox(c) {
     let i = boxes.get(c.id); if (!i) { i = document.createElement('input'); i.curve = c.id; i.className = 'val'; wire(i, 'keyValue'); boxes.set(c.id, i); }
@@ -863,6 +881,37 @@
     $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
   }
+  // ---------- loops ----------
+  // A right-click on a parameter in the list says what happens before its first and after its last keyframe. On one of several chosen parameters it is about all of those.
+  const LOOPS = [['', 'Hold'], ['continue', 'Continue'], ['cycle', 'Repeat'], ['offset', 'Offset repeat'], ['pingpong', 'Oscillate']], loopName = t => LOOPS.find(x => x[0] === t)[1];
+  function loopMark(c, row) { // a small sign on looped parameters
+    const l = c.prop.loop; if (!l || !l.join('')) return; const m = document.createElement('em'); m.className = 'lp'; m.textContent = '\u21BB';
+    m.title = [l[0] && 'Before: ' + loopName(l[0]), l[1] && 'After: ' + loopName(l[1])].filter(Boolean).join(', '); row.append(m);
+  }
+  async function setLoop(list, side, type) {
+    list = [...new Map(list.filter(c => c.prop.keys.length > 1).map(c => [c.uid, c])).values()]; if (!list.length) return Boot.say('A loop needs a parameter with at least two keyframes.');
+    if (busy || settling || drag) return;
+    busy = true; Boot.say(''); let done = false;
+    try {
+      const r = await Host.call('loop', { comp: S.comp, before: side ? null : type, after: side ? type : null, ops: list.map(c => ({ layer: c.layer, path: c.prop.path, name: c.prop.name, n: c.prop.keys.length })) }); done = true;
+      if (r.own.length) Boot.say([...new Set(r.own)].join(', ') + ' already has its own expression in After Effects, so it was left alone.'); else if (r.failed.length) Boot.say('After Effects cannot loop ' + [...new Set(r.failed)].join(', ') + '.');
+    } catch (e) { Boot.say(e.message, true); }
+    busy = false; wanted = null; await read(ids());
+    const away = [...new Set(list.map(c => c.layer))].filter(id => !ids().includes(id)); if (done && away.length) await learnValues(away);
+  }
+  function closeMenu() { $('menu').hidden = true; document.querySelectorAll('.pr.menu').forEach(r => r.classList.remove('menu')); }
+  $('layers').addEventListener('contextmenu', e => {
+    e.preventDefault(); closeMenu(); const row = e.target.closest('.pr'), id = row && (row.dataset.curve || row.dataset.kept), c = id && curveOf(id); if (!c || busy || settling || drag) return;
+    const list = focus.has(id) && focus.size > 1 ? curves.filter(x => focus.has(x.id)) : [c], m = $('menu'), h = document.createElement('h4'); h.textContent = list.length > 1 ? list.length + ' parameters' : c.name; m.textContent = ''; m.append(h);
+    [['Before first keyframe', 0], ['After last keyframe', 1]].forEach(([title, side]) => {
+      const col = document.createElement('div'), t = document.createElement('i'); t.textContent = title; col.append(t); col.dataset.side = side;
+      LOOPS.forEach(([type, name]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.type = type; if (list.every(x => x.prop.loop && x.prop.loop[side] === type)) b.className = 'on'; b.onclick = () => { closeMenu(); cv.focus(); setLoop(list, side, type); }; col.append(b); }); m.append(col);
+    });
+    document.querySelectorAll('#layers .pr').forEach(r => { if (list.some(x => x.id === (r.dataset.curve || r.dataset.kept))) r.classList.add('menu'); });
+    m.hidden = false; m.style.left = Math.max(4, Math.min(e.clientX + 2, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(4, Math.min(e.clientY + 2, innerHeight - m.offsetHeight - 6)) + 'px';
+  });
+  window.addEventListener('mousedown', e => { if (!$('menu').hidden && !$('menu').contains(e.target)) closeMenu(); }, true);
+  window.addEventListener('wheel', closeMenu, true); window.addEventListener('blur', closeMenu); $('menu').addEventListener('contextmenu', e => e.preventDefault());
   $('separate').onclick = async () => {
     if (busy || settling || drag) return;
     $('separate').classList.remove('hint'); Boot.say('');
@@ -893,12 +942,12 @@
           const times = {}; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
             const q = line(n.name, ' far', opt.colour === 'layer' ? layerColour(L.i) : '#8a8a8a'); q.dataset.name = n.name; q.dataset.nth = nth;
-            const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1]; if (c && c.kind === 'n') q.append(rowBox(c));
+            const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1]; if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); }
           });
         }
         mine.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p);
-          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) { const q = line(c.name, focus.has(c.id) ? ' on' : focus.size ? ' off' : '', c.color); q.dataset.curve = c.id; if (c.kind === 'n') q.append(rowBox(c)); } }); else if (C.nameMatches(p.label, filter)) fixed(p.label);
+          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) { const q = line(c.name, focus.has(c.id) ? ' on' : focus.size ? ' off' : '', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); } }); else if (C.nameMatches(p.label, filter)) fixed(p.label);
         });
       });
     }
@@ -918,6 +967,7 @@
   $('find').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); setFilter(''); cv.focus(); } if (e.key === 'Enter') cv.focus(); });
   // Escape empties the filter wherever the mouse or the cursor is. Only without a filter does it let go of the keyframes.
   window.addEventListener('keydown', e => {
+    if (e.keyCode === 27 && !$('menu').hidden) { e.preventDefault(); e.stopImmediatePropagation(); return closeMenu(); }
     if (e.keyCode !== 27 || !$('find').value || e.target === $('find')) return;
     if (!typing()) { e.preventDefault(); e.stopImmediatePropagation(); setFilter(''); cv.focus(); return; }
     setTimeout(() => setFilter('')); // a number being typed is dropped first, as always

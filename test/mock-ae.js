@@ -15,6 +15,8 @@
     e() { return Array.from({ length: this.n }, () => new KeyframeEase(0, 100 / 6)); }
     g(k) { const x = this.k[k - 1]; need(x); return x; }
     isInterpolationTypeValid(t) { return this.type !== 'TEXT_DOCUMENT' || t === K.HOLD; }
+    get canSetExpression() { return true; } get expression() { return this.x || ''; } set expression(v) { this.x = v; this.expressionEnabled = !!v; rev++; }
+    get expressionError() { return /loop/.test(this.expression) && ['SHAPE', 'TEXT_DOCUMENT'].includes(this.type) ? 'cannot loop' : ''; }
     get numKeys() { return this.k.length; }
     keyTime(k) { return this.g(k).t; } keyValue(k) { return this.g(k).v; }
     keyInInterpolationType(k) { return this.g(k).it; } keyOutInterpolationType(k) { return this.g(k).ot; }
@@ -53,9 +55,9 @@
     new Layer('Background', [T([new Prop('Rotation', 'OneD', []), new Prop('Position', 'ThreeD_SPATIAL', []), new Prop('Opacity', 'OneD', [])])])]);
   comp.L[0].selected = true;
   window.app = { version: 'mock', project: { activeItem: comp, get revision() { return rev; } }, beginUndoGroup(n) { if (group) throw new Error('nested'); group = n; past.push(snap()); future = []; },
-    executeCommand(id) { const [a, b] = id === 16 ? [past, future] : [future, past]; if (!a.length) return; b.push(snap()); a.pop().forEach(([p, k]) => { p.k = k; }); if (!window.frozenRev) rev++; }, endUndoGroup() { undo.push(group); group = null; } };
+    executeCommand(id) { const [a, b] = id === 16 ? [past, future] : [future, past]; if (!a.length) return; b.push(snap()); a.pop().forEach(([p, k, x]) => { p.k = k; if (p.expression !== x) p.expression = x; }); if (!window.frozenRev) rev++; }, endUndoGroup() { undo.push(group); group = null; } };
   let past = [], future = [];
-  const snap = () => { const o = []; const w = g => g.kids.forEach(p => p.kids ? w(p) : o.push([p, p.k.map(x => ({ ...x }))])); comp.L.forEach(w); return o; };
+  const snap = () => { const o = []; const w = g => g.kids.forEach(p => p.kids ? w(p) : o.push([p, p.k.map(x => ({ ...x })), p.expression])); comp.L.forEach(w); return o; };
   window.$ = { global: {}, os: 'mock' }; window.comp = comp; const ae = window.$;
   let hostSrc; window.calls = 0;
   window.__adobe_cep__ = { registerKeyEventsInterest(s) { window.keysAsked = JSON.parse(s); }, evalScript(s, cb) {
