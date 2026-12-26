@@ -325,16 +325,25 @@
     { const y = yAt(0); if (y > RULER && y < H) { g.fillStyle = ZERO; g.fillRect(AXIS, y - .5, W - AXIS, 1); } } // positive above, negative below
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
     const sel = selection();
-    shown.forEach(c => {
-      const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
-      g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
-      g.moveTo(X(w.keys[last].t), y.y(w.val(last))); g.lineTo(W, y.y(w.val(last))); g.stroke();
-      g.globalAlpha = 1; g.lineWidth = 1.6; g.beginPath(); g.moveTo(X(w.keys[0].t), y.y(w.val(0)));
+    const trace = (w, y) => { // the path of a curve, from its first to its last keyframe
+      const last = w.n - 1; g.beginPath(); g.moveTo(X(w.keys[0].t), y.y(w.val(0)));
       for (let k = 0; k < last; k++) {
         const b = w.bezier(k), x1 = X(w.keys[k + 1].t), y1 = y.y(w.val(k + 1));
         if (b) g.bezierCurveTo(X(b[2]), y.y(b[3]), X(b[4]), y.y(b[5]), x1, y1); else { g.lineTo(x1, y.y(w.val(k))); g.lineTo(x1, y1); }
       }
-      g.stroke(); g.lineWidth = 1;
+      g.stroke();
+    };
+    // While something is being dragged, a faint dashed copy shows where each changed curve was
+    if (drag && preview) shown.forEach(c => {
+      if (!preview.has(c.uid) || !c.prop.keys.length) return; const w = C.view(c, c.prop.keys), y = scaleOf(c);
+      g.strokeStyle = c.color; g.globalAlpha = .5; g.lineWidth = 1.2; g.setLineDash([5, 4]); trace(w, y); g.setLineDash([]); g.lineWidth = 1;
+      w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1;
+    });
+    shown.forEach(c => {
+      const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
+      g.strokeStyle = c.color; g.globalAlpha = .35; g.beginPath(); g.moveTo(AXIS, y.y(w.val(0))); g.lineTo(X(w.keys[0].t), y.y(w.val(0)));
+      g.moveTo(X(w.keys[last].t), y.y(w.val(last))); g.lineTo(W, y.y(w.val(last))); g.stroke();
+      g.globalAlpha = 1; g.lineWidth = 1.6; trace(w, y); g.lineWidth = 1;
     });
     shown.forEach(c => {
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
