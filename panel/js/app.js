@@ -10,6 +10,7 @@
   let curves = [], shown = [], focus = new Set(), picked = new Map(); // picked: curve id -> key times
   let preview = null;         // uid -> keys while dragging or writing
   let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false, glide = null;
+  const QUICK = 130; // ms, for looking around: shortcuts, zoom buttons and selecting. After an edit it takes a little longer
   let byList = false, clicked = null; // byList: the selection came from the layer list, not from choosing keyframes
   let W = 0, H = 0, lock = false, drag = null, busy = false, settling = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
 
@@ -72,7 +73,7 @@
     focus = new Set([...focus].filter(id => ids.has(id)));
     applyFocus();
     const sig = S.comp + '|' + shown.map(c => c.id).join();
-    if (sig !== viewSig) { const fresh = !viewSig.startsWith(S.comp + '|'); viewSig = sig; if (shown.length || fresh) { ownView = false; if (opt.autozoom) fit(false, fresh); } } // with nothing to show, the view stays where it is
+    if (sig !== viewSig) { const fresh = !viewSig.startsWith(S.comp + '|'); viewSig = sig; if (shown.length || fresh) { ownView = false; if (opt.autozoom) { if (fresh) fit(false, true); else glideTo(() => fit(false), null, QUICK); } } } // with nothing to show, the view stays where it is
     layersUI(); refresh();
   }
   // What the animated parameters of each layer are called. Selected layers are known already; the filter asks After Effects about the rest.
@@ -220,8 +221,9 @@
   }
   const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
-  $('zoomAll').onclick = () => { ownView = false; fit(false, true); cv.focus(); };
-  $('zoomWork').onclick = () => { fitWork(); cv.focus(); };
+  function frameAll() { ownView = false; glideTo(() => fit(false, true), null, QUICK); }
+  $('zoomAll').onclick = () => { frameAll(); cv.focus(); };
+  $('zoomWork').onclick = () => { glideTo(fitWork, null, QUICK); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
     fx = C.clamp((V.t1 - V.t0) * fx, .01, 1e5) / (V.t1 - V.t0); fy = C.clamp((V.v1 - V.v0) * fy, 1e-5, 1e8) / (V.v1 - V.v0);
@@ -411,7 +413,7 @@
   cv.addEventListener('wheel', e => { e.preventDefault(); if (!S || !S.comp || drag) return; const p = at(e), f = Math.pow(1.0015, C.clamp(e.deltaY, -300, 300)); zoom(p.x, p.y, f, f); }, { passive: false });
   cv.addEventListener('mousedown', e => {
     if (!S || !S.comp || busy || settling || drag) return;
-    e.preventDefault(); cv.focus(); closePop(); if (busy) return; glide = null; mouse = at(e); const { x, y } = mouse; // leaving a box may just have written its value
+    e.preventDefault(); cv.focus(); closePop(); if (busy) return; mouse = at(e); const { x, y } = mouse; // leaving a box may just have written its value
     if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
@@ -427,7 +429,7 @@
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
-    if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'rotate')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, range(c)])); }
+    if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'rotate')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
   });
   function scrub(x) {
@@ -496,15 +498,16 @@
   // After an edit the view travels quickly to where it belongs instead of jumping. In Relative the curves change scale as well, along the same way.
   const ranges = () => opt.relative ? new Map(shown.map(c => [c.id, range(c)])) : null;
   function reframe(was) { const move = opt.autozoom && !ownView; if (move || was) glideTo(() => { if (move) fit(false); }, was); }
-  function glideTo(set, was) {
+  function glideTo(set, was, ms) {
     const from = V; glide = null; set(); dirty = true; if (opt.instant) return; // instant: for the tests
-    glide = { from, to: V, at: performance.now(), now: from, ranges: was, q: 0 }; V = from;
+    glide = { from, to: V, at: performance.now(), now: from, ranges: was, q: 0, ms: ms || 220 }; V = from;
   }
   function gliding() {
     if (!glide) return; dirty = true; if (V !== glide.now) { glide = null; return; } // something else moved the view
-    const f = C.clamp((performance.now() - glide.at) / 220, 0, 1), q = glide.q = f * f * (3 - 2 * f), v = {};
+    const f = C.clamp((performance.now() - glide.at) / glide.ms, 0, 1), q = glide.q = f * f * (3 - 2 * f), v = {};
     Object.keys(glide.to).forEach(k => { v[k] = glide.from[k] + (glide.to[k] - glide.from[k]) * q; });
     V = f < 1 ? v : glide.to; if (f < 1) glide.now = V; else glide = null;
+    if (drag && drag.go && drag.mods) (drag.type === 'key' ? dragKey : dragHandle)(drag, mouse, drag.mods); // keeps up with the mouse
   }
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); }
@@ -596,7 +599,7 @@
     if (e.ctrlKey || e.altKey) return;
     if (k === 69) return shape(e.shiftKey ? 'flow' : 'smooth');
     if (k === 49 || k === 50) held[k - 48] = true;
-    else if (k === 72) { ownView = false; fit(false, true); } else if (k === 83) { fit(true); ownView = true; }
+    else if (k === 72) frameAll(); else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
     else if (k === 27) { if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
@@ -679,7 +682,7 @@
       e.preventDefault(); if (busy || settling || drag) return;
       closePop(); if (typing()) document.activeElement.blur();
       drag = { type: 'field', field: f, el: i, x: e.clientX, total: 0, sel: selection() };
-      frozen = new Map(shown.map(c => [c.id, range(c)]));
+      frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     });
     i.addEventListener('focus', () => i.select()); keepAll(i);
     i.addEventListener('keydown', e => {
@@ -706,7 +709,7 @@
     const n = nudge; if (!n) return;
     if (!n.sel) {
       if (busy || settling || drag) { n.timer = setTimeout(showNudge, 25); return; }
-      n.sel = selection(); drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, range(c)]));
+      n.sel = selection(); drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
     preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start, opt.broken);
