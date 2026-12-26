@@ -613,33 +613,26 @@
       });
     }, field === 'keyTime' || field === 'keyValue');
   }
-  /* Left and right handles become mirror images, halfway between the two. A side without a handle gets a copy of the other one.
-     The first and last keyframe of a curve only have one: selected together, those become each other's mirror image. Null when nothing can be matched. */
+  /* One keyframe: its left and right handles become mirror images, halfway between the two; a straight side gets a copy of the other one.
+     Several keyframes: all their handles get the same time and the same value, the average of what they were, left ones mirrored. Different parameters
+     share only the time, as their values have nothing in common. Null when there is nothing to match. */
   function equalHandles(sel) {
-    let done = false; const single = [];
-    const keys = edit(sel, out => {
-      sel.forEach((ks, c) => { const lone = []; ks.forEach(k => {
-        const base = view(c, c.prop.keys), w = view(c, out.get(c.uid)), sides = ['i', 'o'].filter(s => base.has(k, s) && base.ease(k, s).type === 'B'); if (!sides.length) return;
-        const near = sides[0], far = near === 'i' ? 'o' : 'i';
-        if (sides.length === 1 && !(base.has(k, far) && base.ease(k, far).type === 'L')) { lone.push({ c, k, side: near, w, base }); return; }
-        let t, v; const l = base.seg(k, 'i').dt, r = base.seg(k, 'o').dt;
-        if (sides.length === 2) { const a = base.offset(k, 'i'), b = base.offset(k, 'o'); t = (b.t - a.t) / 2; v = (b.v - a.v) / 2; }
-        else {
-          const o = base.offset(k, near), q = near === 'o' ? 1 : -1, key = w.keys[k]; t = q * o.t; v = q * o.v;
-          if (c.kind === 'n') { const a = c.prop.keys[far === 'o' ? k : k - 1], b = c.prop.keys[far === 'o' ? k + 1 : k], list = far === 'o' ? key.eo : key.ei; list.forEach((_, d) => { list[d] = [(b.v[d] - a.v[d]) / (b.t - a.t), 100 / 6]; }); } // the other dimensions keep their straight line
-          if (far === 'o') key.ot = 'B'; else key.it = 'B';
-        }
-        const fit = clamp(t, Math.max(l, r) / 1000, Math.min(l, r)); // a handle cannot reach past the next keyframe
-        w.setEase(k, 'i', v / t, fit / l * 100); w.setEase(k, 'o', v / t, fit / r * 100); done = true;
-      }); if (lone.length > 1) match(lone, true); else single.push(...lone); });
-      if (single.length > 1) match(single, false); // on different curves only the length is shared, each keeps its own angle
+    const has = (w, k, s) => w.has(k, s) && w.ease(k, s).type === 'B', all = [...sel].flatMap(([c, ks]) => { const base = view(c, c.prop.keys); return ks.map(k => ({ c, k, base, sides: ['i', 'o'].filter(s => has(base, k, s)) })); }).filter(x => x.sides.length);
+    const list = all.flatMap(x => x.sides.map(side => { const o = x.base.offset(x.k, side), q = side === 'o' ? 1 : -1, g = x.base.seg(x.k, side); return { ...x, side, t: q * o.t, v: q * o.v, room: g.dt, way: Math.sign(isFlat(o.v) ? g.dv : q * o.v) || 1 }; }));
+    let how = null; const mean = l => l.reduce((n, x) => n + x, 0) / l.length;
+    if (all.length > 1) how = 'all'; else if (all.length && all[0].sides.length === 2) how = 'both';
+    else if (all.length) { const { c, k, base, sides } = all[0], far = sides[0] === 'i' ? 'o' : 'i'; if (base.has(k, far) && base.ease(k, far).type === 'L') how = 'copy'; }
+    if (!how) return null;
+    return edit(sel, out => {
+      if (how === 'copy') {
+        const x = list[0], far = x.side === 'i' ? 'o' : 'i', key = out.get(x.c.uid)[x.k], old = x.c.prop.keys;
+        if (x.c.kind === 'n') { const a = old[far === 'o' ? x.k : x.k - 1], b = old[far === 'o' ? x.k + 1 : x.k]; (far === 'o' ? key.eo : key.ei).forEach((_, d, l) => { l[d] = [(b.v[d] - a.v[d]) / (b.t - a.t), 100 / 6]; }); } // the other dimensions keep their straight line
+        if (far === 'o') key.ot = 'B'; else key.it = 'B'; list.push({ ...x, side: far, room: x.base.seg(x.k, far).dt });
+      }
+      const room = list.map(x => x.room), t = mean(list.map(x => x.t)), len = clamp(t, Math.max(...room) / 1000, Math.min(...room)), groups = new Map(); // a handle cannot reach past the next keyframe
+      list.forEach(x => { const id = x.c.kind + propKey(x.c.prop) + '|' + x.c.dims; if (!groups.has(id)) groups.set(id, []); groups.get(id).push(x); });
+      groups.forEach(l => { const v = mean(l.map(x => how === 'all' ? Math.abs(x.v) : x.v)); l.forEach(x => view(x.c, out.get(x.c.uid)).setEase(x.k, x.side, (how === 'all' ? x.way * v : v) / t, len / x.room * 100)); });
     });
-    function match(list, angle) {
-      const at = list.map(x => { const o = x.base.offset(x.k, x.side), q = x.side === 'o' ? 1 : -1; return { t: q * o.t, v: q * o.v }; }), mean = f => at.reduce((s, o) => s + o[f], 0) / at.length;
-      const room = list.map(x => x.base.seg(x.k, x.side).dt), t = mean('t'), v = mean('v'), fit = clamp(t, Math.max(...room) / 1000, Math.min(...room));
-      list.forEach((x, n) => x.w.setEase(x.k, x.side, angle ? v / t : x.base.ease(x.k, x.side).s, fit / room[n] * 100)); done = true;
-    }
-    return done ? keys : null;
   }
   /* Like Align Tangents in Cinema 4D: on each curve with two neighbouring keyframes selected, the handles between them
      point along the straight line from one to the other. The outer handle follows unless the keyframe is broken. */

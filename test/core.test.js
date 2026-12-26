@@ -228,14 +228,18 @@ test('equal handles meet halfway and mirror each other', () => {
   const run = (keys, k, x) => { const c = mk(keys, x), r = C.equalHandles(new Map([[c, [].concat(k)]])), w = r && C.view(c, r.get(c.uid)); return { c, r, w }; }, both = (w, k) => [w.offset(k, 'i'), w.offset(k, 'o')];
   let q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[100, 10]], eo: [[20, 60]] }), key(2, 1.5, 100)], 1), [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(a.v, -8); near(b.v, 8); A.ok(q.w.linked(1)); A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]);
   q = run([key(0, 0, 0), Object.assign(key(1, 1, 50), { ei: [[-30, 50]], eo: [[30, 50]] }), key(2, 2, 0)], 1); [a, b] = both(q.w, 1); near(a.v, 0); near(b.v, 0); near(b.t, .5);
-  q = run([key(0, 0, 0), Object.assign(key(1, 5, 50), { ei: [[10, 100]], eo: [[10, 100]] }), key(2, 5.2, 60)], [0, 1, 2]); [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(b.v, 2);
+  q = run([key(0, 0, 0), Object.assign(key(1, 5, 50), { ei: [[10, 100]], eo: [[10, 100]] }), key(2, 5.2, 60)], [0, 1, 2]); [a, b] = both(q.w, 1); near(a.t, -.2); near(b.t, .2); near(q.w.offset(0, 'o').t, .2); near(q.w.offset(2, 'i').t, -.2); near(b.v, -a.v); near(b.v, q.w.offset(0, 'o').v); near(b.v, -q.w.offset(2, 'i').v);
   A.equal(run([key(0, 0, 0), key(1, 1, 50)], [0]).r, null); A.equal(run([key(0, 0, 0), key(1, 1, 5, 0, 30, 'L'), key(2, 2, 9)], 1).r, null);
   // one handle each: the first and last keyframe, also with others in between
   const ends = () => [Object.assign(key(0, 0, 0), { eo: [[0, 20]] }), key(1, 1, 30), Object.assign(key(2, 3, 90), { ei: [[10, 40]] })]; q = run(ends(), [0, 2]); near(q.w.offset(0, 'o').t, .5); near(q.w.offset(2, 'i').t, -.5); near(q.w.offset(0, 'o').v, 4); near(q.w.offset(2, 'i').v, -4); near(q.w.offset(1, 'i').t, -1 / 3);
   // one side curved, the other straight: the straight side gets the mirror image
   q = run([key(0, 0, 0), Object.assign(key(1, 1, 50, 20, 40), { ot: 'L' }), key(2, 3, 60)], 1); [a, b] = both(q.w, 1); A.equal(q.w.keys[1].ot, 'B'); near(a.t, -.4); near(b.t, .4); near(a.v, -8); near(b.v, 8);
-  // single handles on two curves share their length and keep their angle
-  { const x = mk([Object.assign(key(0, 0, 0), { eo: [[0, 20]] }), key(1, 1, 30)]), y = mk([Object.assign(key(0, 0, 0), { eo: [[50, 60]] }), key(1, 1, 500)]), r = C.equalHandles(new Map([[x, [0]], [y, [0]]])), X = C.view(x, r.get(x.uid)).ease(0, 'o'), Y = C.view(y, r.get(y.uid)).ease(0, 'o'); near(X.i, 40); near(Y.i, 40); near(X.s, 0); near(Y.s, 50); }
+  // two neighbours, each with two handles: all four get the same time and value, whatever they were
+  { const keys = [key(0, 0, 0), Object.assign(key(1, 1, 20), { ei: [[10, 50]], eo: [[40, 25]] }), Object.assign(key(2, 3, 90), { ei: [[5, 80]], eo: [[0, 10]] }), key(3, 5, 100)]; q = run(keys, [1, 2]); const t = (.5 + .5 + 1.6 + .2) / 4, v = (5 + 20 + 8 + 0) / 4; for (const k of [1, 2]) { [a, b] = both(q.w, k); near(b.t, t); near(a.t, -t); near(b.v, v); near(a.v, -v); } A.deepEqual(q.r.get(q.c.uid)[0], q.c.prop.keys[0]); }
+  // a peak: each side keeps its own direction, the numbers are the same
+  { q = run([key(0, 0, 0, 30, 50), key(1, 1, 90, 0, 50), key(2, 2, 0, -10, 50)], [0, 2]); near(q.w.offset(0, 'o').v, 10); near(q.w.offset(2, 'i').v, 10); near(q.w.offset(0, 'o').t, .5); }
+  // the same parameter on two layers shares time and value, another parameter only the time
+  { const h = (s, i) => [Object.assign(key(0, 0, 0), { eo: [[s, i]] }), key(1, 1, 500)], x = mk(h(0, 20)), y = mk(h(50, 60)), z = mk(h(300, 40), { chain: [['T', 'T'], ['Z', 'Z']] }), r = C.equalHandles(new Map([[x, [0]], [y, [0]], [z, [0]]])), o = c => C.view(c, r.get(c.uid)).offset(0, 'o'); for (const c of [x, y, z]) near(o(c).t, .4); near(o(x).v, 15); near(o(y).v, 15); near(o(z).v, 120); }
 });
 test('align tangents makes the curve between two neighbours straight', () => {
   const c = mk([key(0, 0, 0), key(1, 1, 20, 5), key(2, 3, 100, 70), key(3, 4, 0)]), run = (ks, br, x = c) => { const r = C.alignTangents(new Map([[x, ks]]), br); return r && r.get(x.uid); };

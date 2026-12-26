@@ -297,26 +297,23 @@
   }
   // The box beside the pointer while dragging: what has changed, and where it is now
   const signed = x => { const r = +x.toFixed(2); return (r > 0 ? '+' : r < 0 ? '\u2212' : '') + Math.abs(r); }, plain = x => signed(x).replace('+', ''), frames = n => ' frame' + (Math.abs(n) === 1 ? '' : 's');
-  // Top right corner: the curves that the selected keyframes belong to. Fades when the pointer comes near, so nothing under it is hidden.
-  const WHO = 5; let whoWas = '';
+  // On the right, below the buttons: the curves that the selected keyframes belong to
+  const WHO = 8; let whoWas = '';
   function whoUI() {
-    const el = $('who'), list = S && S.comp ? [...selection().keys()] : []; el.hidden = !list.length; if (!list.length) return 0;
+    const el = $('who'), list = S && S.comp ? [...selection().keys()] : []; el.hidden = !list.length; if (!list.length) return;
     const rows = list.slice(0, list.length > WHO ? WHO - 1 : WHO).map(c => [c.color, c.name, (S.layers.find(L => L.id === c.layer) || { name: '' }).name]), more = list.length - rows.length, sig = JSON.stringify([rows, more]);
     if (sig !== whoWas) {
       whoWas = sig; el.textContent = '';
-      rows.forEach(([color, name, layer]) => { const q = document.createElement('div'), s = document.createElement('span'), n = document.createElement('b'), l = document.createElement('i'); s.style.background = color; n.textContent = name; l.textContent = layer; q.append(s, n, l); el.append(q); });
+      rows.forEach(([color, name, layer]) => { const q = document.createElement('div'), s = document.createElement('span'), n = document.createElement('b'), l = document.createElement('i'); s.style.background = color; n.textContent = name; l.textContent = layer; q.title = name + ', ' + layer; q.append(s, n, l); el.append(q); });
       if (more) { const q = document.createElement('div'), l = document.createElement('i'); l.textContent = 'and ' + more + ' more'; q.append(l); el.append(q); }
     }
-    const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, y = RULER + 6;
-    el.style.transform = 'translate(' + x + 'px,' + y + 'px)'; el.classList.toggle('faint', mouse.x > x - 14 && mouse.x < W && mouse.y > RULER && mouse.y < y + h + 14); return h;
   }
-  window.addEventListener('mousemove', e => { if (!drag) { mouse = at(e); whoUI(); } });
   function tipUI() {
-    const named = whoUI();
+    whoUI();
     const el = $('tip'), rows = drag && preview && drag.tip; el.hidden = !rows; if (!rows) return;
     el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
-    const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10 + named, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
+    const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
@@ -516,12 +513,13 @@
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
   }
-  function dragPivot(d, p) { // catches on keyframes first, then on the sides, the corners and the middle
-    const q = d.q, put = (v, a, b) => { if (b - a < 1) return .5; const f = (v - a) / (b - a), hit = [0, .5, 1].find(e => near(f * (b - a), e * (b - a), 9)); return hit === undefined ? f : hit; };
-    const x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a); let best = null, far = 11;
-    shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c); w.keys.forEach((key, k) => { const kx = X(key.t), ky = s.y(w.val(k)), r = Math.hypot(kx - x, ky - y); if (r < far) { far = r; best = [kx, ky]; } }); });
-    if (best) { pivot.x = on(best[0], q.x0, q.x1); pivot.y = on(best[1], q.y0, q.y1); return; }
-    pivot.x = put(x, q.x0, q.x1); pivot.y = put(y, q.y0, q.y1);
+  function dragPivot(d, p) { // catches on keyframes and on the eight points of the box, whichever is nearest; free everywhere else, also along the sides
+    const q = d.q, x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a); let best = [x, y], far = 11;
+    const offer = (px, py, r) => { if (r < far) { far = r; best = [px, py]; } }, away = (a, b) => Math.hypot(a - x, b - y);
+    shown.forEach(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c); w.keys.forEach((key, k) => { const kx = X(key.t), ky = s.y(w.val(k)); offer(kx, ky, away(kx, ky)); }); });
+    // The box is drawn a little outside the keyframes; the anchor lands level with the keyframes, whether it comes near that spot or near the dot
+    grips(q).forEach(o => { const px = o.x - o.sx * OUT, py = o.y - o.sy * OUT; offer(px, py, Math.min(away(px, py), away(o.x, o.y))); });
+    pivot.x = on(best[0], q.x0, q.x1); pivot.y = on(best[1], q.y0, q.y1);
   }
   function dragGrip(d, p, e) {
     const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
@@ -1112,7 +1110,7 @@
   $('equal').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
     const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
-    const r = C.equalHandles(sel); if (!r) return Boot.say('This keyframe has only one handle. Select another keyframe too, such as the first and the last, to make their handles equal.');
+    const r = C.equalHandles(sel); if (!r) return Boot.say(count() > 1 ? 'These keyframes have no handles to match. Press Smooth first.' : 'This keyframe has no second handle to match. Select another keyframe too.');
     write(r, 'Equal handles', null);
   };
   $('align').onclick = () => {
