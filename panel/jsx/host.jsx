@@ -180,7 +180,7 @@ $.global.CurvePanel = (function () {
     // Just enough to know what a property will be called; only the ones that may split into X, Y and Z need their keyframes
     function brief(p, path, layer) {
         var kind = kindOf(p);
-        return kind === "n" && p.propertyValueType !== PropertyValueType.OneD ? readProp(p, path, layer) : { label: labelOf(p, path), kind: kind, dims: 1 };
+        return kind === "n" && p.propertyValueType !== PropertyValueType.OneD ? readProp(p, path, layer) : { label: labelOf(p, path), kind: kind, dims: 1, chain: [[p.matchName, p.name]] };
     }
     function readProp(p, path, layer) {
         var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;

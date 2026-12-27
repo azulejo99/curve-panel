@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', broken: false, grid: '', positive: false, stacked: false, transform: true }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -59,9 +59,19 @@
     if (!given.has(id)) given.set(id, 3 + Object.keys(KNOWN).length + given.size); // kept for as long as the panel is open
     return spread(given.get(id));
   }
+  // Without a button on, every curve in the graph gets a colour of its own. It keeps that one, also in the list while its layer is not selected.
+  const own = new Map(), ownId = (layer, name, nth) => layer + '|' + name + '|' + nth;
   function colourCurves() {
-    const at = new Map(S.layers.map(L => [L.id, L.i]));
-    curves.forEach((c, n) => { c.color = opt.colour === 'param' ? paramColour(c) : opt.colour === 'layer' ? layerColour(at.get(c.layer) || 1) : COLORS[n % COLORS.length]; });
+    const at = new Map(S.layers.map(L => [L.id, L.i])), taken = new Set(), seenNames = {}, inLayer = {};
+    curves.forEach(c => {
+      if (opt.colour) { c.color = opt.colour === 'param' ? paramColour(c) : layerColour(at.get(c.layer) || 1); return; }
+      const q = c.layer + '|' + c.name, id = ownId(c.layer, c.name, seenNames[q] = (seenNames[q] || 0) + 1), n = inLayer[c.layer] = (inLayer[c.layer] || 0) + 1;
+      let colour = own.get(id) || spread(n - 1); for (let i = 0; taken.has(colour); i++) colour = spread(i); taken.add(colour); own.set(id, colour); c.color = colour;
+    });
+  }
+  function rowColour(L, n, nth, i) { // a parameter of a layer that is not selected
+    if (opt.colour) return opt.colour === 'param' ? paramColour(n.look) : layerColour(L.i);
+    const id = ownId(L.id, n.name, nth); if (!own.has(id)) own.set(id, spread(i)); return own.get(id);
   }
 
   // ---------- data ----------
@@ -89,7 +99,7 @@
   }
   // What the animated parameters of each layer are called. Selected layers are known already; the filter asks After Effects about the rest.
   let called = {}, learning = false;
-  const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => ({ name: c.name })) : [{ name: p.label, fixed: p.kind === 'x' }]; }); // fixed: not editable here
+  const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => ({ name: c.name, look: c })) : [{ name: p.label, fixed: p.kind === 'x', look: { kind: p.kind, dims: [0], prop: { chain: p.chain, dims: 1 } } }]; }); // fixed: not editable here
   async function learnNames() {
     const lacking = () => S && S.comp ? S.layers.filter(L => !called[L.id] && (C.hasTerms(filter) || seen.has(L.id))) : [];
     if (learning || !lacking().length) return; learning = true;
@@ -610,11 +620,22 @@
     if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'grip')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
   });
+  let lastX = null; // where the mouse was last seen
   function scrub(x) {
     let t = Math.round((T(x) + S.start) / S.fd) * S.fd - S.start, d = 7;
     shown.forEach(c => c.prop.keys.forEach(k => { const q = Math.abs(X(k.t) - x); if (q < d) { d = q; t = k.t; } }));
     sendTime(C.clamp(t, 0, S.dur - S.fd));
   }
+  // J held, as in Cinema 4D: moving the mouse left and right, anywhere in the panel, moves the time along, from where it is. No click needed; clicks do nothing meanwhile.
+  function jog(on) {
+    if (on ? drag || !S || !S.comp : !drag || drag.type !== 'jog') return;
+    drag = on ? { type: 'jog', x: null, t: S.t } : null; document.body.classList.toggle('scrub', on); dirty = true;
+  }
+  ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel'].forEach(n => window.addEventListener(n, e => { if (drag && drag.type === 'jog') { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false }));
+  window.addEventListener('mousemove', e => {
+    const d = drag; if (!d || d.type !== 'jog') { lastX = e.clientX; return; } if (d.x === null) d.x = lastX === null ? e.clientX : lastX; lastX = e.clientX;
+    sendTime(C.clamp(Math.round((d.t + S.start + T(e.clientX) - T(d.x)) / S.fd) * S.fd - S.start, 0, S.dur - S.fd));
+  });
   // The grabbed spot is remembered as a time and a value, so the keyframe stays under the mouse while the view moves
   const level = y => V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
   function hold(d, p) {
@@ -627,7 +648,7 @@
     const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
     const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
     const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey || opt.broken, opt.same); d.tip = handleTip(d);
+    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey, opt.same); d.tip = handleTip(d);
   }
   function dragKey(d, p, e) {
     p = hold(d, p);
@@ -691,7 +712,7 @@
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
   window.addEventListener('mousemove', e => {
-    if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
+    if (!drag || drag.type === 'nudge' || drag.type === 'list' || drag.type === 'jog') return;
     if (drag.type === 'field') {
       const d = drag, step = e.clientX - d.x;
       if (!d.go && Math.abs(step) < 4) return;
@@ -699,7 +720,7 @@
       // Added up move by move, so pressing Alt or Shift halfway never makes the number jump
       const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .1 : e.shiftKey ? 10 : 1);
       const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
-      preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start, opt.broken) : null;
+      preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start) : null;
       dirty = true; fieldsUI(); return;
     }
     const p = at(e), last = mouse; mouse = p; const d = drag;
@@ -779,23 +800,24 @@
   window.addEventListener('keydown', e => {
     if (typing()) return;
     const k = e.keyCode;
-    if (e.altKey && k === 69) { e.preventDefault(); return shape('smooth'); }
+    if (e.altKey && !e.ctrlKey && (k === 69 || k === 83)) { e.preventDefault(); if (!e.repeat) shape(k === 69 ? 'smooth' : 'flow'); return; } // as in Cinema 4D
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 65) { e.preventDefault(); return selectAll(); }
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return copy(); }
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
-    if (k === 69) return shape(e.shiftKey ? 'flow' : 'smooth');
+    if (k === 74) { if (!e.repeat) jog(true); return; }
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) frameAll(); else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
     else if (k === 27) { if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
-  // Windows plays an alert when an Alt+letter press is left unhandled
+  // Windows plays an alert for every Alt+letter that comes back to it, and the browser gives them all back, even when a page has used them. The only exception
+  // is a letter that is some element's access key. That is all the two empty elements with accesskey e and s in index.html are for; the work is done above.
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
-  window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
-  window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });
+  window.addEventListener('keyup', e => { if (e.keyCode === 74) jog(false); if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
+  window.addEventListener('blur', () => { held = {}; jog(false); Boot.note('keyboard left the panel'); });
   window.addEventListener('focus', () => Boot.note('keyboard back in the panel'));
   $('undo').onclick = () => { history(false, true); cv.focus(); }; $('redo').onclick = () => { history(true, true); cv.focus(); };
 
@@ -806,7 +828,6 @@
     if (!sel.size && focus.size) sel = new Map(shown.map(c => [c, c.prop.keys.map((_, i) => i)]));
     if (!sel.size) return Boot.say('Select some keyframes, or click a property on the left.');
     const r = C.setType(sel, type); if (!r.size) return Boot.say('Text keyframes always hold in After Effects, so they cannot be eased.');
-    if (opt.broken && (type === 'smooth' || type === 'flow')) { opt.broken = false; save(); toggles(); } // both sides are joined again, so the box says so
     write(r, { linear: 'Linear', smooth: 'Smooth', flow: 'Continuous smooth', step: 'Step' }[type], null);
   }
   ['linear', 'smooth', 'flow', 'step'].forEach(t => { $(t).onclick = () => { shape(t); cv.focus(); }; });
@@ -869,7 +890,7 @@
     const x = C.parseEntry(text), sel = target(el);
     if (!x) { Boot.say('Type a number, such as 12 or -5. To add or take away, type +=5 or -=5.'); return refresh(); }
     if (!sel.size || busy || settling) return refresh();
-    const r = C.setField(sel, field, x, S.fd, S.start, opt.broken); write(r, 'Set value', selectedAfter(el, r));
+    const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', selectedAfter(el, r));
   }
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
   const shownNum = x => num(Math.abs(x) < 5e-3 ? 0 : x, 2).replace('-', '\u2212');
@@ -917,7 +938,7 @@
       n.sel = target(n.el); if (!n.sel.size) { nudge = null; return; } drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
-    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start, opt.broken);
+    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start);
     n.el.value = boxText(n.el, n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
   }
   async function endNudge() {
@@ -1019,9 +1040,9 @@
         const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
-          const times = {}; return found.forEach(n => {
-            const nth = times[n.name] = (times[n.name] || 0) + 1; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
-            const q = line(n.name, ' far', opt.colour === 'layer' ? layerColour(L.i) : '#8a8a8a'); q.dataset.name = n.name; q.dataset.nth = nth;
+          const times = {}; let place = 0; return found.forEach(n => {
+            const nth = times[n.name] = (times[n.name] || 0) + 1, i = n.fixed ? 0 : place++; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
+            const q = line(n.name, ' far', rowColour(L, n, nth, i)); q.dataset.name = n.name; q.dataset.nth = nth;
             const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1]; if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); }
           });
         }
@@ -1147,7 +1168,7 @@
   };
   $('align').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
-    const r = C.alignTangents(selection(), opt.broken); if (!r) return Boot.say('Select two keyframes next to each other on the same curve.');
+    const r = C.alignTangents(selection()); if (!r) return Boot.say('Select two keyframes next to each other on the same curve.');
     write(r, 'Align tangents', null);
   };
   $('middle').onclick = () => {
@@ -1156,9 +1177,8 @@
     if (!r.keys.size) return Boot.say('There is no room for a keyframe in between.');
     Boot.say(''); if (r.added) byList = false; write(r.keys, r.added ? 'Add middle keyframe' : 'Fit handles', r.added ? timesAfter(r.keys) : null);
   };
-  $('broken').onchange = () => { opt.broken = $('broken').checked; save(); cv.focus(); };
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); $('broken').checked = !!opt.broken; ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the four views is always on; clicking the active one goes back to Absolute
