@@ -962,28 +962,29 @@
   function flip(time) {
     if (busy || settling || drag) return;
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to flip first.');
-    const way = time ? opt.pivotT : opt.pivot, r = !time ? C.flipValues(sel, way) : way === 'mid' ? C.flipTime(sel) : C.flipTimeAround(sel, way === 'high', S.fd, S.start);
+    const r = time ? C.flipTime(sel) : C.flipValues(sel, opt.pivot);
     if (!r) return Boot.say(time ? 'Select at least two keyframes at different times.' : 'Separate X and Y first to flip Position values.');
     if (r.clipped) Boot.say('Some values went past what After Effects allows, so they stop at the limit.');
     let map = null;
-    if (time && way !== 'mid') map = timesAfter(r); else if (time) { let a = Infinity, b = -Infinity; picked.forEach(l => l.forEach(t => { a = Math.min(a, t); b = Math.max(b, t); })); map = new Map([...picked].map(([id, l]) => [id, l.map(t => a + b - t)])); }
+    if (time) { let a = Infinity, b = -Infinity; picked.forEach(l => l.forEach(t => { a = Math.min(a, t); b = Math.max(b, t); })); map = new Map([...picked].map(([id, l]) => [id, l.map(t => a + b - t)])); }
     write(r, time ? 'Flip time' : 'Flip values', map);
   }
-  // A click flips the way it was done last. Holding the button (or a right-click) shows what can stay in place; let go on a line, or click it, to flip that way.
-  const WAYS = { flipT: ['pivotT', [['mid', 'Around middle'], ['low', 'Around first'], ['high', 'Around last']]], flipV: ['pivot', [['mid', 'Around middle'], ['low', 'Around lowest'], ['high', 'Around highest']]] };
-  Object.keys(WAYS).forEach(id => {
-    const b = $(id), [name, ways] = WAYS[id], tip = b.title; let timer = 0, held = false; const label = () => { b.title = tip + '. Now: ' + ways.find(w => w[0] === opt[name])[1].toLowerCase() + '. Hold for more.'; };
-    if (!ways.some(w => w[0] === opt[name])) opt[name] = 'mid'; label();
+  $('flipT').onclick = () => { cv.focus(); flip(true); };
+  // Flip values: a click flips the way it was done last. Holding the button (or a right-click) shows what can stay in place; let go on a line, or click it, to flip that way.
+  {
+    const b = $('flipV'), ways = [['mid', 'Around middle'], ['low', 'Around lowest'], ['high', 'Around highest']], tip = b.title; let timer = 0, held = false;
+    const label = () => { b.title = tip + '. Now: ' + ways.find(w => w[0] === opt.pivot)[1].toLowerCase() + '. Hold for more.'; };
+    if (!ways.some(w => w[0] === opt.pivot)) opt.pivot = 'mid'; label();
     const open = () => {
-      held = true; closeMenu(); const m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'), r = b.getBoundingClientRect(); h.textContent = id === 'flipT' ? 'Flip time' : 'Flip values'; m.textContent = '';
-      ways.forEach(([way, text]) => { const o = document.createElement('button'); o.textContent = text; o.dataset.way = way; if (opt[name] === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); opt[name] = way; save(); label(); flip(id === 'flipT'); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
+      held = true; closeMenu(); const m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'), r = b.getBoundingClientRect(); h.textContent = 'Flip values'; m.textContent = '';
+      ways.forEach(([way, text]) => { const o = document.createElement('button'); o.textContent = text; o.dataset.way = way; if (opt.pivot === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); opt.pivot = way; save(); label(); flip(false); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
       m.append(h, col); m.hidden = false; m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = r.bottom + 3 + 'px';
     };
     b.addEventListener('mousedown', e => { if (e.button) return; held = false; clearTimeout(timer); timer = setTimeout(open, 300); });
     window.addEventListener('mouseup', () => clearTimeout(timer)); b.addEventListener('mouseleave', () => clearTimeout(timer));
     b.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(timer); open(); });
-    b.onclick = () => { if (held) { held = false; return; } cv.focus(); flip(id === 'flipT'); };
-  });
+    b.onclick = () => { if (held) { held = false; return; } cv.focus(); flip(false); };
+  }
   $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
   /* What a number box acts on. On the right: every selected keyframe. In the list: the selected keyframes of that parameter,
      or with none selected the value at the playhead, which gets a keyframe if there is none yet. */

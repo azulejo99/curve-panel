@@ -151,11 +151,6 @@ test('flip time on a curved joined Position retraces the path', () => {
   const h = 4 / 3 * (Math.SQRT2 - 1) * 500, keys = [pos(0, 0, [500, 0, 0], 0, 60, { so: [0, h, 0] }), pos(1, 2, [0, 500, 0], 100, 40, { si: [h, 0, 0] })], c = C.buildCurves(78, { path: [1], chain: [], label: 'p', kind: 's', dims: 3, keys })[0];
   const k = C.flipTime(new Map([[c, [0, 1]]])).get(c.uid), L = C.valueAt(c, keys, 2); for (let t = 0; t <= 2; t += .1) near(C.valueAt(c, k, t), L - C.valueAt(c, keys, 2 - t), 1e-3); A.ok(C.makeOp(1, c.prop, k).set.every(x => x.so && !x.fresh));
 });
-test('flip time around the first and the last keyframe', () => {
-  const c = mk([key(0, 0, 0, 30, 80), key(1, .6, 40, 50, 30), key(2, 2, 90, -10, 60)]), S = new Map([[c, [0, 1, 2]]]);
-  for (const [last, p] of [[false, 0], [true, 2]]) { const k = C.flipTimeAround(S, last, .04, 0).get(c.uid), at = 2 * p; for (let t = 0; t <= 2; t += .1) near(C.valueAt(c, k, at - t), C.valueAt(c, c.prop.keys, t), 1e-3); }
-  A.equal(C.flipTimeAround(new Map([[c, [1]]]), true, .04, 0), null);
-});
 test('flip values around middle, lowest and highest', () => {
   const c = mk([key(0, 0, 10, 30, 80), key(1, 1, 90, -10, 60)]), S = new Map([[c, [0, 1]]]);
   for (const [p, q] of [['mid', 50], ['low', 10], ['high', 90]]) { const k = C.flipValues(S, p).get(c.uid); for (let t = 0; t <= 1; t += .1) near(C.valueAt(c, k, t), 2 * q - C.valueAt(c, c.prop.keys, t), 1e-4); }
