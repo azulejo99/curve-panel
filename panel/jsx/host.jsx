@@ -267,6 +267,17 @@ $.global.CurvePanel = (function () {
     }
 
     function workArea(c) { return [c.workAreaStart, c.workAreaStart + c.workAreaDuration]; }
+    // The in and out points of the timeline (the work area). The order keeps every step in between inside the composition.
+    function setWork(req) {
+        var c = getComp(), len = req.b - req.a;
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        app.beginUndoGroup("Curve Panel: Set in and out");
+        try {
+            if (req.a <= c.workAreaStart) { c.workAreaStart = req.a; c.workAreaDuration = len; }
+            else { c.workAreaDuration = len; c.workAreaStart = req.a; }
+        } finally { app.endUndoGroup(); }
+        return workArea(c);
+    }
     // What is selected in the timeline: [layer id, path, 1 for a parameter or 0 for a group, numbers of its selected keyframes]
     function chosen(c) {
         var out = [], s, i, j, p, q, path, keys, sk;
@@ -517,6 +528,6 @@ $.global.CurvePanel = (function () {
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
     return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
-             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), info: guard(info) };
+             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
 }());
 "loaded";

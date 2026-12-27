@@ -337,7 +337,7 @@
   }
   function tipUI() {
     whoUI();
-    const el = $('tip'), rows = drag && preview && drag.tip; el.hidden = !rows; if (!rows) return;
+    const el = $('tip'), rows = drag && (preview || drag.type === 'work') && drag.tip; el.hidden = !rows; if (!rows) return;
     el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
     const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
@@ -368,7 +368,7 @@
     if (!S || !S.comp) return;
     if (opt.instant) cv.dataset.lines = JSON.stringify(shown.filter(c => c.prop.keys.length).map(c => { const w = C.view(c, c.prop.keys), s = scaleOf(c), line = []; for (let x = AXIS; x < W; x += 6) line.push([x, s.y(C.loopedAt(c, c.prop.keys, T(x)))]); return { name: c.name, keys: w.keys.map((k, i) => [X(k.t), s.y(w.val(i))]), line }; })); // read by the tests
     // The work area (in and out points) is lighter, everything outside it darker
-    const inOut = (y, h, out, inside) => { const a = C.clamp(X(S.work[0]), AXIS, W), b = C.clamp(X(S.work[1]), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
+    const inOut = (y, h, out, inside) => { const [t0, t1] = workNow(), a = C.clamp(X(t0), AXIS, W), b = C.clamp(X(t1), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
     inOut(RULER, H - RULER, '#151515', '#1c1c1c');
     const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), lanes = opt.stacked ? shown.filter(c => c.prop.keys.length) : null, whole = opt.relative && !lanes ? 100 : 0, fr = Math.max(1, nice(70 / framePx)), vs = nice(45 / valuePx);
     const q = opt.grid && C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
@@ -467,6 +467,7 @@
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
     ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); });
     g.restore();
+    workNow().forEach((t, i) => { const x = Math.round(X(t)), way = i ? -1 : 1, on = drag ? drag.type === 'work' && drag.side === i : edge === i; if (x < AXIS || x > W) return; g.fillStyle = on ? '#fff' : '#b4b4b4'; [[0, 9], [H + BASE - 9, 9]].forEach(([y, h]) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 7 * way, y); g.lineTo(x + 7 * way, y + h - 4); g.lineTo(x, y + h); g.fill(); }); });
     const cx = Math.round(X(S.t)) + .5;
     if (cx >= AXIS && cx <= W + 1) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, high); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
   }
@@ -594,9 +595,26 @@
     const row = (name, f) => [name, plain(Math.round(f * 100)) + '%', f === -1 ? 'flipped' : ''];
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']);
   }
+  // The in and out points: small flags at the outer edge of both rulers. Dragging one moves it in After Effects too, on letting go, as one undo step.
+  const workNow = () => drag && drag.type === 'work' ? drag.now : S.work;
+  let edge = -1; // the flag under the mouse
+  function hitWork(x, y) {
+    if (!S || !S.comp || x < AXIS - 4 || x > W + 4 || !(y >= 0 && y <= 10 || y >= H + BASE - 10 && y <= H + BASE)) return -1;
+    const far = S.work.map((t, i) => { const at = X(t); return at < AXIS - 1 || at > W + 1 ? Infinity : Math.abs(at + (i ? -3.5 : 3.5) - x); }), i = far[1] < far[0] ? 1 : 0; return far[i] <= 7 ? i : -1;
+  }
+  function dragWork(d, x) {
+    const t = Math.round((T(C.clamp(x, AXIS, W)) + d.off + S.start) / S.fd) * S.fd - S.start, [a, b] = S.work; if (!d.go && Math.abs(x - d.x) < 3) return; d.go = true;
+    d.now = d.side ? [a, C.clamp(t, a + S.fd, S.dur)] : [C.clamp(t, 0, b - S.fd), b]; const n = t2 => Math.round((t2 + S.start) / S.fd), len = Math.round((d.now[1] - d.now[0]) / S.fd);
+    d.tip = [[d.side ? 'Out' : 'In', String(n(d.now[d.side]))], ['Length', len + frames(len)]];
+  }
+  async function setWork([a, b]) {
+    if (busy || settling) return; busy = true; Boot.say(''); S.work = [a, b]; dirty = true;
+    try { await Host.call('setWork', { comp: S.comp, a, b }); } catch (e) { Boot.say(e.message, true); }
+    busy = false; await read(wanted ? wanted.list : ids());
+  }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
   function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? gripCursor(o) : ''; }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e); cv.style.cursor = boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -621,6 +639,7 @@
     if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
+    const flag = hitWork(x, y); if (flag >= 0) { drag = { type: 'work', side: flag, x, off: S.work[flag] - T(x), now: S.work.slice() }; return refresh(); }
     if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
     const hk = hitKey(x, y), hh = hitHandle(x, y), piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
       grip = !hk && !hh && hitGrip(x, y);
@@ -760,6 +779,7 @@
     if (d.type === 'pan') { const kx = (V.t1 - V.t0) / (W - AXIS) * (p.x - last.x), ky = (V.v1 - V.v0) / (H - RULER) * (p.y - last.y); V = { t0: V.t0 - kx, t1: V.t1 - kx, v0: V.v0 + ky, v1: V.v1 + ky }; ownView = true; }
     else if (d.type === 'zoom') zoom(d.x, d.y, Math.exp(-(p.x - last.x) / 150), Math.exp((p.y - last.y) / 150));
     else if (d.type === 'time') scrub(p.x);
+    else if (d.type === 'work') dragWork(d, p.x);
     else if (d.type === 'handle') {
       d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; dragHandle(d, p, d.mods);
     } else if (d.type === 'key') {
@@ -772,6 +792,7 @@
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); drag = null; followed = !!d.home && !!preview;
     if (d.home && !preview) reframe();
+    if (d.type === 'work') { refresh(); if (d.go && String(d.now) !== String(S.work)) setWork(d.now); return; }
     if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
@@ -1127,7 +1148,13 @@
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
-  function choose(ids2, then) { focus = new Set(); aim = then || null; return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true)); }
+  function choose(ids2, then) {
+    if (lock && String(ids2.slice().sort()) !== String(ids().sort())) { // locked: these layers stay, whatever is clicked; an empty spot only lets go of parameters and keyframes
+      if (ids2.length) Boot.say('Locked to these layers. Click Lock again to see others.'); else { focus = new Set(); accept(S); }
+      return Promise.resolve();
+    }
+    focus = new Set(); aim = then || null; return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true));
+  }
   // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
   let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
   function selectAll() {
