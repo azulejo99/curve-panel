@@ -475,9 +475,10 @@
   }
   const goodPreset = x => !!x && typeof x.name === 'string' && Array.isArray(x.keys) && x.keys.length > 1 && x.keys.every((k, n) => k && isFinite(k.p) && isFinite(k.q) && [[k.i, n > 0], [k.o, n < x.keys.length - 1]].every(([e, need]) => !need || (e && 'BLH'.includes(e.type) && isFinite(e.i) && isFinite(e.m))));
   /* Two keyframes: the easing goes on every pair of neighbours among the selected ones. More than two: the whole shape goes between the first and the last selected
-     keyframe of each curve, with new keyframes in between; selected ones that lie there now make room, so one preset can be tried after another. */
+     keyframe of each curve, with new keyframes in between; selected ones that lie there now make room, so one preset can be tried after another.
+     A single selected keyframe stands for the move from there to the next one, or the last keyframe for the move that ends there. */
   function applyPreset(preset, sel, fd, start) {
-    sel = easable(sel); const P = preset.keys, out = new Map(), chosen = new Map(), res = { keys: out, picked: new Map(), clipped: false, timing: 0, blocked: 0, short: 0, done: 0 }, jobs = [], groups = new Map();
+    sel = new Map([...easable(sel)].map(([c, ks]) => [c, ks.length !== 1 || c.prop.keys.length < 2 ? ks : ks[0] < c.prop.keys.length - 1 ? [ks[0], ks[0] + 1] : [ks[0] - 1, ks[0]]])); const P = preset.keys, out = new Map(), chosen = new Map(), res = { keys: out, picked: new Map(), clipped: false, timing: 0, blocked: 0, short: 0, done: 0 }, jobs = [], groups = new Map();
     sel.forEach((ks, c) => { if (!groups.has(c.uid)) groups.set(c.uid, []); groups.get(c.uid).push([c, ks.slice().sort((a, b) => a - b)]); });
     groups.forEach((list, uid) => {
       const old = list[0][0].prop.keys, base = list[0][0]; let keys = cloneKeys(old);

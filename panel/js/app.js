@@ -1342,12 +1342,12 @@
   }
   function shelfUI() {
     const box = $('shelf'); box.textContent = '';
-    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = x.name + ': put this curve on the selected keyframes' + (x.keys.length > 2 ? '. Adds ' + (x.keys.length - 2) + ' in between.' : '.') + ' Right-click to rename, update or delete.'; b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
+    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = x.name + ': put this curve on the selected keyframes. With one selected, on the move to the next keyframe' + (x.keys.length > 2 ? '. Adds ' + (x.keys.length - 2) + ' in between.' : '.') + ' Right-click to rename, update or delete.'; b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
   }
   function usePreset(x) {
-    if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select two or more keyframes first.');
+    if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
     const r = C.applyPreset(x, sel, S.fd, S.start);
-    if (!r.done) return Boot.say(r.blocked ? 'There is a keyframe in between that is not selected. Select it too, or take two neighbours.' : r.short ? 'These keyframes are too close together for this preset.' : r.timing ? (selection().size && [...sel.keys()].some(c => c.kind === 's') ? 'Separate X and Y first: joined Position cannot go back and forth.' : 'This preset needs a parameter with numbers.') : 'Select two keyframes next to each other on the same curve.');
+    if (!r.done) return Boot.say(r.blocked ? 'There is a keyframe in between that is not selected. Select it too, or take two neighbours.' : r.short ? 'These keyframes are too close together for this preset.' : r.timing ? (selection().size && [...sel.keys()].some(c => c.kind === 's') ? 'Separate X and Y first: joined Position cannot go back and forth.' : 'This preset needs a parameter with numbers.') : 'A preset needs a curve with at least two keyframes, and the selected ones next to each other.');
     Boot.say(r.clipped ? 'Some values went past what After Effects allows, so they stop at the limit.' : r.blocked || r.short || r.timing ? 'Some of the selected curves were left alone: this preset does not fit there.' : ''); write(r.keys, 'Preset ' + x.name, x.keys.length > 2 ? new Map([...picked, ...r.picked]) : null);
   }
   function shapeNow() { const r = C.presetFrom(selection()); if (r && r.keys) return r.keys; Boot.say(!r ? 'Select two or more keyframes of one curve first.' : r.gap ? 'There is a keyframe in between that is not selected. Select it too.' : 'The first and the last keyframe need different values.'); return null; }

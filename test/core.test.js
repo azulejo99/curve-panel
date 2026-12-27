@@ -314,3 +314,9 @@ test('presets with keyframes in between: added, replaced, blocked, too short, li
   const kk = (o, t, a, b) => ({ o, t, v: [a, b], it: 'B', ot: 'B', ei: [[0, 40], [0, 70]], eo: [[0, 40], [0, 70]] }), xy = C.buildCurves(99, { path: [1], chain: [['T', 'T'], ['S', 'S']], name: 's', label: 's', kind: 'n', dims: 2, keys: [kk(0, 0, 0, 10), kk(1, 1, 50, 90)] });
   if (xy.length > 1) { const m = C.applyPreset(P, new Map([[xy[0], [0, 1]]]), .04, 0).keys.get(xy[0].uid); for (let t = 0; t <= 1; t += .1) { near(C.valueAt(xy[1], m, t), C.valueAt(xy[1], xy[1].prop.keys, t), .02); near(C.valueAt(xy[0], m, t), .5 * C.valueAt(src, src.prop.keys, t), 1e-3); } const both = C.applyPreset(P, new Map([[xy[0], [0, 1]], [xy[1], [0, 1]]]), .04, 0).keys.get(xy[0].uid); A.equal(both.length, 3); near(both[1].v[1], 98); }
 });
+test('presets with a single keyframe: the move to the next one, or into the last one', () => {
+  const two = C.presetFrom(new Map([[mk([key(0, 0, 0, 0, 70), key(1, 1, 10, 0, 60)]), [0, 1]]])), three = C.presetFrom(new Map([[mk([key(0, 0, 0), key(1, .5, 12), key(2, 1, 10)]), [0, 1, 2]]]));
+  const d = mk([key(0, 0, 0), key(1, 1, 50), key(2, 3, 20)]);
+  for (const P of [two, three]) for (const [one, pair] of [[0, [0, 1]], [1, [1, 2]], [2, [1, 2]]]) A.deepEqual(C.applyPreset(P, new Map([[d, [one]]]), .04, 0).keys.get(d.uid), C.applyPreset(P, new Map([[d, pair]]), .04, 0).keys.get(d.uid));
+  A.equal(C.applyPreset(two, new Map([[mk([key(0, 0, 5)]), [0]]]), .04, 0).done, 0); A.equal(C.applyPreset(three, new Map([[mk([key(0, 0, 5)]), [0]]]), .04, 0).done, 0);
+});
