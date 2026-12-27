@@ -254,8 +254,11 @@
   }
   let polls = 0, polling = false, resting = 0;
   Boot.state = () => 'checks ' + polls + (polling ? ' (waiting)' : '') + ', hidden ' + document.hidden + ', busy ' + [busy, settling, reading, !!drag].map(Number).join('') + ', read ' + Math.round(readMs) + ' ms, lock ' + lock;
+  let askedAt = 0;
   async function tick() {
     if (polling || busy || settling || drag || reading) return;
+    // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
+    if (cv.style.cursor && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
@@ -267,13 +270,13 @@
       if (drag || busy || settling || reading) return;
       if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; if (lent) { pins = new Set(); lent = false; } toggles(); await read(null); } return; }
       if (!p.comp) return;
-      const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? polls % 6 === 0 : p.rev !== S.rev;
+      const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? rare || polls % 6 === 0 : p.rev !== S.rev;
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
       if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; }
       if (moved && !lock) await follows(null);
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
-      else if (polls % 6 === 0 && readMs < 60) await follows(ids(), true);
+      else if ((rare || polls % 6 === 0) && readMs < 60) await follows(ids(), true);
       if (acts === Host.acts() && !drag && !busy && !settling && !reading) followTimeline(p, acts);
       if (!drag && !busy && !settling && !reading) await scanLayers();
       await learnValues(); if (polls % 6 === 3 && readMs < 60) await learnValues(null, true);
@@ -504,14 +507,14 @@
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
       keys.forEach((key, k) => {
         const x = X(key.t), yy = y.y(w.val(k)), on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
-        if (on) handles(c, w, k, (side, hx, hy) => {
+        if (on && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
           g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
           g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 4, 0, 7); g.fill();
         });
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
-    drawFrame();
+    drawFrame(); drawStagger();
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     // Numbers all around: time at the top and bottom, values on the left and right
@@ -583,9 +586,12 @@
       out.push({ sx, sy, flat: !!sy && !q.tall, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
     } return out;
   }
+  let hot = ''; // the point of the box the mouse is on
+  const first = (grip, hk, hh) => grip && !(hk && hk.d <= grip.d) && !(hh && hh.d <= grip.d); // a point of the box or a keyframe or handle close to it: the nearest one
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = 8; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < d) { d = r; best = o; } }); return best && Object.assign(best, { q });
+    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < (hot === o.sx + ',' + o.sy ? 12 : 8) && r < d) { d = r; best = o; best.d = r; } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a selection.
   function inBox(x, y) {
@@ -599,6 +605,18 @@
     const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y); return r < 11 && !(k && k.d < 5.5) ? q : null;
   }
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
+  // While staggering: a faint diagonal through each set of keyframes that belong together, with a dot for every layer, from the one that stays to the one that goes furthest
+  function drawStagger() {
+    const d = drag, q = d && d.stagger && frame(); if (opt.instant) cv.dataset.stagger = ''; if (!q) return;
+    const o = groups(d.sel), sets = Array.from({ length: o.n }, () => new Set()); d.sel.forEach((ks, c) => ks.forEach(k => sets[o.of(c)].add(+c.prop.keys[k].t.toFixed(4))));
+    const times = sets.map(x => [...x].sort((a, b) => a - b)), least = Math.min(...times.map(x => x.length)), even = times.every(x => x.length === least), all = [];
+    if (even && least <= 6) for (let k = 0; k < least; k++) all.push(times.map(x => x[k])); else { all.push(times.map(x => x[0])); if (least > 1) all.push(times.map(x => x[x.length - 1])); } // many, or not the same number everywhere: just the first and the last ones
+    const later = n => (d.sy > 0 ? n : o.n - 1 - n) * (d.step || 0) * S.fd, y = n => q.y0 - OUT + (q.y1 - q.y0 + 2 * OUT) * n / (o.n - 1), lines = all.map(x => x.map((t, n) => [X(t + later(n)), y(n)]));
+    g.save(); g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 1; lines.forEach(l => {
+      g.globalAlpha = .4; g.beginPath(); l.forEach(([a, b], n) => n ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke();
+      if (o.n <= 20) { g.globalAlpha = .6; l.forEach(([a, b]) => { g.beginPath(); g.arc(a, b, 1.8, 0, 7); g.fill(); }); }
+    }); g.restore(); if (opt.instant) cv.dataset.stagger = JSON.stringify(lines);
+  }
   function drawFrame() {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
     const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
@@ -655,7 +673,7 @@
     pivot.x = on(best.x, q.x0, q.x1); pivot.y = on(best.y, q.y0, q.y1);
   }
   function dragStagger(d, dx) { // the side being pulled goes furthest, the other one stays
-    const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.flipX = d.flipY = false;
+    const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.step = step; d.flipX = d.flipY = false;
     preview = step ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), step * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN };
     const f = n => (n < 0 ? '\u2212' : '+') + Math.abs(n) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(step), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
   }
@@ -695,7 +713,8 @@
     busy = false; await read(wanted ? wanted.list : ids());
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
+  cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; } });
+  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
   cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
@@ -723,8 +742,8 @@
     if (e.button !== 0) return;
     const flag = hitWork(x, y); if (flag >= 0) { drag = { type: 'work', side: flag, x, off: S.work[flag] - T(x), now: S.work.slice() }; return refresh(); }
     if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
-    const hk = hitKey(x, y), hh = hitHandle(x, y), piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
-      grip = !hk && !hh && hitGrip(x, y);
+    let hk = hitKey(x, y), hh = hitHandle(x, y); const piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
+      near8 = hitGrip(x, y), grip = first(near8, hk, hh) && near8; if (grip) hk = hh = null;
     if (piv) { document.body.classList.add('anchor'); drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
     } else if (grip) { const q = grip.q; drag = { type: 'grip', q, flat: grip.flat, sx: grip.sx, sy: grip.sy, x, y, px: x, py: y, ta: T(x), va: level(y), box: { t: [q.x0, q.x1, q.px].map(T), v: [q.y0, q.y1, q.py].map(level) } };
     } else if (hh && (!hk || hh.d < hk.d)) {
@@ -1179,6 +1198,12 @@
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   const PIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2h5M6.5 2v4.5L4 9.5h8L9.5 6.5V2M8 9.5V14"/></svg>';
   function pinSign(key, on, some) { const b = document.createElement('b'); b.className = 'pin' + (on ? ' on' : some ? ' some' : ''); b.dataset.pin = key; b.innerHTML = PIN; b.title = on ? 'Pinned: always in the graph. Click to let go.' : 'Pin: keep this in the graph, whatever is selected in After Effects'; return b; }
+  const anyOpen = () => [...$('layers').querySelectorAll('.tw')].some(x => x.textContent === '\u25BE');
+  // Closes every arrow in the list; with all of them closed already, it opens them again. The curves in the graph stay.
+  $('fold').onclick = () => {
+    cv.focus(); if (!S || !S.comp) return; const at = C.hasTerms(filter) ? shut : closed;
+    if (anyOpen()) S.layers.forEach(L => at.add(L.id)); else at.clear(); layersUI();
+  };
   function layersUI() {
     const live = document.activeElement && document.activeElement.curve ? document.activeElement : null, caret = live && [live.selectionStart, live.selectionEnd]; moving = true;
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
@@ -1208,7 +1233,7 @@
         });
       });
     }
-    box.appendChild(f); box.scrollTop = top;
+    box.appendChild(f); box.scrollTop = top; { const any = anyOpen(); if (any || !box.querySelector('.tw:not(:empty)')) $('fold').classList.remove('shut'); else $('fold').classList.add('shut'); }
     if (live && live.isConnected) { live.focus({ preventScroll: true }); live.setSelectionRange(...caret); } moving = false;
     if (live && !live.isConnected) { dropNudge(); cv.focus(); }
     boxes.forEach((i, id) => { if (!i.isConnected && !curveOf(id)) boxes.delete(id); }); rowsUI();

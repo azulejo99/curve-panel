@@ -57,3 +57,4 @@ body.anchor,body.anchor *{cursor:none!important}
 #relative .b,#relative.plus .a{display:none}#relative.plus .b{display:block}
 #live .dot{fill:currentColor;stroke:none}#live.on svg{color:#ff6b6b}#live.on .dot{fill:#ff5b5b}.head button{min-width:28px;padding:0 6px}
 #fields .low{order:1}
+#fold{margin-left:auto}#fold.shut svg{transform:rotate(180deg)}
