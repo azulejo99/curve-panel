@@ -663,19 +663,24 @@
     return /Time/.test(field) ? o.t / fd : o.v;
   }
   function setField(sel, field, entry, fd, start, broken) { // broken: the handle on the other side stays as it is
-    const next = cur => entry.rel ? cur + entry.x : entry.x;
+    /* entry.mirror: curves that go down get the opposite of what curves that go up get. When all of them go down there is nothing to mirror.
+       For a keyframe the direction is that of its curve, for a handle that of the stretch it is on. */
+    const way = (c, ks, k) => { const r = field === 'keyValue' ? reference(c, ks) : view(c, c.prop.keys).has(k, field[0] === 'l' ? 'i' : 'o') ? view(c, c.prop.keys).seg(k, field[0] === 'l' ? 'i' : 'o').dv : 0; return isFlat(r) ? 0 : Math.sign(r); };
+    let mirror = !!entry.mirror && entry.rel && /Value/.test(field); if (mirror) mirror = [...sel].some(([c, ks]) => c.kind !== 't' && ks.some(k => way(c, ks, k) > 0));
+    const next = (cur, sign = 1) => entry.rel ? cur + sign * entry.x : entry.x;
     return edit(sel, out => {
       if (field === 'keyTime') return retime(out, sel, t => next((t + (start || 0)) / fd) * fd - (start || 0));
       sel.forEach((ks, c) => {
         const base = view(c, c.prop.keys), w = view(c, out.get(c.uid));
         ks.forEach(k => {
+          const sign = mirror && way(c, ks, k) < 0 ? -1 : 1;
           if (field === 'keyValue') {
-            if (c.kind === 'n') c.dims.forEach(d => { w.keys[k].v[d] = limit(c.prop, next(c.prop.keys[k].v[d])); });
+            if (c.kind === 'n') c.dims.forEach(d => { w.keys[k].v[d] = limit(c.prop, next(c.prop.keys[k].v[d], sign)); });
             return;
           }
           const cur = readField(c, k, field, fd, start); if (cur === null) return;
           const side = field[0] === 'l' ? 'i' : 'o', q = side === 'o' ? 1 : -1, g = base.seg(k, side), o = base.offset(k, side);
-          const timeBox = /Time/.test(field), x = next(cur);
+          const timeBox = /Time/.test(field), x = next(cur, sign);
           if (/Influence/.test(field)) { w.setEase(k, side, base.ease(k, side).s, clampInf(x)); return; } // longer or shorter at the same angle, as in After Effects
           const i = timeBox ? clampInf(q * x * fd / g.dt * 100) : base.ease(k, side).i;
           const s = q * (timeBox ? o.v : x) / (i / 100 * g.dt), other = side === 'o' ? 'i' : 'o';

@@ -326,3 +326,11 @@ test('influence: read in percent, set at the same speed, on every selected keyfr
   const r = C.setField(S, 'rightInfluence', C.parseEntry('65'), .04, 0), k = r.get(c.uid), q = r.get(d.uid); near(k[0].eo[0][1], 65); near(k[0].eo[0][0], 40); near(k[1].eo[0][1], 65); near(k[1].ei[0][1], 70); near(k[1].ei[0][0], 10); near(q[0].eo[0][1], 65); near(q[0].eo[0][0], 5); near(q[1].ei[0][1], 20);
   near(C.setField(S, 'leftInfluence', C.parseEntry('+=5'), .04, 0).get(c.uid)[1].ei[0][1], 75); near(C.setField(S, 'leftInfluence', C.parseEntry('400'), .04, 0).get(c.uid)[1].ei[0][1], 100); A.ok(C.setField(S, 'leftInfluence', C.parseEntry('-3'), .04, 0).get(c.uid)[1].ei[0][1] > 0);
 });
+test('mirrored values: curves going down get the opposite, handles too, and all of them down is just normal', () => {
+  const u = mk([key(0, 0, 10, 5), key(1, 1, 90, 5)]), d = mk([key(0, 0, 80, -5), key(1, 1, 20, -5)]), S = new Map([[u, [0, 1]], [d, [0, 1]]]), go = (f, sel, x = 4, mirror = true) => C.setField(sel, f, { rel: true, x, mirror }, .04, 0), v = (r, c, k) => r.get(c.uid)[k].v[0], h = (r, c, k, s) => C.view(c, r.get(c.uid)).offset(k, s).v, h0 = (c, k, s) => C.view(c, c.prop.keys).offset(k, s).v;
+  let r = go('keyValue', S); near(v(r, u, 1), 94); near(v(r, u, 0), 14); near(v(r, d, 1), 16); near(v(r, d, 0), 76); r = go('keyValue', S, 4, false); near(v(r, d, 1), 24);
+  r = go('keyValue', new Map([[d, [0, 1]]])); near(v(r, d, 1), 24);
+  r = go('rightValue', S); near(h(r, u, 0, 'o') - h0(u, 0, 'o'), 4); near(h(r, d, 0, 'o') - h0(d, 0, 'o'), -4); r = go('leftValue', S, -4); near(h(r, u, 1, 'i') - h0(u, 1, 'i'), -4); near(h(r, d, 1, 'i') - h0(d, 1, 'i'), 4);
+  r = go('keyTime', S, 5); near(r.get(d.uid)[1].t, 1.2); r = go('leftInfluence', S, 5); near(r.get(d.uid)[1].ei[0][1], r.get(u.uid)[1].ei[0][1]);
+  const one = go('keyValue', new Map([[u, [1]], [d, [1]]])); near(v(one, u, 1), 94); near(v(one, d, 1), 16);
+});

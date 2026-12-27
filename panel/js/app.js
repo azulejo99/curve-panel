@@ -189,8 +189,8 @@
   }
   let followed = false; // the last drag moved the view
   // Which keyframes were selected before and after each edit, so undo and redo can bring that back when keyframes changed their times
-  const trail = new Map(), mark = () => { const k = JSON.stringify([S.comp, S.data]); trail.delete(k); trail.set(k, new Map(picked)); if (trail.size > 30) trail.delete(trail.keys().next().value); };
-  function retrace() { const p = trail.get(JSON.stringify([S.comp, S.data])); if (p) picked = new Map([...p].filter(([id]) => curves.some(c => c.id === id))); }
+  const trail = new Map(), state = () => JSON.stringify([S.comp, S.data.slice().sort((a, b) => a.id - b.id)]), mark = () => { const k = state(); trail.delete(k); trail.set(k, new Map(picked)); if (trail.size > 30) trail.delete(trail.keys().next().value); };
+  function retrace() { const p = trail.get(state()); if (p) picked = new Map([...p].filter(([id]) => curves.some(c => c.id === id))); }
   async function write(edited, label, pickedAfter) {
     fresh = false;
     const ops = [];
@@ -565,6 +565,13 @@
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
     let best = null, d = 8; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < d) { d = r; best = o; } }); return best && Object.assign(best, { q });
   }
+  // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a selection.
+  function inBox(x, y) {
+    const q = !outside(x, y) && x >= AXIS && frame(); if (!q || x < q.x0 - OUT || x > q.x1 + OUT || y < q.y0 - OUT || y > q.y1 + OUT) return null;
+    let best = null, d = Infinity; const free = [...selection().keys()].some(c => c.kind === 'n'); // one that can go up and down, if there is any
+    selection().forEach((ks, c) => { if (free && c.kind !== 'n') return; const w = C.view(c, c.prop.keys), sc = scaleOf(c); ks.forEach(k => { const r = Math.hypot(X(w.keys[k].t) - x, sc.y(w.val(k)) - y); if (r < d) { d = r; best = { curve: c, k }; } }); });
+    return best;
+  }
   function hitPivot(x, y) { // around a keyframe the ring of the anchor can still be grabbed, just outside the keyframe itself
     const q = !outside(x, y) && frame(); if (!q) return null;
     const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y); return r < 11 && !(k && k.d < 5.5) ? q : null;
@@ -572,7 +579,7 @@
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
   function drawFrame() {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
-    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && (drag.type === 'key' || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
+    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
     const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
     g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
@@ -697,8 +704,8 @@
       const add = e.shiftKey, held = (add ? has(hk.hit) : e.ctrlKey && !e.altKey) ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit)) pick(hk.hit, add); // Shift on a selected one: a click lets go of it, a drag takes it along
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add, held } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
-    } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
-    if (drag && drag.type !== 'box') fresh = false;
+    } else { const h = !e.shiftKey && inBox(x, y); drag = h ? { type: 'key', inside: true, h, x, y, px: x, py: y, ta: T(x), va: level(y) } : { type: 'box', x, y, add: e.shiftKey }; }
+    if (drag && drag.type !== 'box' && !drag.inside) fresh = false;
     if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'grip')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
   });
@@ -807,6 +814,10 @@
   }
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
+  function fieldDrag(d, mirror) { // Ctrl: curves going the other way change the other way
+    const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
+    preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror }, S.fd, S.start) : null; dirty = true; fieldsUI();
+  }
   window.addEventListener('mousemove', e => {
     if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
     if (drag.type === 'field') {
@@ -815,9 +826,7 @@
       d.go = true; d.x = e.clientX; document.body.classList.add('scrub');
       // Added up move by move, so pressing Alt or Shift halfway never makes the number jump
       const time = /Time/.test(d.field); d.total += step * (time ? .2 : 1) * (e.altKey ? .1 : e.shiftKey ? 10 : 1);
-      const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
-      preview = x ? C.setField(d.sel, d.field, { rel: true, x }, S.fd, S.start) : null;
-      dirty = true; fieldsUI(); return;
+      return fieldDrag(d, e.ctrlKey);
     }
     const p = at(e), last = mouse; mouse = p; const d = drag;
     if (d.type === 'pan') { const kx = (V.t1 - V.t0) / (W - AXIS) * (p.x - last.x), ky = (V.v1 - V.v0) / (H - RULER) * (p.y - last.y); V = { t0: V.t0 - kx, t1: V.t1 - kx, v0: V.v0 + ky, v1: V.v1 + ky }; ownView = true; }
@@ -835,6 +844,7 @@
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); drag = null; followed = !!d.home && !!preview;
+    if (d.inside && !d.go) d.type = 'box'; // just a click
     if (d.home && !preview) reframe();
     if (d.type === 'work') { refresh(); if (d.go && String(d.now) !== String(S.work)) setWork(d.now); return; }
     if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
@@ -892,7 +902,7 @@
   });
   $('pop').addEventListener('blur', () => { closePop(); if (nudge && nudge.el === $('pop')) endNudge(); });
 
-  ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => { if (drag && drag.type === 'grip' && drag.go && /Control|Shift/.test(e.key)) { drag.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(drag, mouse, drag.mods); dirty = true; fieldsUI(); } }));
+  ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => { if (drag && drag.type === 'field' && drag.go && e.key === 'Control') fieldDrag(drag, e.ctrlKey); if (drag && drag.type === 'grip' && drag.go && /Control|Shift/.test(e.key)) { drag.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(drag, mouse, drag.mods); dirty = true; fieldsUI(); } }));
 
   // ---------- keys ----------
   const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -968,21 +978,21 @@
     write(r, time ? 'Flip time' : 'Flip values', map);
   }
   $('flipT').onclick = () => { cv.focus(); flip(true); };
-  // Flip values: a click flips the way it was done last. Holding the button (or a right-click) shows what can stay in place; let go on a line, or click it, to flip that way.
-  {
-    const b = $('flipV'), ways = [['mid', 'Around middle'], ['low', 'Around lowest'], ['high', 'Around highest']], tip = b.title; let timer = 0, held = false;
-    const label = () => { b.title = tip + '. Now: ' + ways.find(w => w[0] === opt.pivot)[1].toLowerCase() + '. Hold for more.'; };
-    if (!ways.some(w => w[0] === opt.pivot)) opt.pivot = 'mid'; label();
+  // A button with choices: a click does what was chosen last, holding it (or a right-click) shows all of them; let go on a line, or click it, to choose
+  function holdMenu(b, title, ways, now, click, choose) {
+    let timer = 0, held = false; const tip = b.title, label = () => { b.title = tip + '. Now: ' + ways.find(w => w[0] === now())[1].toLowerCase() + '. Hold for more.'; };
     const open = () => {
-      held = true; closeMenu(); const m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'), r = b.getBoundingClientRect(); h.textContent = 'Flip values'; m.textContent = '';
-      ways.forEach(([way, text]) => { const o = document.createElement('button'); o.textContent = text; o.dataset.way = way; if (opt.pivot === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); opt.pivot = way; save(); label(); flip(false); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
+      held = true; closeMenu(); const m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'), r = b.getBoundingClientRect(); h.textContent = title; m.textContent = '';
+      ways.forEach(([way, text, about]) => { const o = document.createElement('button'); o.textContent = text; o.title = about || ''; o.dataset.way = way; if (now() === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); choose(way); label(); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
       m.append(h, col); m.hidden = false; m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = r.bottom + 3 + 'px';
     };
     b.addEventListener('mousedown', e => { if (e.button) return; held = false; clearTimeout(timer); timer = setTimeout(open, 300); });
     window.addEventListener('mouseup', () => clearTimeout(timer)); b.addEventListener('mouseleave', () => clearTimeout(timer));
     b.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(timer); open(); });
-    b.onclick = () => { if (held) { held = false; return; } cv.focus(); flip(false); };
+    b.onclick = () => { if (held) { held = false; return; } cv.focus(); click(); }; label();
   }
+  if (!['mid', 'low', 'high'].includes(opt.pivot)) opt.pivot = 'mid';
+  holdMenu($('flipV'), 'Flip values', [['mid', 'Around middle'], ['low', 'Around lowest'], ['high', 'Around highest']], () => opt.pivot, () => flip(false), way => { opt.pivot = way; save(); flip(false); });
   $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
   /* What a number box acts on. On the right: every selected keyframe. In the list: the selected keyframes of that parameter,
      or with none selected the value at the playhead, which gets a keyframe if there is none yet. */
@@ -1012,7 +1022,7 @@
     wire(i, f);
   });
   function wire(i, f) {
-    i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Click to type, or use the arrow keys.';
+    i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps.' + (/Value/.test(f) ? ' Ctrl: curves going down change the opposite way of curves going up.' : '') + ' Click to type, or use the arrow keys.';
     // Drag right to raise the number, left to lower it. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
@@ -1368,13 +1378,14 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
-  // One of the four views is always on; clicking the active one goes back to Absolute
-  ['absolute', 'relative', 'positive', 'stacked'].forEach(id => { $(id).onclick = () => {
-    const to = viewNow() === id ? 'absolute' : id; opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fit(false); size(); cv.focus();
-  }; });
+  // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
+  function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fit(false); size(); cv.focus(); }
+  ['absolute', 'stacked'].forEach(id => { $(id).onclick = () => show(viewNow() === id ? 'absolute' : id); });
+  if (!['relative', 'positive'].includes(opt.kind)) opt.kind = opt.positive ? 'positive' : 'relative';
+  holdMenu($('relative'), 'Relative view', [['relative', 'Relative', 'Every curve at the same height'], ['positive', 'Relative +', 'Curves that go down are shown upside down, so all of them rise. Only the picture changes, not the values.']], () => opt.kind, () => show(viewNow() === opt.kind ? 'absolute' : opt.kind), way => { opt.kind = way; show(way); });
   $('lock').onclick = () => {
     cv.focus(); if (!S || !S.comp) return;
     if (!lock && !pins.size) { pins = new Set(focus.size ? focus : ids().map(id => 'L' + id)); if (!pins.size) return Boot.say('Select a layer first, or pin something with the pin on the right of its name.'); lent = true; }
