@@ -18,7 +18,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     await row('Rotation').click(); await wait(); ok('clicking a property selects all its keyframes'); }
   // Focus Rotation, smooth the whole curve
   await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await pg.keyboard.press('e'); await wait();
-  let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.equal(r[1].eo[0][0], 0); A.equal(r[1].ei[0][0], 0); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
+  let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.equal(r[1].eo[0][0], 0); A.equal(r[1].ei[0][0], 0); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('E smooths, one undo step');
   // Key positions from auto zoom: 15% margin inside graph area
   const box = await pg.locator('#cv').boundingBox().then(b => ({ ...b, width: b.width - 52, height: b.height - 20 })), gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, m = f => .15 + .7 * f;
   await pg.mouse.click(gx(m(.5)), gy(m(.5))); A.equal(await pg.inputValue('#f_keyValue'), '45'); A.equal(await pg.inputValue('#f_keyTime'), '25'); ok('click selects key; 15% margin exact');

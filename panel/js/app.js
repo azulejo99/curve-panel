@@ -998,17 +998,17 @@
   const keyNow = c => c.prop.keys.findIndex(k => Math.abs(k.t - S.t) < S.fd / 2);
   const selectedAfter = (el, r) => el && el.curve && !(picked.get(el.curve) || []).length ? undefined : timesAfter(r);
   function enter(field, text, el) {
-    const x = C.parseEntry(text), sel = target(el);
+    const x = C.parseEntry(/Influence/.test(field) ? String(text).replace(/%\s*$/, '') : text), sel = target(el);
     if (!x) { Boot.say('Type a number, such as 12 or -5. To add or take away, type +=5 or -=5.'); return refresh(); }
     if (!sel.size || busy || settling) return refresh();
     const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', selectedAfter(el, r));
   }
-  const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value' };
+  const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value', leftInfluence: 'Left Influence', rightInfluence: 'Right Influence' };
   const shownNum = x => num(Math.abs(x) < 5e-3 ? 0 : x, 2).replace('-', '\u2212');
   C.FIELDS.forEach(f => {
-    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : 'Value';
+    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; if (/Influence/.test(f)) l.className = 'wide';
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
-    i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value/, '') + 'Box').appendChild(l);
+    i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
     wire(i, f);
   });
   function wire(i, f) {

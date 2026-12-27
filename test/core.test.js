@@ -320,3 +320,9 @@ test('presets with a single keyframe: the move to the next one, or into the last
   for (const P of [two, three]) for (const [one, pair] of [[0, [0, 1]], [1, [1, 2]], [2, [1, 2]]]) A.deepEqual(C.applyPreset(P, new Map([[d, [one]]]), .04, 0).keys.get(d.uid), C.applyPreset(P, new Map([[d, pair]]), .04, 0).keys.get(d.uid));
   A.equal(C.applyPreset(two, new Map([[mk([key(0, 0, 5)]), [0]]]), .04, 0).done, 0); A.equal(C.applyPreset(three, new Map([[mk([key(0, 0, 5)]), [0]]]), .04, 0).done, 0);
 });
+test('influence: read in percent, set at the same speed, on every selected keyframe, within the limits', () => {
+  const c = mk([key(0, 0, 0, 40, 50), key(1, 1, 90, 10, 70), key(2, 3, 0, 10, 30)]), d = mk([key(0, 0, 0, 5, 20), key(1, 2, 9, 5, 20)]), S = new Map([[c, [0, 1, 2]], [d, [0, 1]]]);
+  A.equal(C.readField(c, 0, 'leftInfluence', .04), null); near(C.readField(c, 0, 'rightInfluence', .04), 50); near(C.readField(c, 1, 'leftInfluence', .04), 70);
+  const r = C.setField(S, 'rightInfluence', C.parseEntry('65'), .04, 0), k = r.get(c.uid), q = r.get(d.uid); near(k[0].eo[0][1], 65); near(k[0].eo[0][0], 40); near(k[1].eo[0][1], 65); near(k[1].ei[0][1], 70); near(k[1].ei[0][0], 10); near(q[0].eo[0][1], 65); near(q[0].eo[0][0], 5); near(q[1].ei[0][1], 20);
+  near(C.setField(S, 'leftInfluence', C.parseEntry('+=5'), .04, 0).get(c.uid)[1].ei[0][1], 75); near(C.setField(S, 'leftInfluence', C.parseEntry('400'), .04, 0).get(c.uid)[1].ei[0][1], 100); A.ok(C.setField(S, 'leftInfluence', C.parseEntry('-3'), .04, 0).get(c.uid)[1].ei[0][1] > 0);
+});

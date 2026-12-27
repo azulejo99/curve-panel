@@ -650,7 +650,7 @@
     m = /^=?\s*([+\-\u2212]?)\s*(\d*\.?\d+|\d+\.)$/.exec(text);
     return m ? { rel: false, x: (m[1] && m[1] !== '+' ? -1 : 1) * parseFloat(m[2]) } : null;
   }
-  const FIELDS = ['keyTime', 'keyValue', 'leftTime', 'leftValue', 'rightTime', 'rightValue'];
+  const FIELDS = ['keyTime', 'keyValue', 'leftTime', 'leftValue', 'leftInfluence', 'rightTime', 'rightValue', 'rightInfluence'];
   function readField(c, k, field, fd, start) {
     const w = view(c, c.prop.keys);
     if (field === 'keyTime') return (w.keys[k].t + (start || 0)) / fd;
@@ -658,6 +658,7 @@
     if (field === 'keyValue') return w.val(k);
     const side = field[0] === 'l' ? 'i' : 'o';
     if (!w.has(k, side) || w.ease(k, side).type !== 'B') return null;
+    if (/Influence/.test(field)) return unmark(w.ease(k, side).i);
     const o = w.offset(k, side);
     return /Time/.test(field) ? o.t / fd : o.v;
   }
@@ -675,6 +676,7 @@
           const cur = readField(c, k, field, fd, start); if (cur === null) return;
           const side = field[0] === 'l' ? 'i' : 'o', q = side === 'o' ? 1 : -1, g = base.seg(k, side), o = base.offset(k, side);
           const timeBox = /Time/.test(field), x = next(cur);
+          if (/Influence/.test(field)) { w.setEase(k, side, base.ease(k, side).s, clampInf(x)); return; } // longer or shorter at the same angle, as in After Effects
           const i = timeBox ? clampInf(q * x * fd / g.dt * 100) : base.ease(k, side).i;
           const s = q * (timeBox ? o.v : x) / (i / 100 * g.dt), other = side === 'o' ? 'i' : 'o';
           w.setEase(k, side, s, i);
