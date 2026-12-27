@@ -250,14 +250,14 @@
   }
   const limit = (prop, v) => clamp(v, prop.lo === null || prop.lo === undefined ? -Infinity : prop.lo, prop.hi === null || prop.hi === undefined ? Infinity : prop.hi);
 
-  function retime(out, sel, newTime) { // moves keys, replaces any unselected key they land on, keeps order
+  function retime(out, sel, newTime, stays) { // moves keys, replaces any unselected key they land on, keeps order. stays: per curve the time of the key to keep when several meet
     const picked = new Map();
     sel.forEach((ks, c) => { if (!picked.has(c.uid)) picked.set(c.uid, new Set()); ks.forEach(k => picked.get(c.uid).add(k)); });
     picked.forEach((set, uid) => {
       let keys = out.get(uid);
-      set.forEach(k => { keys[k].t = newTime(keys[k].t, uid); });
+      const first = stays && stays.has(uid) ? keys.find(k => Math.abs(k.t - stays.get(uid)) < 1e-6) : null; set.forEach(k => { keys[k].t = newTime(keys[k].t, uid); });
       const taken = [];
-      const mine = keys.filter((x, i) => set.has(i)).filter(x => { if (taken.some(t => Math.abs(t - x.t) < 1e-5)) return false; taken.push(x.t); return true; });
+      const mine = keys.filter((x, i) => set.has(i)).sort((a, b) => (b === first) - (a === first)).filter(x => { if (taken.some(t => Math.abs(t - x.t) < 1e-5)) return false; taken.push(x.t); return true; });
       const rest = keys.filter((x, i) => !set.has(i) && !taken.some(t => Math.abs(t - x.t) < 1e-5));
       keys = rest.concat(mine).sort((a, b) => a.t - b.t);
       out.set(uid, keys);
@@ -541,17 +541,19 @@
   }
   /* The transform box: stretches the selected keyframes and their handles as one shape. sx and sy are factors, negative ones flip.
      at: the time that stays where it is; level(curve): the value that stays. Squeezed all the way, the keyframes of different curves meet on one frame;
-     those of the same curve end up on frames next to each other, since a curve cannot have two at once. A curve never holds the others back. */
+     those of the same curve become one there (merged: how many are gone), the one closest to the still point. Just before that they sit on frames next to each other. */
   function scaleKeys(sel, sx, sy, at, level, fd, start) {
     const times = new Map(); sel.forEach((ks, c) => { if (!times.has(c.uid)) times.set(c.uid, new Set()); ks.forEach(k => times.get(c.uid).add(k)); });
-    let lo = Infinity, hi = -Infinity, clipped = false; const frame = t => Math.round((t + start) / fd), spots = new Map(), size = new Map(); let a1 = Infinity, b1 = -Infinity;
+    let lo = Infinity, hi = -Infinity, clipped = false, merged = 0; const flat = Math.abs(sx) < 1e-9, stays = new Map(), frame = t => Math.round((t + start) / fd), spots = new Map(), size = new Map(); let a1 = Infinity, b1 = -Infinity;
     sel.forEach((_, c) => times.get(c.uid).forEach(k => { const t = c.prop.keys[k].t; lo = Math.min(lo, t); hi = Math.max(hi, t); }));
     if (hi - lo < 1e-6 || Math.abs(sx - 1) < 1e-9) sx = 1; if (Math.abs(sx) < 1e-6) sx = 1e-6; const back = sx < 0;
     if (sx !== 1) sel.forEach((_, c) => {
       if (spots.has(c.uid)) return; const to = new Map(), l = [...times.get(c.uid)].map(k => c.prop.keys[k].t).sort((a, b) => back ? b - a : a - b), f = l.map(t => frame(at + (t - at) * sx)); spots.set(c.uid, to);
       let mid = 0, pushed = false; l.forEach((t, i) => { if (Math.abs(t - at) < Math.abs(l[mid] - at)) mid = i; }); // the one closest to the still point keeps its place, the others make room
+      if (flat && l.length > 1) { merged += l.length - 1; stays.set(c.uid, l[mid]); size.set(c.uid, 1); } else {
       for (let i = mid + 1; i < f.length; i++) if (f[i] <= f[i - 1]) { f[i] = f[i - 1] + 1; pushed = true; }
       for (let i = mid - 1; i >= 0; i--) if (f[i] >= f[i + 1]) { f[i] = f[i + 1] - 1; pushed = true; }
+      }
       l.forEach((t, i) => { const x = f[i] * fd - start; to.set(t, x); a1 = Math.min(a1, x); b1 = Math.max(b1, x); }); if (l.length > 1 && pushed) size.set(c.uid, (f[f.length - 1] - f[0]) * fd / Math.abs(l[l.length - 1] - l[0]));
     });
     const place = (t, uid) => sx === 1 ? t : spots.get(uid).get(t), real = sx === 1 ? 1 : (back ? -1 : 1) * (b1 - a1) / (hi - lo);
@@ -577,7 +579,7 @@
       });
       if (sx === 1) return;
       const kinds = new Map(); sel.forEach((_, c) => kinds.set(c.uid, c)); // travel along a path never runs backwards
-      retime(out, sel, place);
+      retime(out, sel, place, stays);
       kinds.forEach((c, uid) => { const old = c.prop.keys, now = out.get(uid), mine = times.get(uid), own = by(uid), q = u => u === 'n' ? own : Math.abs(own);
         now.forEach((key, n) => { if (!key.ei || !mine.has(key.o)) return; ['i', 'o'].forEach(side => {
           const from = (side === 'o') !== back ? 1 : -1, a = old[key.o + from], b = now[n + (side === 'o' ? 1 : -1)], list = side === 'o' ? key.eo : key.ei;
@@ -587,7 +589,7 @@
         }); });
       });
     }, true);
-    return { keys, sx: real, sy, clipped };
+    return { keys, sx: real, sy, clipped, merged };
   }
   /* Retime: vertical lines cut the selected keyframes into parts, and moving a line stretches the part on one side and squeezes the one on the other.
      from and to: the lines before and after, in order. Values stay, handles keep their share of the way, and a keyframe that was smooth stays smooth. */

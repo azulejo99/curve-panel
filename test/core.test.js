@@ -363,7 +363,10 @@ test('the transform box squeezes keyframes of different curves onto one frame, a
   A.deepEqual(t(run(.5, 1)), [1, 1.2, 1.52]); let r = run(0, 1); A.deepEqual(t(r), [1, 1, 1]); near(r.sx, 0); A.deepEqual(t(run(0, 2)), [2, 2, 2]); A.deepEqual(t(run(-.5, 1)), [1, .8, .52]);
   for (const u of ['a', 'b', 'c']) A.deepEqual([r.keys.get(u)[0].ei[0], r.keys.get(u)[0].eo[0]], [[20, 40], [20, 40]], 'a keyframe on its own only moves');
   // one curve with two keyframes on neighbouring frames, and one with three
-  const d = one('d', 1.4, [key(1, 1.44, 20)]), e = one('e', 1, [key(1, 1.5, 20), key(2, 2, 30)]), M = new Map([[a, [0]], [c, [0]], [d, [0, 1]], [e, [0, 1, 2]]]); r = run(0, 1, M);
+  const d = one('d', 1.4, [key(1, 1.44, 20)]), e = one('e', 1, [key(1, 1.5, 20), key(2, 2, 30)]), M = new Map([[a, [0]], [c, [0]], [d, [0, 1]], [e, [0, 1, 2]]]); r = run(1e-4, 1, M); A.equal(r.merged, 0);
   near(r.keys.get('c')[0].t, 1); [1, 1.04].forEach((x, i) => near(r.keys.get('d')[i].t, x)); [1, 1.04, 1.08].forEach((x, i) => near(r.keys.get('e')[i].t, x)); r.keys.get('e').forEach((k, i) => A.equal(k.v[0], [10, 20, 30][i])); r.keys.forEach(l => l.forEach(k => { A.ok(isFinite(k.ei[0][0]) && isFinite(k.eo[0][0])); A.ok(k.ei[0][1] > 0 && k.eo[0][1] <= 100); }));
-  r = run(0, 2, M); [1.92, 1.96, 2].forEach((x, i) => near(r.keys.get('e')[i].t, x)); [1.96, 2].forEach((x, i) => near(r.keys.get('d')[i].t, x, 1e-6)); r = run(.5, 1, M); near(r.keys.get('c')[0].t, 1.52); near(r.keys.get('d')[1].t - r.keys.get('d')[0].t, .04);
+  r = run(1e-4, 2, M); [1.92, 1.96, 2].forEach((x, i) => near(r.keys.get('e')[i].t, x)); [1.96, 2].forEach((x, i) => near(r.keys.get('d')[i].t, x, 1e-6)); r = run(.5, 1, M); near(r.keys.get('c')[0].t, 1.52); near(r.keys.get('d')[1].t - r.keys.get('d')[0].t, .04);
+  // all the way: each curve keeps one, the one closest to the side that stays, with its value and handles
+  for (const [at, ev, dv] of [[1, 10, 10], [2, 30, 20]]) { r = run(0, at, M); A.equal(r.merged, 3); for (const u of ['a', 'c', 'd', 'e']) { const l = r.keys.get(u); A.equal(l.length, 1, u); near(l[0].t, at); } A.equal(r.keys.get('e')[0].v[0], ev); A.equal(r.keys.get('d')[0].v[0], dv); near(r.keys.get('e')[0].ei[0][0], 20); near(r.keys.get('e')[0].eo[0][0], 20); }
+  const F = 1001 / 30000, g = one('g', 17 * F), h = one('h', 40 * F, [key(1, 41 * F, 5), key(2, 60 * F, 5)]); r = C.scaleKeys(new Map([[g, [0]], [h, [0, 1]]]), 0, 1, 41 * F, () => 0, F, 0); near(r.keys.get('g')[0].t, 41 * F); A.deepEqual(r.keys.get('h').map(k => Math.round(k.t / F)), [41, 60]);
 });

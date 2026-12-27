@@ -258,7 +258,7 @@
   async function tick() {
     if (polling || busy || settling || drag || reading) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
-    if (hot && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
+    if ((hot || playing) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
@@ -271,7 +271,7 @@
       if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; if (lent) { pins = new Set(); lent = false; } toggles(); await read(null); } return; }
       if (!p.comp) return;
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? rare || polls % 6 === 0 : p.rev !== S.rev;
-      if (p.t !== S.t) { S.t = p.t; dirty = true; }
+      if (p.t !== S.t && !playing) { S.t = p.t; dirty = true; }
       if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; }
       if (moved && !lock) await follows(null);
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
@@ -327,6 +327,29 @@
     timeBusy = true;
     try { while (timeWanted !== null) { const x = timeWanted; timeWanted = null; await Host.call('setTime', { t: x }); } } finally { timeBusy = false; }
   }
+
+  /* ---------- play ----------
+     While After Effects plays a preview it does not tell panels where it is. Here the panel does the playing: it moves the time frame by frame between the in and out points,
+     so the line in the graph and the picture are always at the same frame. Every frame is shown, so a heavy composition plays slower. No sound. */
+  let playing = null;
+  function stopPlay() {
+    const me = playing; if (!me) return; playing = null; toggles(); const fps = 1 / S.fd, rate = me.n / (me.ms / 1000);
+    if (me.n) Boot.note('PLAY ' + me.n + ' frames, ' + rate.toFixed(1) + ' of ' + fps.toFixed(1) + ' per second'); if (me.n >= fps && rate < fps * .92) Boot.say('Played at ' + Math.round(rate) + ' of ' + Math.round(fps) + ' frames per second.');
+  }
+  async function play() {
+    cv.focus(); if (playing) return stopPlay(); if (!S || !S.comp || drag) return;
+    const me = playing = { n: 0, ms: 0 }, comp = S.comp, now = () => performance.now(), range = () => { const [a, b] = S.work || [0, S.dur], f0 = Math.round(a / S.fd); return [f0, Math.max(f0, Math.round(b / S.fd) - 1)]; };
+    let f = Math.round(S.t / S.fd), was = null, last = now(), due = last; { const [f0, f1] = range(); if (f < f0 || f >= f1) f = f0 - 1; } toggles();
+    try {
+      while (playing === me) {
+        if (busy || settling || timeBusy || drag) { await pause(15); last = due = now(); was = null; continue; } // an edit goes first
+        const [f0, f1] = range(); f = f >= f1 || f < f0 - 1 ? f0 : f + 1; const t = f * S.fd, r = await Host.call('step', { comp, t, was });
+        if (playing !== me) break; if (!r.go) { if (r.t !== undefined && S.comp === comp) { S.t = r.t; dirty = true; } return stopPlay(); }
+        S.t = was = t; dirty = true; me.n++; due = Math.max(due + S.fd * 1000, now()); await pause(Math.max(4, due - now())); me.ms += now() - last; last = now(); // a short break each time, so After Effects can draw
+      }
+    } catch (e) { stopPlay(); Boot.say(e.message, true); }
+  }
+  $('play').onclick = play; document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlay(); });
 
   // ---------- view ----------
   function fit(onlySel, whole) { // whole: without any curves, show the time between the in and out points
@@ -532,9 +555,9 @@
     // Numbers all around: time at the top and bottom, values on the left and right
     g.fillStyle = '#242424'; g.fillRect(0, 0, all, RULER); g.fillRect(0, H, all, BASE); g.fillRect(0, RULER, AXIS, H); g.fillRect(W, RULER, AXIS, H);
     inOut(0, RULER, '#1e1e1e', '#292929'); inOut(H, BASE, '#1e1e1e', '#292929');
-    // Close to the top and bottom the numbers fade a little and get a bit smaller; everywhere else they are full
-    const zone = Math.min(95, (H - RULER) * .24), calm = y => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
-    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y); g.globalAlpha = .3 + .7 * k; g.font = (8.3 + 2.7 * k).toFixed(2) + 'px "Segoe UI",sans-serif'; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
+    // Close to the top and bottom the numbers fade a little. They also get smaller, gradually from near the middle on
+    const tall = H - RULER, calm = (y, zone) => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
+    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y, Math.min(95, tall * .24)); g.globalAlpha = .3 + .7 * k; g.font = (8.3 + 2.7 * calm(y, tall * .46)).toFixed(2) + 'px "Segoe UI",sans-serif'; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
     ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); });
     g.restore();
@@ -764,13 +787,13 @@
     let fx = sx ? 1 + dx / ex : 1, fy = sy ? 1 + dy / ey : 1;
     if (e.shiftKey && sx && sy) fx = fy = 1 + (dx * ex + dy * ey) / (ex * ex + ey * ey);
     const snap = (f, len) => near(f, -1, Math.min(14 / Math.abs(len), .35)) ? -1 : f; // catches at the exact mirror image
-    if (sx) { fx = snap(fx, ex); if (Math.abs(fx) < Math.min(9 / Math.abs(ex), .15)) fx = 0; } // and where the two sides meet: everything on one frame
+    if (sx) { fx = snap(fx, ex); if (Math.abs(fx) < Math.min(12 / Math.abs(ex), .25)) fx = 0; } // and where the two sides meet: everything on one frame
     if (sy) fy = snap(fy, ey);
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
         const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start); d.flipX = fx < 0; d.flipY = r.sy < 0;
     preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; // where the side being pulled is now
     const row = (name, f) => [name, plain(Math.round(f * 100)) + '%', f === -1 ? 'flipped' : ''];
-    d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']);
+    d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']); if (r.merged) d.tip.push(['Merges away', String(r.merged)]);
   }
   // The in and out points: small flags at the outer edge of both rulers. Dragging one moves it in After Effects too, on letting go, as one undo step.
   const workNow = () => drag && drag.type === 'work' ? drag.now : S.work;
@@ -837,6 +860,7 @@
     refresh();
   });
   function scrub(x) {
+    stopPlay();
     let t = Math.round((T(x) + S.start) / S.fd) * S.fd - S.start, d = 7;
     shown.forEach(c => c.prop.keys.forEach(k => { const q = Math.abs(X(k.t) - x); if (q < d) { d = q; t = k.t; } }));
     sendTime(C.clamp(t, 0, S.dur - S.fd));
@@ -1050,7 +1074,7 @@
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }); }
-    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
+    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (playing) return stopPlay(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
   window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
@@ -1535,7 +1559,7 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('play').classList.toggle('on', !!playing); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') frameAll(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
