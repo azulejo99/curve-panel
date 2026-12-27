@@ -531,6 +531,10 @@
     }, true);
     return { keys, sx: real, sy, clipped };
   }
+  function flipTimeAround(sel, last, fd, start) { // backwards as well, but out to the other side of the first or the last selected keyframe, which stays where it is
+    const ts = []; sel.forEach((ks, c) => ks.forEach(k => ts.push(c.prop.keys[k].t))); const a = Math.min(...ts), b = Math.max(...ts);
+    return b - a < 1e-6 ? null : scaleKeys(sel, -1, 1, last ? b : a, null, fd, start).keys;
+  }
   function flipValues(sel, pivot) { // turns the selected keyframes upside down around their middle, lowest or highest value
     let clipped = false; sel = new Map([...sel].filter(([c]) => c.kind === 'n')); if (!sel.size) return null;
     const res = edit(sel, out => sel.forEach((ks, c) => c.dims.forEach(d => {
@@ -735,6 +739,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipTimeAround, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -120,7 +120,7 @@
   const curveOf = id => curves.find(c => c.id === id) || [...kept.values()].reduce((a, L) => a || L.curves.find(c => c.id === id), null) || undefined;
   async function learnValues(now, again) { // now: layers just changed from here, read at once; again: a routine check of the ones read longest ago
     if (!S || !S.comp || (fetching && !now)) return;
-    const mine = new Set(ids()), finding = C.hasTerms(filter), shutNow = finding ? shut : closed;
+    const mine = new Set(S.data.map(L => L.id)), finding = C.hasTerms(filter), shutNow = finding ? shut : closed;
     const need = now || S.layers.map(L => L.id).filter(id => !mine.has(id) && (finding || seen.has(id)) && called[id] && !shutNow.has(id) && (again || !kept.has(id) || kept.get(id).rev !== S.rev)).sort((a, b) => again ? (kept.has(a) ? kept.get(a).at : 0) - (kept.has(b) ? kept.get(b).at : 0) : 0).slice(0, again ? 3 : 5);
     if (!need.length) return; fetching = true;
     try {
@@ -131,22 +131,55 @@
     } catch (e) { Boot.note('VALUES ' + e.message); } finally { fetching = false; }
   }
   let filter = ''; // only parameters with a matching name are listed and drawn; never saved, so nothing stays hidden by surprise
+  /* Pins: a pinned layer ('L' and its number) or parameter (the id of its curve) always stays in the graph, and what is selected in After Effects comes on top.
+     Each composition has its own, remembered with the project. lock: the "Pinned only" button, which leaves out everything else; with nothing pinned yet it takes what is
+     in the graph at that moment, until it is switched off again (lent). */
+  let pins = new Set(), pinsOf = null, lent = false;
+  const isPinned = c => pins.has('L' + c.layer) || pins.has(c.id), layerOf = pin => pin[0] === 'L' ? +pin.slice(1) : +pin.split(':')[0], pinned = () => [...new Set([...pins].map(layerOf))];
+  const asked = list => ({ ids: list, also: pinned() });
+  function pinsFor(d) { // true when another composition brings other pins
+    const [proj, comp] = pinsOf || [null, null]; if (d.proj === proj && d.comp === comp) return false; pinsOf = [d.proj, d.comp];
+    if (d.comp === comp && !proj) { savePins(); return false; } // the project got its name just now
+    let all = {}; try { all = JSON.parse(localStorage.pins || '{}'); } catch (e) { /* start again */ }
+    const was = pinned().join(); pins = new Set(d.proj ? all[d.proj + '|' + d.comp] || [] : loose.get(d.comp) || []); lent = false; return pinned().join() !== was;
+  }
+  const loose = new Map(); // for projects that have not been saved yet
+  function savePins() {
+    if (!pinsOf || lent) return; const [proj, comp] = pinsOf; if (!proj) return void loose.set(comp, [...pins]);
+    let all = {}; try { all = JSON.parse(localStorage.pins || '{}'); } catch (e) { /* start again */ }
+    const key = proj + '|' + comp; delete all[key]; if (pins.size) all[key] = [...pins]; const keys = Object.keys(all); keys.slice(0, Math.max(0, keys.length - 200)).forEach(k => { delete all[k]; }); localStorage.pins = JSON.stringify(all);
+  }
+  async function togglePin(key) { // a pin on one of several chosen layers or parameters counts for all of them
+    if (!S || !S.comp || busy || settling || drag) return; lent = false;
+    if (key[0] === 'L') {
+      const id = +key.slice(1), on = !pins.has(key), list = ids().includes(id) && !lock ? ids() : [id]; list.forEach(x => { [...pins].forEach(q => { if (layerOf(q) === x) pins.delete(q); }); if (on) pins.add('L' + x); });
+    } else {
+      const c = curveOf(key); if (!c) return; const on = !isPinned(c), list = focus.has(key) ? [...focus].map(curveOf).filter(Boolean) : [c];
+      list.forEach(x => {
+        const whole = 'L' + x.layer; if (on) { if (!pins.has(whole)) pins.add(x.id); return; }
+        if (pins.delete(whole)) (kept.get(x.layer) || { curves: [] }).curves.forEach(o => pins.add(o.id)); // all but this one
+        pins.delete(x.id);
+      });
+    }
+    if (lock && !pins.size) { lock = false; toggles(); } savePins(); await read(ids());
+  }
   function applyFocus() {
-    const fits = curves.filter(c => C.nameMatches(c.name, filter)); focus = new Set(fits.map(c => c.id).filter(id => focus.has(id)));
-    shown = focus.size ? fits.filter(c => focus.has(c.id)) : fits;
+    const fits = curves.filter(c => C.nameMatches(c.name, filter)), live = new Set(ids()); focus = new Set(fits.filter(c => focus.has(c.id) && (!lock || isPinned(c))).map(c => c.id));
+    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : isPinned(c) || (live.has(c.layer) && chosen(c)));
     // Never keep keyframes selected on curves that are out of sight
     const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
   }
-  const ids = () => S && S.data ? S.data.map(d => d.id) : [];
+  const ids = () => S && S.data ? S.live || S.data.map(d => d.id) : []; // the layers that are selected; S.data also holds the pinned ones
   let reading = false, wanted = null;
   let lastData = '', readMs = 0;
   async function read(list, quiet) { // list null: follow After Effects' selection. quiet: a routine check, redraw only if something changed
     if (reading) { if (!quiet) wanted = { list }; return; }
     reading = true; wanted = null; const began = performance.now(); // anything still waiting is older than this read
     try {
-      const d = await Host.call('read', { ids: list }); readMs = performance.now() - began;
+      const d = await Host.call('read', asked(list)); readMs = performance.now() - began;
       if (!drag && !busy) {
-        const data = JSON.stringify([d.comp, d.sel, d.layers, d.data]);
+        if (d.comp && pinsFor(d) && pins.size) wanted = wanted || { list }; // its pinned layers have to be read too
+        const data = JSON.stringify([d.comp, d.sel, d.live, d.layers, d.data]);
         if (quiet && data === lastData) { S.t = d.t; S.rev = d.rev; dirty = true; }
         else { lastData = data; known = animation(d); preview = null; accept(d); }
       } else wanted = wanted || { list };
@@ -188,7 +221,11 @@
     if (again) { again = false; if (!count() && (!focus.size || theirs === [...focus].join()) && (p.props || []).some(x => x[3].length)) { timeline = ''; acted = acts; } }
     const now = JSON.stringify(p.props || []); if (now === timeline && acts === acted) return;
     if (acts === acted && !lock && String(p.sel) !== String(S.sel)) return; // the layers are read first
-    const own = acts !== acted, same = now === timeline; timeline = now; acted = acts; if (own || same || lock) return;
+    const own = acts !== acted, same = now === timeline; timeline = now; acted = acts; if (own || same) return;
+    if (lock) { // what is in the graph stays, but keyframes chosen there can be chosen here too
+      const got = new Map(); p.props.forEach(([layer, path, , keys]) => shown.forEach(c => { const some = c.uid === layer + ':' + path ? keys.map(k => allKeys(c.id)[k - 1]).filter(t => t !== undefined) : []; if (some.length) got.set(c.id, some); }));
+      if (got.size) { picked = got; byList = false; fresh = true; refresh(); } return;
+    }
     const leaves = p.props.filter(x => x[2]), hits = new Map();
     leaves.forEach(([layer, path, , keys]) => curves.forEach(c => { if (c.uid === layer + ':' + path) hits.set(c.id, keys); }));
     if (!hits.size) p.props.filter(x => !x[2]).forEach(([layer, path]) => curves.forEach(c => { if (c.uid.startsWith(layer + ':' + path + '.')) hits.set(c.id, []); })); // a whole group, such as Transform
@@ -212,7 +249,7 @@
     try {
       const acts = Host.acts(), p = await Host.call('poll'); polls++;
       if (drag || busy || settling || reading) return;
-      if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; toggles(); await read(null); } return; }
+      if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; if (lent) { pins = new Set(); lent = false; } toggles(); await read(null); } return; }
       if (!p.comp) return;
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? polls % 6 === 0 : p.rev !== S.rev;
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
@@ -232,7 +269,7 @@
   function look() {
     const mine = arriving = (async () => { while (polling || reading) await pause(10); await tick(); })().finally(() => { if (arriving === mine) arriving = null; });
   }
-  function ready(fn) { if (!arriving && again && !lock) look(); return arriving ? arriving.then(fn) : fn(); }
+  function ready(fn) { if (!arriving && again) look(); return arriving ? arriving.then(fn) : fn(); }
   window.addEventListener('blur', () => { away = true; });
   window.addEventListener('focus', arrive);
   document.documentElement.addEventListener('mouseenter', e => {
@@ -252,7 +289,7 @@
       try {
         if (!S || !S.comp) return;
         let now = null;
-        if (!button) { await pause(120); while (reading) await pause(15); now = await Host.call('read', { ids: ids() }); }
+        if (!button) { await pause(120); while (reading) await pause(15); now = await Host.call('read', asked(ids())); }
         if (now && animation(now) !== before) Boot.note(name + ' done by After Effects, now at ' + now.rev);
         else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
         wanted = null; const was = ranges(), sig = viewSig, had = count(); await read(lock ? ids() : null); if (had && S.comp) retrace();
@@ -292,9 +329,9 @@
   }
   // Time runs from the in to the out point; the height fits what the selected curves do in between
   function workTime() { const [a, b] = S.work, e = (b - a) * .08; return { t0: a - e, t1: b + e }; }
-  function fitWork() {
+  function fitWork(all) { // all: everything in the graph, not just the curves with selected keyframes
     if (!S || !S.comp) return;
-    const [a, b] = S.work, m = opt.margin / 100, list = count() ? [...selection().keys()] : shown; let lo = Infinity, hi = -Infinity;
+    const [a, b] = S.work, m = opt.margin / 100, list = !all && count() ? [...selection().keys()] : shown; let lo = Infinity, hi = -Infinity;
     list.forEach(c => { const r = range(c), keys = c.prop.keys, see = t => { const y = (C.valueAt(c, keys, t) - r.a) * r.m; lo = Math.min(lo, y); hi = Math.max(hi, y); }; if (!keys.length) return; for (let i = 0; i <= 200; i++) see(a + (b - a) * i / 200); keys.forEach(k => { if (k.t >= a && k.t <= b) see(k.t); }); });
     if (opt.stacked) { const l = list.filter(c => c.prop.keys.length).map(laneOf); if (l.length) { lo = Math.min(...l); hi = Math.max(...l) + 100; } } else if (opt.relative) { lo = 0; hi = 100; } // every curve fills this, whatever part of it lies between in and out
     if (lo === Infinity) { lo = V.v0; hi = V.v1; } else {
@@ -307,7 +344,7 @@
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
   function frameAll() { ownView = false; glideTo(() => fit(false, true), null, QUICK); }
   $('zoomAll').onclick = () => { frameAll(); cv.focus(); };
-  $('zoomWork').onclick = () => { glideTo(fitWork, null, QUICK); cv.focus(); };
+  $('zoomWork').onclick = () => { glideTo(() => fitWork(), null, QUICK); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
     fx = C.clamp((V.t1 - V.t0) * fx, .01, 1e5) / (V.t1 - V.t0); fy = C.clamp((V.v1 - V.v0) * fy, 1e-5, 1e8) / (V.v1 - V.v0);
@@ -548,8 +585,13 @@
     const f = opt.instant ? 1 : Math.min(1, (performance.now() - since) / 140), e = 1 - (1 - f) * (1 - f);
     g.beginPath(); g.arc(x, y, 26 - 13 * e, 0, 7); g.globalAlpha = (.3 + .7 * e) * strength; g.strokeStyle = '#111'; g.lineWidth = 2.5; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; if (f < 1) dirty = true;
   }
-  // Dragged keyframes that come to the same time as a keyframe of another parameter: a line through both and a ring around the other one. Only the Snap button makes them catch.
+  // Dragged keyframes that come to the same time as a keyframe of another parameter: a line through both and a ring around the other one. Nothing snaps.
   // After a fast drag past one, or on moving on, it fades quickly.
+  let lastFlat = null, flatAt = 0;
+  function levelNow() { // the height the magnet holds the grabbed keyframe at, if it really got there
+    const d = drag; if (!d || d.type !== 'key' || !preview || d.level === null || d.level === undefined) return null; const c = d.h.curve, keys = keysOf(c), t = c.prop.keys[d.h.k].t + (d.dT || 0), i = keys.findIndex(k => Math.abs(k.t - t) < 1e-4);
+    return i >= 0 && Math.abs(scaleOf(c).y(C.view(c, keys).val(i)) - d.level) < .6 ? d.level : null;
+  }
   let met = new Map(), metFrom = null; const FLASH = 350;
   function meets(sel) {
     const now = performance.now();
@@ -563,11 +605,14 @@
     } else { metFrom = null; met.forEach(m => { m.on = false; }); }
     const lines = new Map(), rings = [];
     met.forEach((m, id) => {
-      const c = curves.find(x => x.id === m.c), left = m.on ? 1 : opt.instant ? 0 : 1 - (now - m.at) / FLASH; if (left <= 0 || !c || !c.prop.keys[m.k]) return met.delete(id);
-      const x = X(c.prop.keys[m.k].t); lines.set(x, Math.max(left, lines.get(x) || 0)); if (shown.includes(c)) rings.push([x, scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)), m.since, .5 * left]); if (!m.on) dirty = true;
+      const c = shown.find(x => x.id === m.c), left = m.on ? 1 : opt.instant ? 0 : 1 - (now - m.at) / FLASH; if (left <= 0 || !c || !c.prop.keys[m.k]) return met.delete(id);
+      const x = X(c.prop.keys[m.k].t); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)), m.since, .5 * left]); if (!m.on) dirty = true;
     });
+    const flat = levelNow(); if (flat !== lastFlat) { lastFlat = flat; flatAt = now; }
+    if (flat !== null) { const y = Math.round(flat) + .5; g.globalAlpha = .6; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(AXIS, y); g.lineTo(W, y); g.stroke(); g.globalAlpha = 1; levels(drag).forEach(([c, i, y2]) => { if (Math.abs(y2 - flat) < .6) rings.push([X(c.prop.keys[i].t), y2, flatAt, .5]); }); }
+    if (opt.instant) cv.dataset.flat = flat === null ? '' : flat;
     lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .3 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
-    rings.forEach(r => ring(...r)); if (opt.instant) { cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); cv.dataset.met2 = lines.size; } // read by the tests
+    rings.forEach(r => ring(...r)); if (opt.instant) cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); // read by the tests
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
     const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
@@ -684,19 +729,17 @@
     const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
     preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, opt.same); d.tip = handleTip(d);
   }
-  // Snap: close to the time of a keyframe of another parameter, what is dragged lands exactly on it. The grabbed keyframe goes first.
-  // Always clearly further than the half frame a keyframe jumps by itself, but the frame next to it stays within reach.
-  const snapReach = () => Math.max(14 * (T(1) - T(0)), .9 * S.fd);
-  // The keyframes that stay where they are, as [parameter, time, curve, number]. With Snap on also those of parameters that are not shown at the moment.
+  // The shown keyframes that stay where they are during a drag, as [parameter, time, curve, number]
   function stays(sel) {
-    const going = new Map(), out = [], done = new Set(); sel.forEach((ks, c) => going.set(c.uid, new Set([...(going.get(c.uid) || []), ...ks])));
-    (opt.snap ? shown.concat(curves.filter(c => !shown.includes(c))) : shown).forEach(c => { if (done.has(c.id)) return; done.add(c.id); const g = going.get(c.uid); c.prop.keys.forEach((k, i) => { if (!g || !g.has(i)) out.push([c.uid, k.t, c, i]); }); });
+    const going = new Map(), out = []; sel.forEach((ks, c) => going.set(c.uid, new Set([...(going.get(c.uid) || []), ...ks])));
+    shown.forEach(c => { const g = going.get(c.uid); c.prop.keys.forEach((k, i) => { if (!g || !g.has(i)) out.push([c.uid, k.t, c, i]); }); });
     return out;
   }
-  function snapped(d, dT, free) {
-    const to = stays(d.sel), reach = snapReach();
-    const closest = from => { let best = null; from.forEach(([u, t]) => to.forEach(([v, x]) => { const by = x - t; if (u !== v && Math.abs(by - free) <= reach && (best === null || Math.abs(by - free) < Math.abs(best - free))) best = by; })); return best; };
-    const by = closest([[d.h.curve.uid, d.h.curve.prop.keys[d.h.k].t]]), other = by === null ? closest([...d.sel].flatMap(([c, ks]) => ks.map(k => [c.uid, c.prop.keys[k].t]))) : by; return other === null ? dT : other;
+  // Snap: close to the height of another keyframe, the grabbed one lands exactly on it. Up and down only; the time stays free.
+  const NEAR = 10, heightOf = (c, i) => scaleOf(c).y(C.view(c, c.prop.keys).val(i)), levels = d => stays(d.sel).filter(([, , c]) => c.kind === 'n' && (!opt.stacked || c === d.h.curve)).map(([, , c, i]) => [c, i, heightOf(c, i)]);
+  function snapped(d, dy) {
+    const from = heightOf(d.h.curve, d.h.k); let best = null; levels(d).forEach(([, , y]) => { const by = y - from; if (Math.abs(by - dy) <= NEAR && (best === null || Math.abs(by - dy) < Math.abs(best - dy))) best = by; });
+    d.level = best === null ? null : from + best; return best === null ? dy : best;
   }
   function dragKey(d, p, e) {
     p = hold(d, p);
@@ -707,7 +750,8 @@
       Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
       if (!opt.side) $('side').click();
     }
-    const t = d.h.curve.prop.keys[d.h.k].t; let dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0; if (opt.snap && dx && !e.altKey) dT = snapped(d, dT, T(dx) - T(0));
+    d.level = null; if (opt.snap && dy && !e.altKey && d.h.curve.kind === 'n') dy = snapped(d, dy);
+    const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
     d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
     if (e.altKey) {
       if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
@@ -856,6 +900,7 @@
     if (typing()) return;
     const k = e.keyCode;
     if (e.altKey && !e.ctrlKey && (k === 69 || k === 83)) { e.preventDefault(); if (!e.repeat) ready(() => shape(k === 69 ? 'smooth' : 'flow')); return; } // as in Cinema 4D
+    if (e.altKey && !e.ctrlKey && k === 72) { e.preventDefault(); if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); return; }
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 65) { e.preventDefault(); return selectAll(); }
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return ready(copy); }
@@ -865,10 +910,10 @@
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) frameAll(); else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }); }
-    else if (k === 27) { if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
+    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
   // Windows plays an alert for every Alt+letter that comes back to it, and the browser gives them all back, even when a page has used them. The only exception
-  // is a letter that is some element's access key. That is all the two empty elements with accesskey e and s in index.html are for; the work is done above.
+  // is a letter that is some element's access key. That is all the three empty elements with accesskey e, s and h in index.html are for; the work is done above.
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
   window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
   window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });
@@ -879,7 +924,7 @@
   function shape(type) {
     if (busy || settling || drag) return;
     let sel = selection();
-    if (!sel.size && focus.size) sel = new Map(shown.map(c => [c, c.prop.keys.map((_, i) => i)]));
+    if (!sel.size && focus.size) sel = new Map(shown.filter(c => focus.has(c.id)).map(c => [c, c.prop.keys.map((_, i) => i)]));
     if (!sel.size) return Boot.say('Select some keyframes, or click a property on the left.');
     const r = C.setType(sel, type); if (!r.size) return Boot.say('Text keyframes always hold in After Effects, so they cannot be eased.');
     write(r, { linear: 'Linear', smooth: 'Smooth', flow: 'Continuous smooth', step: 'Step' }[type], null);
@@ -917,15 +962,28 @@
   function flip(time) {
     if (busy || settling || drag) return;
     const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to flip first.');
-    const r = time ? C.flipTime(sel) : C.flipValues(sel, $('pivot').value);
+    const way = time ? opt.pivotT : opt.pivot, r = !time ? C.flipValues(sel, way) : way === 'mid' ? C.flipTime(sel) : C.flipTimeAround(sel, way === 'high', S.fd, S.start);
     if (!r) return Boot.say(time ? 'Select at least two keyframes at different times.' : 'Separate X and Y first to flip Position values.');
     if (r.clipped) Boot.say('Some values went past what After Effects allows, so they stop at the limit.');
     let map = null;
-    if (time) { let a = Infinity, b = -Infinity; picked.forEach(l => l.forEach(t => { a = Math.min(a, t); b = Math.max(b, t); })); map = new Map([...picked].map(([id, l]) => [id, l.map(t => a + b - t)])); }
+    if (time && way !== 'mid') map = timesAfter(r); else if (time) { let a = Infinity, b = -Infinity; picked.forEach(l => l.forEach(t => { a = Math.min(a, t); b = Math.max(b, t); })); map = new Map([...picked].map(([id, l]) => [id, l.map(t => a + b - t)])); }
     write(r, time ? 'Flip time' : 'Flip values', map);
   }
-  $('flipT').onclick = () => { cv.focus(); flip(true); }; $('flipV').onclick = () => { cv.focus(); flip(false); };
-  $('pivot').value = opt.pivot || 'mid'; $('pivot').onchange = () => { opt.pivot = $('pivot').value; save(); cv.focus(); };
+  // A click flips the way it was done last. Holding the button (or a right-click) shows what can stay in place; let go on a line, or click it, to flip that way.
+  const WAYS = { flipT: ['pivotT', [['mid', 'Around middle'], ['low', 'Around first'], ['high', 'Around last']]], flipV: ['pivot', [['mid', 'Around middle'], ['low', 'Around lowest'], ['high', 'Around highest']]] };
+  Object.keys(WAYS).forEach(id => {
+    const b = $(id), [name, ways] = WAYS[id], tip = b.title; let timer = 0, held = false; const label = () => { b.title = tip + '. Now: ' + ways.find(w => w[0] === opt[name])[1].toLowerCase() + '. Hold for more.'; };
+    if (!ways.some(w => w[0] === opt[name])) opt[name] = 'mid'; label();
+    const open = () => {
+      held = true; closeMenu(); const m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'), r = b.getBoundingClientRect(); h.textContent = id === 'flipT' ? 'Flip time' : 'Flip values'; m.textContent = '';
+      ways.forEach(([way, text]) => { const o = document.createElement('button'); o.textContent = text; o.dataset.way = way; if (opt[name] === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); opt[name] = way; save(); label(); flip(id === 'flipT'); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
+      m.append(h, col); m.hidden = false; m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = r.bottom + 3 + 'px';
+    };
+    b.addEventListener('mousedown', e => { if (e.button) return; held = false; clearTimeout(timer); timer = setTimeout(open, 300); });
+    window.addEventListener('mouseup', () => clearTimeout(timer)); b.addEventListener('mouseleave', () => clearTimeout(timer));
+    b.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(timer); open(); });
+    b.onclick = () => { if (held) { held = false; return; } cv.focus(); flip(id === 'flipT'); };
+  });
   $('copy').onclick = () => { copy(); cv.focus(); }; $('pasteV').onclick = () => { cv.focus(); pasteValues(); }; $('pasteE').onclick = () => { cv.focus(); pasteEasing(); };
   /* What a number box acts on. On the right: every selected keyframe. In the list: the selected keyframes of that parameter,
      or with none selected the value at the playhead, which gets a keyframe if there is none yet. */
@@ -1080,29 +1138,33 @@
   const shut = new Set(); // the same while filtering; every new filter starts with all of them open
   const seen = new Set(); // layers that have been selected; they stay open in the list afterwards, until their arrow is clicked
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
+  const PIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2h5M6.5 2v4.5L4 9.5h8L9.5 6.5V2M8 9.5V14"/></svg>';
+  function pinSign(key, on, some) { const b = document.createElement('b'); b.className = 'pin' + (on ? ' on' : some ? ' some' : ''); b.dataset.pin = key; b.innerHTML = PIN; b.title = on ? 'Pinned: always in the graph. Click to let go.' : 'Pin: keep this in the graph, whatever is selected in After Effects'; return b; }
   function layersUI() {
     const live = document.activeElement && document.activeElement.curve ? document.activeElement : null, caret = live && [live.selectionStart, live.selectionEnd]; moving = true;
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
     if (S && S.comp) {
-      const on = new Set(ids()), finding = C.hasTerms(filter);
+      const on = new Set(ids()), finding = C.hasTerms(filter), pinnedNow = new Set(pinned());
       S.layers.forEach(L => {
-        if (opt.animated && !on.has(L.id) && hasKeys[L.id] === false) return;
+        const held = pinnedNow.has(L.id); if (lock ? !held : opt.animated && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = on.has(L.id) && S.data.find(x => x.id === L.id), found = !mine && (finding || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s); f.appendChild(r);
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); f.appendChild(r);
         if (!open) return;
         const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
+        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
           const times = {}; let place = 0; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1, i = n.fixed ? 0 : place++; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
+            const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1], here = c && isPinned(c) && curves.find(x => x.id === c.id); if (here) return own(here);
             const q = line(n.name, ' far', rowColour(L, n, nth, i)); q.dataset.name = n.name; q.dataset.nth = nth;
-            const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1]; if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); }
+            if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, false)); }
           });
         }
         mine.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p);
-          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter)) { const q = line(c.name, focus.has(c.id) ? ' on' : focus.size ? ' off' : '', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); } }); else if (C.nameMatches(p.label, filter)) fixed(p.label);
+          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter) && (!lock || isPinned(c))) own(c); }); else if (!lock && C.nameMatches(p.label, filter)) fixed(p.label);
         });
       });
     }
@@ -1149,16 +1211,16 @@
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
   function choose(ids2, then) {
-    if (lock && String(ids2.slice().sort()) !== String(ids().sort())) { // locked: these layers stay, whatever is clicked; an empty spot only lets go of parameters and keyframes
-      if (ids2.length) Boot.say('Locked to these layers. Click Lock again to see others.'); else { focus = new Set(); accept(S); }
-      return Promise.resolve();
+    if (lock) { // only the pinned ones are listed: a click on a layer shows that one alone, the empty part shows all of them again
+      if (then) aim = then; else { focus = new Set(); if (ids2.length < pinned().length) curves.forEach(c => { if (ids2.includes(c.layer) && isPinned(c)) focus.add(c.id); }); }
+      accept(S); return Promise.resolve();
     }
-    focus = new Set(); aim = then || null; return (lock ? Promise.resolve() : Host.call('select', { ids: ids2 })).then(() => read(ids2)).catch(e => Boot.say(e.message, true));
+    focus = new Set(); aim = then || null; return Host.call('select', { ids: ids2 }).then(() => read(ids2)).catch(e => Boot.say(e.message, true));
   }
   // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
   let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
   function selectAll() {
-    if (busy || settling || drag || reading || !S || !S.comp) return;
+    if (busy || settling || drag || !S || !S.comp) return; // a routine check running right now is no reason to ignore it
     if (overList) { const all = [...list.querySelectorAll('.ly')].map(r => +r.dataset.id); return all.length && choose(all); }
     picked = new Map(shown.filter(c => c.prop.keys.length).map(c => [c.id, allKeys(c.id)])); byList = true; refresh();
   }
@@ -1166,7 +1228,7 @@
   list.addEventListener('mousedown', e => {
     if (e.button || busy || settling || drag || !S || !S.comp || e.clientX > list.getBoundingClientRect().left + list.clientWidth) return;
     if (e.target.tagName === 'INPUT') return;
-    e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr');
+    e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr'), pin = e.target.closest('.pin'); if (pin) return void togglePin(pin.dataset.pin);
     if (r && e.target.className === 'tw' && e.target.textContent) {
       const id = +r.dataset.id; if (C.hasTerms(filter)) { shut.has(id) ? shut.delete(id) : shut.add(id); return layersUI(); }
       if (seen.has(id) && called[id] && !closed.has(id) && !ids().includes(id)) { closed.add(id); return layersUI(); } // closing never changes the selection
@@ -1184,8 +1246,8 @@
   // Select the parameters behind these rows; their layers are selected first where needed
   function reach(rows, add) {
     const mine = rows.filter(x => x.dataset.curve).map(x => x.dataset.curve), whole = rows.filter(x => x.dataset.id).map(x => +x.dataset.id), far = rows.filter(x => x.dataset.name).map(x => [+x.dataset.layer, x.dataset.name, +x.dataset.nth]);
-    const got = [...new Set(rows.map(x => +(x.dataset.layer || x.dataset.id)))], want = { rows: add ? [...focus, ...mine] : mine, whole, far };
-    anchor = got[0]; if (got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
+    const must = new Set(whole.concat(far.map(x => x[0]))), got = [...new Set(rows.map(x => +(x.dataset.layer || x.dataset.id)))].filter(id => must.has(id) || ids().includes(id)), want = { rows: add ? [...focus, ...mine] : mine, whole, far };
+    anchor = got[0]; if (lock || got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
     return choose(add ? [...new Set(ids().concat(got))] : got, want);
   }
   function band(d) {
@@ -1219,7 +1281,7 @@
       if (!add) { focus = new Set(); picked = new Map(); }
       d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
     }
-    if (!r) { if (!add && ids().length) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
+    if (!r) { if (!add && (ids().length || lock)) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
     if (r.dataset.name) return reach([r], add);
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
       const id = r.dataset.curve, off = focus.has(id) && (add || focus.size === 1);
@@ -1265,7 +1327,11 @@
   ['absolute', 'relative', 'positive', 'stacked'].forEach(id => { $(id).onclick = () => {
     const to = viewNow() === id ? 'absolute' : id; opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fit(false); size(); cv.focus();
   }; });
-  $('lock').onclick = () => { lock = !lock; toggles(); if (!lock) read(null); cv.focus(); };
+  $('lock').onclick = () => {
+    cv.focus(); if (!S || !S.comp) return;
+    if (!lock && !pins.size) { pins = new Set(focus.size ? focus : ids().map(id => 'L' + id)); if (!pins.size) return Boot.say('Select a layer first, or pin something with the pin on the right of its name.'); lent = true; }
+    lock = !lock; if (!lock && lent) { pins = new Set(); lent = false; } focus = new Set(); toggles(); if (lock) accept(S); else read(null);
+  };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
@@ -1275,7 +1341,7 @@
   function size() { W = Math.max(AXIS + 1, $('graph').clientWidth - AXIS); H = Math.max(RULER + 1, $('graph').clientHeight - BASE); dirty = true; }
   addEventListener('resize', size);
   function refresh() {
-    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
+    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length && !shown.length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
     fieldsUI(); dirty = true;
   }
 

@@ -297,17 +297,19 @@ $.global.CurvePanel = (function () {
         if (!c) { return { comp: 0 }; }
         return { comp: c.id, t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c), props: chosen(c) };
     }
-    // req.ids: layers to read; null means whatever is selected in After Effects
+    // req.ids: layers to read; null means whatever is selected in After Effects. req.also: pinned layers, read as well. out.live: the first ones only
     function read(req) {
-        var c = getComp(), i, L, ids, out, props;
+        var c = getComp(), i, L, ids, out, props, live, proj;
         if (!c) { return { comp: 0 }; }
-        ids = req.ids || selectedIds(c);
-        out = { comp: c.id, name: c.name, fd: c.frameDuration, dur: c.duration, start: c.displayStartTime,
+        ids = (req.ids || selectedIds(c)).slice(0); live = ids.length;
+        for (i = 0; req.also && i < req.also.length; i++) { if (!has(ids, req.also[i])) { ids.push(req.also[i]); } }
+        try { proj = app.project.file ? String(app.project.file.fsName) : ""; } catch (e0) { proj = ""; }
+        out = { live: [], proj: proj, comp: c.id, name: c.name, fd: c.frameDuration, dur: c.duration, start: c.displayStartTime,
                 t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c), layers: [], data: [] };
         for (i = 1; i <= c.numLayers; i++) { L = c.layer(i); out.layers.push({ id: L.id, i: i, name: L.name, locked: L.locked }); }
         for (i = 0; i < ids.length; i++) {
             L = layerById(c, ids[i]);
-            if (L) { props = []; walk(L, [], L, props, false); out.data.push({ id: ids[i], props: props }); }
+            if (L) { props = []; walk(L, [], L, props, false); out.data.push({ id: ids[i], props: props }); if (i < live) { out.live.push(ids[i]); } }
         }
         return out;
     }
