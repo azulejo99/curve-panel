@@ -300,3 +300,22 @@ test('filter finds parameters by word, in any order, with commas for more', () =
   A.deepEqual(m('', ...all), all); A.deepEqual(m(' , ', ...all), all); A.deepEqual(m('x', ...all), ['X Position', 'X Rotation']); A.deepEqual(m('pos x', ...all), ['X Position']); A.deepEqual(m('ROT', ...all), ['Rotation', 'X Rotation']);
   A.deepEqual(m('scale, mask', ...all), ['Scale', 'Mask 1 > Mask Path']); A.deepEqual(m('zzz', ...all), []); A.deepEqual(m('posição', 'Posição X', 'Escala'), ['Posição X']);
 });
+test('presets: easing goes onto any size and length, and comes back the same', () => {
+  const c = mk([key(0, 0, 10, 20, 70), key(1, 1, 90, -5, 55)]), P = C.presetFrom(new Map([[c, [0, 1]]])), d = mk([key(0, 2, 50), key(1, 6, -150), key(2, 8, 30)]);
+  A.ok(C.goodPreset({ name: 'a', keys: P.keys })); A.ok(!C.goodPreset({ name: 'a', keys: [{}] })); A.ok(!C.goodPreset(null));
+  const r = C.applyPreset(P, new Map([[d, [0, 1, 2]]]), .04, 0), k = r.keys.get(d.uid); A.equal(r.done, 2); A.equal(k.length, 3);
+  for (let u = 0; u <= 1; u += .1) { const f = (C.valueAt(c, c.prop.keys, u) - 10) / 80; near(C.valueAt(d, k, 2 + 4 * u), 50 - 200 * f, 1e-4); near(C.valueAt(d, k, 6 + 2 * u), -150 + 180 * f, 1e-4); }
+  A.equal(C.presetFrom(new Map([[c, [0]]])), null); A.ok(C.presetFrom(new Map([[d, [0, 2]]])).gap); A.ok(C.presetFrom(new Map([[mk([key(0, 0, 5), key(1, 1, 5)]), [0, 1]]])).flat);
+});
+test('presets with keyframes in between: added, replaced, blocked, too short, limits, one direction of several', () => {
+  const src = mk([key(0, 0, 0), key(1, .4, 110, 0, 60), key(2, 1, 100, 0, 20)]), P = C.presetFrom(new Map([[src, [0, 1, 2]]])), d = mk([key(0, 1, 0), key(1, 3, -50)]);
+  const r = C.applyPreset(P, new Map([[d, [0, 1]]]), .04, 0), k = r.keys.get(d.uid); A.equal(k.length, 3); near(k[1].t, 1.8); near(k[1].v[0], -55); for (let u = 0; u <= 1; u += .1) near(C.valueAt(d, k, 1 + 2 * u), -.5 * C.valueAt(src, src.prop.keys, u), 1e-4); A.deepEqual(r.picked.get(d.id).length, 3);
+  const op = C.makeOp(1, d.prop, k); A.equal(op.add.length, 1); A.equal(op.del.length, 0);
+  // trying it on what is already there replaces the ones in between
+  const e = mk(k.map((x, o) => ({ o, t: x.t, v: x.v, it: x.it, ot: x.ot, ei: x.ei, eo: x.eo }))), again = C.applyPreset(P, new Map([[e, [0, 1, 2]]]), .04, 0).keys.get(e.uid); A.equal(again.length, 3); for (let t = 1; t <= 3; t += .1) near(C.valueAt(e, again, t), C.valueAt(e, e.prop.keys, t), 1e-4); A.equal(C.makeOp(1, e.prop, again).del.length, 1);
+  A.equal(C.applyPreset(P, new Map([[e, [0, 2]]]), .04, 0).blocked, 1); A.equal(C.applyPreset(P, new Map([[mk([key(0, 0, 0), key(1, .04, 9)]), [0, 1]]]), .04, 0).short, 1);
+  const o = mk([key(0, 0, 0), key(1, 1, 100)], { lo: 0, hi: 100 }); A.ok(C.applyPreset(P, new Map([[o, [0, 1]]]), .04, 0).clipped);
+  // Y is not selected: it keeps its curve
+  const kk = (o, t, a, b) => ({ o, t, v: [a, b], it: 'B', ot: 'B', ei: [[0, 40], [0, 70]], eo: [[0, 40], [0, 70]] }), xy = C.buildCurves(99, { path: [1], chain: [['T', 'T'], ['S', 'S']], name: 's', label: 's', kind: 'n', dims: 2, keys: [kk(0, 0, 0, 10), kk(1, 1, 50, 90)] });
+  if (xy.length > 1) { const m = C.applyPreset(P, new Map([[xy[0], [0, 1]]]), .04, 0).keys.get(xy[0].uid); for (let t = 0; t <= 1; t += .1) { near(C.valueAt(xy[1], m, t), C.valueAt(xy[1], xy[1].prop.keys, t), .02); near(C.valueAt(xy[0], m, t), .5 * C.valueAt(src, src.prop.keys, t), 1e-3); } const both = C.applyPreset(P, new Map([[xy[0], [0, 1]], [xy[1], [0, 1]]]), .04, 0).keys.get(xy[0].uid); A.equal(both.length, 3); near(both[1].v[1], 98); }
+});

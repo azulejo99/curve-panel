@@ -19,6 +19,18 @@
     saveDir = path.join(req('os').homedir(), 'CurvePanelBackup');
   }
   window.Boot.dir = dir;
+  // The presets live in a file of their own in the home folder, out of reach of updates. A file that cannot be read is put aside, never written over.
+  const shelf = fs && path.join(req('os').homedir(), 'CurvePanelPresets'), book = shelf && path.join(shelf, 'presets.json');
+  window.Boot.presets = {
+    load() {
+      if (!fs || !fs.existsSync(book)) return null; const text = fs.readFileSync(book, 'utf8');
+      try { const d = JSON.parse(text); if (Array.isArray(d.presets)) return d.presets; } catch (e) { /* below */ }
+      const aside = path.join(shelf, 'presets-damaged-' + Date.now() + '.json'); fs.writeFileSync(aside, text); note('PRESETS damaged, kept as ' + aside); say('The presets file was damaged. A copy of it was kept.', true); return null;
+    },
+    save(list) {
+      if (!fs) return; fs.mkdirSync(shelf, { recursive: true }); const next = book + '.new'; fs.writeFileSync(next, JSON.stringify({ version: 1, presets: list }, null, 1)); fs.renameSync(next, book);
+    }
+  };
   const SAFE = /^(?!.*\.\.)[A-Za-z0-9_\-][A-Za-z0-9_\-./]*$/;
   const hash = buf => crypto.createHash('sha256').update(buf).digest('hex');
   const list = d => fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a.concat(e.isDirectory() ? list(path.join(d, e.name)).map(f => e.name + '/' + f) : [e.name]), []);

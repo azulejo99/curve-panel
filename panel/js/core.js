@@ -463,6 +463,52 @@
       });
     });
   }
+  /* Presets: the shape of a stretch of one curve, free of its size. p and q: where a keyframe lies between the first (0) and the last (1) one, in time and value.
+     m: the slope of a handle, where 1 is a straight line from the first to the last keyframe; i: its length as After Effects counts it. */
+  function presetFrom(sel) {
+    const [c, picks] = [...easable(sel)].filter(([, ks]) => ks.length > 1)[0] || []; if (!c) return null;
+    const ks = picks.slice().sort((a, b) => a - b), w = view(c, c.prop.keys), a = ks[0], b = ks[ks.length - 1], T = w.keys[b].t - w.keys[a].t, V = w.val(b) - w.val(a);
+    if (b - a !== ks.length - 1) return { gap: true }; // something in between is not selected
+    if (isFlat(V)) return { flat: true };
+    const side = (k, s) => { const e = w.ease(k, s), g = w.seg(k, s); return { type: e.type, i: unmark(e.i), m: (e.type === 'L' ? g.dv / g.dt : e.type === 'H' ? 0 : e.s) * T / V }; };
+    return { keys: ks.map(k => ({ p: (w.keys[k].t - w.keys[a].t) / T, q: (w.val(k) - w.val(a)) / V, i: k > a ? side(k, 'i') : null, o: k < b ? side(k, 'o') : null })) };
+  }
+  const goodPreset = x => !!x && typeof x.name === 'string' && Array.isArray(x.keys) && x.keys.length > 1 && x.keys.every((k, n) => k && isFinite(k.p) && isFinite(k.q) && [[k.i, n > 0], [k.o, n < x.keys.length - 1]].every(([e, need]) => !need || (e && 'BLH'.includes(e.type) && isFinite(e.i) && isFinite(e.m))));
+  /* Two keyframes: the easing goes on every pair of neighbours among the selected ones. More than two: the whole shape goes between the first and the last selected
+     keyframe of each curve, with new keyframes in between; selected ones that lie there now make room, so one preset can be tried after another. */
+  function applyPreset(preset, sel, fd, start) {
+    sel = easable(sel); const P = preset.keys, out = new Map(), chosen = new Map(), res = { keys: out, picked: new Map(), clipped: false, timing: 0, blocked: 0, short: 0, done: 0 }, jobs = [], groups = new Map();
+    sel.forEach((ks, c) => { if (!groups.has(c.uid)) groups.set(c.uid, []); groups.get(c.uid).push([c, ks.slice().sort((a, b) => a - b)]); });
+    groups.forEach((list, uid) => {
+      const old = list[0][0].prop.keys, base = list[0][0]; let keys = cloneKeys(old);
+      if (P.length === 2) {
+        out.set(uid, keys);
+        list.forEach(([c, ks]) => { ks.forEach((k, n) => { if (n && ks[n - 1] === k - 1) jobs.push({ c, uid, at: [k - 1, k] }); }); chosen.set(c.id, ks.map(k => old[k].t)); });
+        return;
+      }
+      const all = [...new Set([].concat(...list.map(x => x[1])))].sort((a, b) => a - b), a = all[0], b = all[all.length - 1]; if (a === b) return;
+      if (base.kind !== 'n') { res.timing++; return; }
+      if (b - a !== all.length - 1) { res.blocked++; return; }
+      const t0 = old[a].t, T = old[b].t - t0, ts = P.slice(1, -1).map(k => Math.round((t0 + k.p * T + start) / fd) * fd - start), row = [t0, ...ts, old[b].t];
+      if (row.some((t, n) => n && t - row[n - 1] < fd * .5)) { res.short++; return; }
+      // First out with the old ones in between, then the new ones on the curve that is left, so directions that are not selected keep going smoothly
+      keys = keys.filter((_, n) => n <= a || n >= b);
+      ts.forEach(t => { const made = insertKey(Object.assign({}, base, { prop: Object.assign({}, base.prop, { keys }) }), t).get(uid); keys = made; });
+      out.set(uid, keys); list.forEach(([c]) => { jobs.push({ c, uid, at: P.map((_, n) => a + n), values: true }); chosen.set(c.id, row); });
+    });
+    const straight = c => groups.get(c.uid).length >= (c.prop.keys[0].v || [0]).length || c.dims.length >= (c.prop.keys[0].v || [0]).length; // no other direction shares these keyframes
+    jobs.forEach(({ c, uid, at }) => at.forEach(k => { const key = out.get(uid)[k]; if (!key.dup) storeLook(c, key, key.o); }));
+    jobs.forEach(({ c, uid, at, values }) => {
+      const keys = out.get(uid), w = view(c, keys), a = at[0], b = at[at.length - 1], v0 = w.val(a), V = w.val(b) - v0, T = keys[b].t - keys[a].t; res.done++;
+      if (values) at.slice(1, -1).forEach((k, n) => c.dims.forEach(d => { const v = v0 + P[n + 1].q * V; keys[k].v[d] = limit(c.prop, v); if (Math.abs(keys[k].v[d] - v) > 1e-6) res.clipped = true; }));
+      at.forEach((k, n) => [['i', P[n].i, 'it'], ['o', P[n].o, 'ot']].forEach(([s, e, type]) => {
+        if (!e || (n === 0 && s === 'i') || (n === at.length - 1 && s === 'o')) return;
+        keys[k][type] = e.type === 'H' ? (s === 'o' ? 'H' : 'L') : e.type === 'L' && straight(c) ? 'L' : 'B';
+        if (keys[k][type] === 'B') w.setEase(k, s, e.m * V / T, e.type === 'L' ? 100 / 3 : e.i);
+      }));
+    });
+    res.picked = chosen; return res;
+  }
   // What to create on each layer when no keyframes are selected
   function pasteNew(clip, layers) {
     return layers.map(layer => {
@@ -739,6 +785,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipTimeAround, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipTimeAround, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

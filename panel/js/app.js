@@ -1112,7 +1112,7 @@
     busy = false; wanted = null; await read(ids());
     const away = [...new Set(list.map(c => c.layer))].filter(id => !ids().includes(id)); if (done && away.length) await learnValues(away);
   }
-  function closeMenu() { $('menu').hidden = true; document.querySelectorAll('.pr.menu').forEach(r => r.classList.remove('menu')); }
+  function closeMenu() { $('menu').hidden = true; document.querySelectorAll('.pr.menu,#shelf .menu').forEach(r => r.classList.remove('menu')); }
   $('layers').addEventListener('contextmenu', e => {
     e.preventDefault(); closeMenu(); const row = e.target.closest('.pr'), id = row && (row.dataset.curve || row.dataset.kept), c = id && curveOf(id); if (!c || busy || settling || drag) return;
     const list = focus.has(id) && focus.size > 1 ? curves.filter(x => focus.has(x.id)) : [c], m = $('menu'), h = document.createElement('h4'); h.textContent = list.length > 1 ? list.length + ' parameters' : c.name; m.textContent = ''; m.append(h);
@@ -1319,6 +1319,55 @@
     if (!r.keys.size) return Boot.say('There is no room for a keyframe in between.');
     Boot.say(''); if (r.added) byList = false; write(r.keys, r.added ? 'Add middle keyframe' : 'Fit handles', r.added ? timesAfter(r.keys) : null);
   };
+  // ---------- presets ----------
+  // A click puts the curve on the selected keyframes; a right-click renames, replaces or deletes the preset. The first ones are there to start with and can go as well.
+  const ez = (m, i) => ({ type: 'B', m, i }), two = (o, i) => [{ p: 0, q: 0, i: null, o }, { p: 1, q: 1, i, o: null }], third = 100 / 3;
+  const STARTERS = [{ name: 'Soft', keys: two(ez(0, third), ez(0, third)) }, { name: 'Strong', keys: two(ez(0, 80), ez(0, 80)) }, { name: 'Slow start', keys: two(ez(0, 75), ez(1.6, 20)) }, { name: 'Slow end', keys: two(ez(1.6, 20), ez(0, 75)) },
+    { name: 'Overshoot', keys: [{ p: 0, q: 0, i: null, o: ez(0, 40) }, { p: .6, q: 1.1, i: ez(0, 60), o: ez(0, 40) }, { p: 1, q: 1, i: ez(0, 60), o: null }] },
+    { name: 'Bounce', keys: [{ p: 0, q: 0, i: null, o: ez(0, third) }, { p: .4, q: 1, i: ez(5, third), o: ez(-2.5, third) }, { p: .6, q: .75, i: ez(0, third), o: ez(0, third) }, { p: .8, q: 1, i: ez(2.5, third), o: ez(-1.25, third) }, { p: .9, q: .9375, i: ez(0, third), o: ez(0, third) }, { p: 1, q: 1, i: ez(1.25, third), o: null }] }];
+  let shelf = null;
+  try { shelf = Boot.presets.load(); } catch (e) { Boot.note('PRESETS ' + e.message); }
+  if (!shelf) { try { shelf = JSON.parse(localStorage.presets || 'null'); } catch (e) { /* start again */ } }
+  shelf = Array.isArray(shelf) ? shelf.filter(C.goodPreset) : STARTERS.slice();
+  function keepShelf() { localStorage.presets = JSON.stringify(shelf); try { Boot.presets.save(shelf); } catch (e) { Boot.note('PRESETS ' + e.message); Boot.say('The presets could not be written to your home folder. They are only kept inside the panel.', true); } shelfUI(); }
+  function drawing(x) { // the curve in a box of 46 by 30, as high as it needs
+    const K = x.keys, at = []; for (let n = 1; n < K.length; n++) {
+      const a = K[n - 1], b = K[n], T = b.p - a.p; if (a.o.type === 'H') { at.push([a.p, a.q], [b.p, a.q], [b.p, b.q]); continue; }
+      const m = (b.q - a.q) / T, h = e => e.type === 'B' ? [T * e.i / 100, T * e.i / 100 * e.m] : [T / 3, T / 3 * m], o = h(a.o), i = h(b.i);
+      for (let u = 0; u <= 1.0001; u += .05) { const z = 1 - u, f = (p0, p1, p2, p3) => z * z * z * p0 + 3 * z * z * u * p1 + 3 * z * u * u * p2 + u * u * u * p3; at.push([f(a.p, a.p + o[0], b.p - i[0], b.p), f(a.q, a.q + o[1], b.q - i[1], b.q)]); }
+    }
+    const lo = Math.min(...at.map(p => p[1])), hi = Math.max(...at.map(p => p[1])), X = p => (3 + p * 40).toFixed(1), Y = q => (27 - (q - lo) / (hi - lo || 1) * 24).toFixed(1);
+    return '<svg viewBox="0 0 46 30" aria-hidden="true"><path d="M' + at.map(p => X(p[0]) + ' ' + Y(p[1])).join('L') + '"/>' + K.map(k => '<circle cx="' + X(k.p) + '" cy="' + Y(k.q) + '" r="1.8"/>').join('') + '</svg>';
+  }
+  function shelfUI() {
+    const box = $('shelf'); box.textContent = '';
+    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = x.name + ': put this curve on the selected keyframes' + (x.keys.length > 2 ? '. Adds ' + (x.keys.length - 2) + ' in between.' : '.') + ' Right-click to rename, update or delete.'; b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
+  }
+  function usePreset(x) {
+    if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select two or more keyframes first.');
+    const r = C.applyPreset(x, sel, S.fd, S.start);
+    if (!r.done) return Boot.say(r.blocked ? 'There is a keyframe in between that is not selected. Select it too, or take two neighbours.' : r.short ? 'These keyframes are too close together for this preset.' : r.timing ? (selection().size && [...sel.keys()].some(c => c.kind === 's') ? 'Separate X and Y first: joined Position cannot go back and forth.' : 'This preset needs a parameter with numbers.') : 'Select two keyframes next to each other on the same curve.');
+    Boot.say(r.clipped ? 'Some values went past what After Effects allows, so they stop at the limit.' : r.blocked || r.short || r.timing ? 'Some of the selected curves were left alone: this preset does not fit there.' : ''); write(r.keys, 'Preset ' + x.name, x.keys.length > 2 ? new Map([...picked, ...r.picked]) : null);
+  }
+  function shapeNow() { const r = C.presetFrom(selection()); if (r && r.keys) return r.keys; Boot.say(!r ? 'Select two or more keyframes of one curve first.' : r.gap ? 'There is a keyframe in between that is not selected. Select it too.' : 'The first and the last keyframe need different values.'); return null; }
+  $('savePreset').onclick = () => { cv.focus(); ready(() => {
+    const keys = shapeNow(); if (!keys) return; let n = 1; while (shelf.some(x => x.name === 'Preset ' + n)) n++; shelf.push({ name: 'Preset ' + n, keys }); keepShelf(); Boot.say(''); namePreset(shelf.length - 1);
+  }); };
+  function namePreset(n) { // typed right on the tile
+    const x = shelf[n], tile = $('shelf').children[n], t = tile.querySelector('span'), i = document.createElement('input'), r = t.getBoundingClientRect(), b = tile.getBoundingClientRect(); let open = true; tile.scrollIntoView({ block: 'nearest' });
+    i.id = 'presetName'; i.type = 'text'; i.spellcheck = false; i.maxLength = 40; i.value = x.name; i.setAttribute('aria-label', 'Preset name'); const at = tile.getBoundingClientRect(); i.style.cssText = 'position:fixed;z-index:21;height:20px;font-size:11px;padding:0 3px;width:' + Math.max(90, b.width) + 'px;left:' + Math.min(at.left, innerWidth - 100) + 'px;top:' + (r.top + at.top - b.top - 3) + 'px';
+    const end = keep => { if (!open) return; open = false; const name = i.value.trim(); i.remove(); if (keep && name && name !== x.name) { x.name = name; keepShelf(); } };
+    i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); end(e.key === 'Enter'); cv.focus(); } }; i.onblur = () => end(true); document.body.append(i); i.focus(); i.select();
+  }
+  $('shelf').addEventListener('contextmenu', e => {
+    e.preventDefault(); closeMenu(); const tile = e.target.closest('button'); if (!tile) return; const n = +tile.dataset.n, x = shelf[n], m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'); h.textContent = x.name; m.textContent = '';
+    const add = (text, go) => { const b = document.createElement('button'); b.textContent = text; b.onclick = () => go(b); col.append(b); };
+    add('Rename', () => { closeMenu(); namePreset(n); });
+    add('Update from selection', () => { closeMenu(); cv.focus(); const keys = shapeNow(); if (keys) { x.keys = keys; keepShelf(); Boot.say(x.name + ' updated.'); } });
+    add('Delete', b => { if (!b.classList.contains('warn')) { b.classList.add('warn'); b.textContent = 'Click again to delete'; return; } closeMenu(); cv.focus(); shelf.splice(shelf.indexOf(x), 1); keepShelf(); });
+    m.append(h, col); tile.classList.add('menu'); m.hidden = false; m.style.left = Math.max(4, Math.min(e.clientX + 2, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(4, Math.min(e.clientY + 2, innerHeight - m.offsetHeight - 6)) + 'px';
+  });
+  shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
   function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
