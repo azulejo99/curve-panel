@@ -55,9 +55,9 @@
     new Layer('Background', [T([new Prop('Rotation', 'OneD', []), new Prop('Position', 'ThreeD_SPATIAL', []), new Prop('Opacity', 'OneD', [])])])]);
   comp.L[0].selected = true;
   window.app = { version: 'mock', project: { activeItem: comp, get revision() { return rev; } }, beginUndoGroup(n) { if (group) throw new Error('nested'); group = n; past.push(snap()); future = []; },
-    executeCommand(id) { const [a, b] = id === 16 ? [past, future] : [future, past]; if (!a.length) return; b.push(snap()); a.pop().forEach(([p, k, x]) => { p.k = k; if (p.expression !== x) p.expression = x; }); if (!window.frozenRev) rev++; }, endUndoGroup() { undo.push(group); group = null; } };
+    executeCommand(id) { const [a, b] = id === 16 ? [past, future] : [future, past]; if (!a.length) return; b.push(snap()); a.pop().forEach(([p, k, x, name]) => { if (name !== undefined) { p.name = name; return; } p.k = k; if (p.expression !== x) p.expression = x; }); if (!window.frozenRev) rev++; }, endUndoGroup() { undo.push(group); group = null; } };
   let past = [], future = [];
-  const snap = () => { const o = []; const w = g => g.kids.forEach(p => p.kids ? w(p) : o.push([p, p.k.map(x => ({ ...x })), p.expression])); comp.L.forEach(w); return o; };
+  const snap = () => { const o = []; const w = g => g.kids.forEach(p => p.kids ? w(p) : o.push([p, p.k.map(x => ({ ...x })), p.expression])); comp.L.forEach(l => { w(l); o.push([l, 0, 0, l.name]); }); return o; };
   window.$ = { global: {}, os: 'mock' }; window.comp = comp; const ae = window.$;
   let hostSrc; window.calls = 0;
   window.__adobe_cep__ = { registerKeyEventsInterest(s) { window.keysAsked = JSON.parse(s); }, evalScript(s, cb) {

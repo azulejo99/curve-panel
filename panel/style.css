@@ -43,3 +43,4 @@ button{display:inline-flex;align-items:center;justify-content:center;gap:5px}svg
 .pr .lp{flex:none;display:flex;gap:4px;color:#ffd34d}.pr .lp svg{width:12px;height:12px}#menu button svg{width:13px;height:13px;color:#ffd34d;margin-right:3px}.pr.menu{background:#33414f}
 #who{margin-top:14px;color:#eee;line-height:19px}#who[hidden]{display:none}#who div{display:flex;align-items:center;gap:6px;white-space:nowrap}#who span{flex:none;width:8px;height:8px;border-radius:50%}#who b{font-weight:600}#who b{flex:none;max-width:65%;overflow:hidden;text-overflow:ellipsis}#who i{font-style:normal;color:#9a9a9a;min-width:0;overflow:hidden;text-overflow:ellipsis}
 body.anchor,body.anchor *{cursor:none!important}
+#rename{position:fixed;height:24px;z-index:5;font-weight:600}

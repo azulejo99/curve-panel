@@ -46,7 +46,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   let h0 = await hnd(); await grab(['Alt'], 20, -15); let h1 = await hnd(); close(h1[3], h0[3]); A.ok(h1[2] > h0[2]); close(h1[0], h1[2]); ok('Alt changes angle only');
   h0 = h1; await grab(['Control'], 25, 0); h1 = await hnd(); close(h1[2], h0[2]); A.ok(h1[3] > h0[3] && h1[1] > h0[1]); ok('Ctrl changes both lengths only');
   h0 = h1; await grab(['Control', 'Shift'], -30, 0); h1 = await hnd(); close(h1[1], h0[1]); close(h1[2], h0[2]); A.ok(h1[3] < h0[3]); ok('Ctrl+Shift changes one length');
-  h0 = h1; await grab(['Shift'], 0, 40); h1 = await hnd(); close(h1[0], h0[0]); A.ok(h1[2] < h0[2]); ok('Shift breaks the angle');
+  h0 = h1; await grab(['Alt', 'Shift'], 0, 40); h1 = await hnd(); close(h1[0], h0[0]); A.ok(h1[2] < h0[2]); ok('Alt+Shift breaks the angle');
   // two layers, mirrored end keys, relative view
   await pg.locator('.ly', { hasText: 'Título' }).click({ modifiers: ['Control'] }); await wait(); A.deepEqual(await pg.evaluate(() => comp.selectedLayers.length), 2); ok('panel selection reaches AE');
   await pg.click('#relative'); await wait(); await pg.keyboard.press('h');

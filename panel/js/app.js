@@ -642,19 +642,25 @@
     d.x = X(d.ta); d.y = H - (d.va - V.v0) / (V.v1 - V.v0) * (H - RULER); d.sc = scaleOf(d.h.curve);
     return { x: C.clamp(p.x, Math.min(d.px, AXIS + 14), Math.max(d.px, W - 14)), y: C.clamp(p.y, Math.min(d.py, RULER + 14), Math.max(d.py, H - 14)) }; // with the mouse outside, what is dragged waits at the edge, in sight
   }
+  // Shift: only sideways, or only up and down. The first bit of the way decides, and that stays until Shift is let go, also back at the start.
+  function straight(d, dx, dy, on) {
+    if (!on) { d.axis = ''; d.sure = false; return [dx, dy]; }
+    if (!d.sure) d.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; if (Math.hypot(dx, dy) >= 12) d.sure = true;
+    return d.axis === 'x' ? [dx, 0] : [0, dy];
+  }
   function dragHandle(d, p, e) {
     p = hold(d, p); const c = d.h.curve, key = d.w.keys[d.h.k], o = d.w.offset(d.h.k, d.h.side), at = d.w.val(d.h.k);
     d.vx = X(key.t + o.t) - X(key.t); d.vy = d.sc.y(at + o.v) - d.sc.y(at); d.go = true;
-    const dx = p.x - d.x, dy = p.y - d.y, q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
+    // Together with Ctrl or Alt, Shift moves one side only, which breaks the handle
+    const alone = e.shiftKey && (e.ctrlKey || e.altKey), [dx, dy] = straight(d, p.x - d.x, p.y - d.y, e.shiftKey && !alone), q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
     const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
     const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, e.shiftKey, opt.same); d.tip = handleTip(d);
+    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, opt.same); d.tip = handleTip(d);
   }
   function dragKey(d, p, e) {
     p = hold(d, p);
     let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return false; d.go = true;
-    // Shift: only sideways, or only up and down. The first bit of the way decides, and that stays until Shift is let go, also back at the start.
-    if (!e.shiftKey) { d.axis = ''; d.sure = false; } else { if (!d.sure) d.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; if (Math.hypot(dx, dy) >= 12) d.sure = true; if (d.axis === 'x') dy = 0; else dx = 0; }
+    [dx, dy] = straight(d, dx, dy, e.shiftKey);
     if (d.h.curve.kind === 's' && !e.altKey && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && !d.told) {
       d.told = true; $('separate').classList.add('hint');
       Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
@@ -1073,6 +1079,24 @@
     if (!typing()) { e.preventDefault(); e.stopImmediatePropagation(); setFilter(''); cv.focus(); return; }
     setTimeout(() => setFilter('')); // a number being typed is dropped first, as always
   }, true);
+  // Double-click on a layer: type a new name for it. Enter or clicking away keeps it, Escape does not.
+  let pressed = null, naming = null;
+  function rename(id) {
+    const L = S && S.layers && S.layers.find(x => x.id === id), row = document.querySelector('.ly[data-id="' + id + '"]'), el = $('rename'); if (!L || !row) return;
+    const a = [...row.querySelectorAll('span:not(.n)')].find(x => x.textContent === L.name) || row, b = a.getBoundingClientRect(), r = row.getBoundingClientRect();
+    naming = { id, was: L.name, comp: S.comp }; el.value = L.name; el.hidden = false; el.style.left = b.left - 7 + 'px'; el.style.top = r.top + 2 + 'px'; el.style.width = Math.max(60, r.right - b.left + 3) + 'px'; el.focus(); el.select();
+  }
+  async function endName(keep) {
+    const n = naming, el = $('rename'), name = el.value.trim(); if (!n) return; naming = null; el.hidden = true;
+    if (!keep || !name || name === n.was) return;
+    while (busy || settling) await new Promise(ok => setTimeout(ok, 30));
+    busy = true; Boot.say('');
+    try { await Host.call('rename', { comp: n.comp, layer: n.id, name }); } catch (e) { Boot.say(e.message, true); }
+    busy = false; await read(wanted ? wanted.list : ids());
+  }
+  $('rename').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); endName(e.key === 'Enter'); cv.focus(); } });
+  $('rename').addEventListener('blur', () => endName(true));
+  $('layers').addEventListener('wheel', () => { if (naming) cv.focus(); }, { passive: true });
   // Everything here happens on release, so a press can still turn into a drag over several rows
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
@@ -1096,7 +1120,8 @@
       closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
     }
     if (r && r.classList.contains('dim')) return;
-    drag = { type: 'list', row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.layer ? '.pr[data-curve],.pr[data-name]' : '.ly,.pr[data-curve],.pr[data-name]', free: !C.hasTerms(filter) && !(r && r.dataset.layer), ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
+    const twice = e.detail === 2 && !!r && !r.dataset.layer && r.dataset.id === pressed && !e.ctrlKey && !e.shiftKey; pressed = r && !r.dataset.layer ? r.dataset.id : null;
+    drag = { type: 'list', twice, row: r, from: listY(e.clientY), y: e.clientY, x0: e.clientX, x: e.clientX, find: C.hasTerms(filter), kind: C.hasTerms(filter) ? '.ly,.pr[data-curve],.pr[data-name]' : r && r.dataset.layer ? '.pr[data-curve],.pr[data-name]' : '.ly,.pr[data-curve],.pr[data-name]', free: !C.hasTerms(filter) && !(r && r.dataset.layer), ctrl: e.ctrlKey, shift: e.shiftKey, hit: [] };
     const d = drag; d.timer = setInterval(() => { // keep going past the edge of a long list
       if (drag !== d) return clearInterval(d.timer);
       const b = list.getBoundingClientRect(), v = d.y < b.top ? -10 : d.y > b.bottom ? 10 : 0; if (d.go && v) { list.scrollTop += v; band(d); }
@@ -1148,6 +1173,7 @@
       if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, allKeys(id)); }
       byList = true; return accept(S);
     }
+    if (d.twice) return rename(+r.dataset.id); // the first click has already selected it
     const id = +r.dataset.id; let next = ids();
     if (d.shift && anchor !== null) { const all = [...document.querySelectorAll('.ly')].map(x => +x.dataset.id), a = all.indexOf(anchor), b = all.indexOf(id); if (a >= 0) next = all.slice(Math.min(a, b), Math.max(a, b) + 1); }
     else { anchor = id; next = d.ctrl ? next.includes(id) ? next.filter(x => x !== id) : next.concat(id) : [id]; }

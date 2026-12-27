@@ -219,6 +219,15 @@ $.global.CurvePanel = (function () {
         m = two.exec(x); if (m) { return [m[1] || "cycle", m[2] || "cycle"]; }
         return null;
     }
+    function rename(req) {
+        var c = getComp(), L;
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        L = layerById(c, req.layer);
+        if (!L) { throw new Error("This layer no longer exists."); }
+        app.beginUndoGroup("Curve Panel: Rename layer");
+        try { L.name = req.name; } finally { app.endUndoGroup(); }
+        return { name: L.name };
+    }
     // req.before, req.after: a loop type, "" for none, null to leave that side as it is
     function loop(req) {
         var c = getComp(), i, p, now, a, b, x, was, on, bad, own = [], failed = [], list = [];
@@ -508,6 +517,6 @@ $.global.CurvePanel = (function () {
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
     return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
-             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), info: guard(info) };
+             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), info: guard(info) };
 }());
 "loaded";
