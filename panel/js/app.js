@@ -139,12 +139,12 @@
     } catch (e) { Boot.note('VALUES ' + e.message); } finally { fetching = false; }
   }
   let filter = ''; // only parameters with a matching name are listed and drawn; never saved, so nothing stays hidden by surprise
-  /* Pins: a pinned layer ('L' and its number) or parameter (the id of its curve) always stays in the graph, and what is selected in After Effects comes on top.
-     Each composition has its own, remembered with the project. lock: the "Pinned only" button, which leaves out everything else; with nothing pinned yet it takes what is
+  /* Pins: a pinned layer ('L' and its number) or parameter (the id of its curve) is one to come back to with the Pinned button (lock): then the graph and the list have
+     just those, whatever is selected in After Effects. With the button off pins change nothing, only what was clicked is there. Each composition has its own, remembered with the project. With nothing pinned yet it takes what is
      in the graph at that moment, until it is switched off again (lent). */
   let pins = new Set(), pinsOf = null, lent = false;
   const isPinned = c => pins.has('L' + c.layer) || pins.has(c.id), layerOf = pin => pin[0] === 'L' ? +pin.slice(1) : +pin.split(':')[0], pinned = () => [...new Set([...pins].map(layerOf))];
-  const asked = list => ({ ids: list, also: opt.live ? [] : pinned() }); // Live: only what is selected in After Effects, pins wait until it is off
+  const asked = list => ({ ids: list, also: lock ? pinned() : [] }); // pins only count while Pinned is on
   function pinsFor(d) { // true when another composition brings other pins
     const [proj, comp] = pinsOf || [null, null]; if (d.proj === proj && d.comp === comp) return false; pinsOf = [d.proj, d.comp];
     if (d.comp === comp && !proj) { savePins(); return false; } // the project got its name just now
@@ -169,13 +169,13 @@
         pins.delete(x.id);
       });
     }
-    if (lock && !pins.size) { lock = false; toggles(); } savePins(); await read(ids()); if (opt.live && pins.size) Boot.say('Live is on, so pinned curves show again when you turn it off.');
+    if (lock && !pins.size) { lock = false; toggles(); } savePins(); await read(ids());
   }
   let livePick = null; // Live: the curves of the parameters that are selected in After Effects, null when only whole layers are
   const inLive = c => !opt.live || !livePick || livePick.has(c.id);
   function applyFocus() {
     const fits = curves.filter(c => C.nameMatches(c.name, filter)), live = new Set(ids()); focus = new Set(fits.filter(c => focus.has(c.id) && (!lock || isPinned(c)) && inLive(c)).map(c => c.id));
-    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : (!opt.live && isPinned(c)) || (live.has(c.layer) && chosen(c) && inLive(c)));
+    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : live.has(c.layer) && chosen(c) && inLive(c));
     // Never keep keyframes selected on curves that are out of sight
     const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
   }
@@ -190,7 +190,7 @@
       // Selected something else in After Effects just before this read: these are not its layers yet, so let the next check see that it changed
       if (list && !lock && S && S.comp === d.comp && String(d.sel) !== String(list)) d.sel = S.sel;
       if (!drag && !busy) {
-        if (d.comp && pinsFor(d) && pins.size) wanted = wanted || { list }; // its pinned layers have to be read too
+        if (d.comp && pinsFor(d) && lock && pins.size) wanted = wanted || { list }; // its pinned layers have to be read too
         const data = JSON.stringify([d.comp, d.sel, d.live, d.layers, d.data]);
         if (quiet && data === lastData) { S.t = d.t; S.rev = d.rev; dirty = true; }
         else { lastData = data; known = animation(d); preview = null; accept(d); }
@@ -529,7 +529,9 @@
     // Numbers all around: time at the top and bottom, values on the left and right
     g.fillStyle = '#242424'; g.fillRect(0, 0, all, RULER); g.fillRect(0, H, all, BASE); g.fillRect(0, RULER, AXIS, H); g.fillRect(W, RULER, AXIS, H);
     inOut(0, RULER, '#1e1e1e', '#292929'); inOut(H, BASE, '#1e1e1e', '#292929');
-    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''); g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); });
+    // Close to the top and bottom the numbers fade a little and get a bit smaller; everywhere else they are full
+    const zone = Math.min(95, (H - RULER) * .24), calm = y => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
+    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y); g.globalAlpha = .4 + .6 * k; g.font = (9 + 2 * k).toFixed(2) + 'px "Segoe UI",sans-serif'; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
     ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); });
     g.restore();
@@ -1536,7 +1538,9 @@
   $('lock').onclick = () => {
     cv.focus(); if (!S || !S.comp) return;
     if (!lock && !pins.size) { pins = new Set(focus.size ? focus : ids().map(id => 'L' + id)); if (!pins.size) return Boot.say('Select a layer first, or pin something with the pin on the right of its name.'); lent = true; }
-    lock = !lock; if (lock && opt.live) { opt.live = false; save(); } if (!lock && lent) { pins = new Set(); lent = false; } focus = new Set(); toggles(); if (lock) read(ids()); else read(null);
+    lock = !lock; if (lock && opt.live) { opt.live = false; save(); } if (!lock && lent) { pins = new Set(); lent = false; } toggles();
+    if (!lock && focus.size) { const rows = [...focus], on = [...new Set(rows.map(id => layerOf(id)))]; return void choose(on, { rows, whole: [], far: [] }); } // the ones clicked while it was on stay
+    focus = new Set(); if (lock) read(ids()); else read(null);
   };
   $('live').onclick = () => {
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
