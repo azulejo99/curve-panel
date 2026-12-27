@@ -17,7 +17,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
     await pg.waitForTimeout(500); await pg.keyboard.down('Shift'); await pg.mouse.click(px(1), py(1)); await pg.keyboard.up('Shift'); A.match(await n(), /^2 keyframes/); await pg.waitForTimeout(800); await pg.mouse.dblclick(px(1), py(1)); A.match(await n(), /^2 keyframes/); await pg.press('#pop', 'Escape');
     await row('Rotation').click(); await wait(); ok('clicking a property selects all its keyframes'); }
   // Focus Rotation, smooth the whole curve
-  await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await pg.keyboard.press('Alt+e'); await wait();
+  await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await pg.keyboard.press('e'); await wait();
   let r = await prop(0, 2); A.equal(r[0].eo[0][0], 0); A.equal(r[1].eo[0][0], 0); A.equal(r[1].ei[0][0], 0); A.deepEqual(await undo(), ['Curve Panel: Smooth']); ok('Alt+E smooths, one undo step');
   // Key positions from auto zoom: 15% margin inside graph area
   const box = await pg.locator('#cv').boundingBox().then(b => ({ ...b, width: b.width - 52, height: b.height - 20 })), gx = f => box.x + 52 + (box.width - 52) * f, gy = f => box.y + box.height - (box.height - 24) * f, m = f => .15 + .7 * f;
@@ -116,7 +116,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   ok('graph follows undos made after the keyboard moved to After Effects');
   // Ctrl+click adds a keyframe on the curve; plain E smooths
   await pg.evaluate(() => { const p = comp.L[0].kids[0].kids[2]; while (p.numKeys) p.removeKey(1); [[0, 0], [2, 100]].forEach(k => p.setValueAtTime(...k)); }); await pg.waitForTimeout(500);
-  await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('Alt+e'); await pg.waitForTimeout(250); r = await prop(0, 2); A.equal(r[0].ot, 6001); await pg.keyboard.press('h'); n0 = (await undo()).length;
+  await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await wait(); await pg.keyboard.press('e'); await pg.waitForTimeout(250); r = await prop(0, 2); A.equal(r[0].ot, 6001); await pg.keyboard.press('h'); n0 = (await undo()).length;
   await pg.keyboard.down('Control'); await pg.mouse.move(gx(m(.5)), gy(m(.5))); await wait(); A.equal(await pg.evaluate(() => document.getElementById('cv').style.cursor), 'copy'); await pg.mouse.down(); await pg.mouse.up(); await pg.waitForTimeout(250); r = await prop(0, 2); A.equal(r.length, 3); A.equal(r[1].t, 1); A.ok(Math.abs(r[1].v - 50) < 1e-6); A.equal(await pg.inputValue('#f_keyTime'), '25'); A.equal((await undo()).length, n0 + 1);
   await pg.mouse.move(gx(m(.5)), gy(m(.9))); await pg.mouse.down(); await pg.mouse.up(); await pg.keyboard.up('Control'); await wait(); A.equal((await prop(0, 2)).length, 3); ok('E smooths; Ctrl+click adds a keyframe on the curve only'); await pg.keyboard.press('Escape');
   // number boxes: drag to change, Alt fine, Shift coarse, one undo step, click still types

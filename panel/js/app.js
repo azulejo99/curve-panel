@@ -899,8 +899,6 @@
   window.addEventListener('keydown', e => {
     if (typing()) return;
     const k = e.keyCode;
-    if (e.altKey && !e.ctrlKey && (k === 69 || k === 83)) { e.preventDefault(); if (!e.repeat) ready(() => shape(k === 69 ? 'smooth' : 'flow')); return; } // as in Cinema 4D
-    if (e.altKey && !e.ctrlKey && k === 72) { e.preventDefault(); if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); return; }
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 65) { e.preventDefault(); return selectAll(); }
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return ready(copy); }
@@ -908,12 +906,12 @@
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
     if (k === 49 || k === 50) held[k - 48] = true;
-    else if (k === 72) frameAll(); else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
+    else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
+    else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
+    else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
-  // Windows plays an alert for every Alt+letter that comes back to it, and the browser gives them all back, even when a page has used them. The only exception
-  // is a letter that is some element's access key. That is all the three empty elements with accesskey e, s and h in index.html are for; the work is done above.
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
   window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
   window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });

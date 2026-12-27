@@ -57,7 +57,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
         if (how === 'other layer') { await leave(() => { comp.L[0].selected = false; comp.L[1].selected = true; window.picks = []; }); await wait(900); }
         if (how === 'same again') { await pg.keyboard.press('Escape'); await wait(500); A.doesNotMatch(await pg.textContent('#note'), /^1 key/); }
         await leave(() => { comp.L[0].selected = true; comp.L[1].selected = false; comp.L[0].kids[0].kids[2].selectedKeys = [2]; window.picks = [comp.L[0].kids[0].kids[2]]; });
-        if (how === 'late click') await wait(900); const f = await pg.evaluate(() => (window.fronts || []).length); await enter(); if (how.includes('click')) await pg.click('#cv', empty); await pg.keyboard.press('Alt+e'); await wait(1300);
+        if (how === 'late click') await wait(900); const f = await pg.evaluate(() => (window.fronts || []).length); await enter(); if (how.includes('click')) await pg.click('#cv', empty); await pg.keyboard.press('e'); await wait(1300);
         A.equal(await pg.evaluate(() => window.fronts.length), f + 1, 'asked for the keyboard'); only(await rot(), how + ' '); A.match(await pg.textContent('#note'), /^1 key/, how); await undo(); await wait(900); A.deepEqual(await rot(), from, 'undo ' + how); }
       // the first click only wakes the panel, the second one deselects
       await pg.keyboard.press('Escape'); await leave(() => { comp.L[0].kids[0].kids[2].selectedKeys = [1]; }); await wait(700); await enter(); await wait(); await pg.click('#cv', empty); await wait(); A.match(await pg.textContent('#note'), /^1 key/); await pg.click('#cv', empty); await wait(700); A.doesNotMatch(await pg.textContent('#note'), /^1 key/);
