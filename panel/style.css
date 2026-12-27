@@ -54,5 +54,6 @@ body.anchor,body.anchor *{cursor:none!important}
 #presets{margin-top:14px;border-top:1px solid #3a3a3a;padding-top:9px}#presets header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}#presets h3{margin:0;font-size:12px;font-weight:600;color:#ddd}#savePreset{height:20px;padding:0 7px;font-size:11.5px}
 #shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}#shelf button{height:auto;min-width:0;padding:4px 3px 3px;display:flex;flex-direction:column;align-items:center;gap:2px}#shelf button svg{width:46px;height:30px;overflow:visible;stroke:#6fc3ff;stroke-width:1.6;fill:none}#shelf button svg circle{fill:#eee;stroke:none}#shelf button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:#bbb}#shelf button:hover span,#shelf button.menu span{color:#fff}#shelf button.menu{background:#33414f}
 #menu button.warn{color:#ff8f8f}
-#fields .wide{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between;gap:8px}#fields .wide input{width:calc(50% - 4px);flex:none}
 #relative .b,#relative.plus .a{display:none}#relative.plus .b{display:block}
+#live .dot{fill:currentColor;stroke:none}#live.on svg{color:#ff6b6b}#live.on .dot{fill:#ff5b5b}.head button{min-width:28px;padding:0 6px}
+#fields .low{order:1}

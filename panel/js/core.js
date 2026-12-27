@@ -476,15 +476,16 @@
   const goodPreset = x => !!x && typeof x.name === 'string' && Array.isArray(x.keys) && x.keys.length > 1 && x.keys.every((k, n) => k && isFinite(k.p) && isFinite(k.q) && [[k.i, n > 0], [k.o, n < x.keys.length - 1]].every(([e, need]) => !need || (e && 'BLH'.includes(e.type) && isFinite(e.i) && isFinite(e.m))));
   /* Two keyframes: the easing goes on every pair of neighbours among the selected ones. More than two: the whole shape goes between the first and the last selected
      keyframe of each curve, with new keyframes in between; selected ones that lie there now make room, so one preset can be tried after another.
-     A single selected keyframe stands for the move from there to the next one, or the last keyframe for the move that ends there. */
+     A keyframe selected without a neighbour gets the easing on both of its own handles: the end of the preset on the left, the start on the right. With keyframes
+     in between, a single one stands for the move from there to the next one, or the last keyframe for the move that ends there. */
   function applyPreset(preset, sel, fd, start) {
-    sel = new Map([...easable(sel)].map(([c, ks]) => [c, ks.length !== 1 || c.prop.keys.length < 2 ? ks : ks[0] < c.prop.keys.length - 1 ? [ks[0], ks[0] + 1] : [ks[0] - 1, ks[0]]])); const P = preset.keys, out = new Map(), chosen = new Map(), res = { keys: out, picked: new Map(), clipped: false, timing: 0, blocked: 0, short: 0, done: 0 }, jobs = [], groups = new Map();
+    sel = new Map([...easable(sel)].map(([c, ks]) => [c, preset.keys.length === 2 || ks.length !== 1 || c.prop.keys.length < 2 ? ks : ks[0] < c.prop.keys.length - 1 ? [ks[0], ks[0] + 1] : [ks[0] - 1, ks[0]]])); const P = preset.keys, out = new Map(), chosen = new Map(), res = { keys: out, picked: new Map(), clipped: false, timing: 0, blocked: 0, short: 0, done: 0 }, jobs = [], groups = new Map();
     sel.forEach((ks, c) => { if (!groups.has(c.uid)) groups.set(c.uid, []); groups.get(c.uid).push([c, ks.slice().sort((a, b) => a - b)]); });
     groups.forEach((list, uid) => {
       const old = list[0][0].prop.keys, base = list[0][0]; let keys = cloneKeys(old);
       if (P.length === 2) {
         out.set(uid, keys);
-        list.forEach(([c, ks]) => { ks.forEach((k, n) => { if (n && ks[n - 1] === k - 1) jobs.push({ c, uid, at: [k - 1, k] }); }); chosen.set(c.id, ks.map(k => old[k].t)); });
+        list.forEach(([c, ks]) => { ks.forEach((k, n) => { if (n && ks[n - 1] === k - 1) jobs.push({ c, uid, at: [k - 1, k] }); else if (ks[n + 1] !== k + 1 && old.length > 1) jobs.push({ c, uid, at: [k], lone: true }); }); chosen.set(c.id, ks.map(k => old[k].t)); });
         return;
       }
       const all = [...new Set([].concat(...list.map(x => x[1])))].sort((a, b) => a - b), a = all[0], b = all[all.length - 1]; if (a === b) return;
@@ -499,14 +500,16 @@
     });
     const straight = c => groups.get(c.uid).length >= (c.prop.keys[0].v || [0]).length || c.dims.length >= (c.prop.keys[0].v || [0]).length; // no other direction shares these keyframes
     jobs.forEach(({ c, uid, at }) => at.forEach(k => { const key = out.get(uid)[k]; if (!key.dup) storeLook(c, key, key.o); }));
-    jobs.forEach(({ c, uid, at, values }) => {
-      const keys = out.get(uid), w = view(c, keys), a = at[0], b = at[at.length - 1], v0 = w.val(a), V = w.val(b) - v0, T = keys[b].t - keys[a].t; res.done++;
+    jobs.forEach(({ c, uid, at, values, lone }) => {
+      const keys = out.get(uid), w = view(c, keys); res.done++;
+      const put = (k, s, e, slope) => {
+        const type = s === 'i' ? 'it' : 'ot'; keys[k][type] = e.type === 'H' ? (s === 'o' ? 'H' : 'L') : e.type === 'L' && straight(c) ? 'L' : 'B';
+        if (keys[k][type] === 'B') w.setEase(k, s, e.m * slope, e.type === 'L' ? 100 / 3 : e.i);
+      };
+      if (lone) { [['i', P[1].i], ['o', P[0].o]].forEach(([s, e]) => { if (w.has(at[0], s)) { const g = w.seg(at[0], s); put(at[0], s, e, g.dv / g.dt); } }); return; }
+      const a = at[0], b = at[at.length - 1], v0 = w.val(a), V = w.val(b) - v0, T = keys[b].t - keys[a].t;
       if (values) at.slice(1, -1).forEach((k, n) => c.dims.forEach(d => { const v = v0 + P[n + 1].q * V; keys[k].v[d] = limit(c.prop, v); if (Math.abs(keys[k].v[d] - v) > 1e-6) res.clipped = true; }));
-      at.forEach((k, n) => [['i', P[n].i, 'it'], ['o', P[n].o, 'ot']].forEach(([s, e, type]) => {
-        if (!e || (n === 0 && s === 'i') || (n === at.length - 1 && s === 'o')) return;
-        keys[k][type] = e.type === 'H' ? (s === 'o' ? 'H' : 'L') : e.type === 'L' && straight(c) ? 'L' : 'B';
-        if (keys[k][type] === 'B') w.setEase(k, s, e.m * V / T, e.type === 'L' ? 100 / 3 : e.i);
-      }));
+      at.forEach((k, n) => { if (n) put(k, 'i', P[n].i, V / T); if (n < at.length - 1) put(k, 'o', P[n].o, V / T); });
     });
     res.picked = chosen; return res;
   }
@@ -577,6 +580,10 @@
       });
     }, true);
     return { keys, sx: real, sy, clipped };
+  }
+  // Every group of curves later than the one before it, by the same number of frames; group(curve) is its number, 0 stays where it is
+  function stagger(sel, group, step) {
+    return edit(sel, out => { new Map([...sel.keys()].map(c => [c.uid, group(c)])).forEach((n, uid) => { if (n && step) retime(out, new Map([...sel].filter(([c]) => c.uid === uid)), t => t + n * step); }); }, true);
   }
   function flipValues(sel, pivot) { // turns the selected keyframes upside down around their middle, lowest or highest value
     let clipped = false; sel = new Map([...sel].filter(([c]) => c.kind === 'n')); if (!sel.size) return null;
@@ -789,6 +796,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -54,23 +54,31 @@
   const spread = n => n < COLORS.length ? COLORS[n] : 'hsl(' + Math.round((n * 137.5 + 20) % 360) + ',62%,' + (n % 2 ? 62 : 74) + '%)'; // never runs out
   const layerColour = i => spread(i - 1);
   function paramColour(c) {
-    const axis = axisOf(c), chain = c.prop.chain, id = chain[chain.length - 1][0]; if (axis >= 0) return COLORS[axis];
+    const axis = axisOf(c), chain = c.prop.chain, id = chain[chain.length - 1][0]; return axis >= 0 ? COLORS[axis] : plainColour(id);
+  }
+  function plainColour(id) {
     if (id in KNOWN) return COLORS[KNOWN[id]];
     if (!given.has(id)) given.set(id, 3 + Object.keys(KNOWN).length + given.size); // kept for as long as the panel is open
     return spread(given.get(id));
   }
+  // By kind: all of Position one colour, all of Scale, all of Rotation, whatever the direction
+  function kindColour(c) {
+    const id = c.prop.chain[c.prop.chain.length - 1][0], n = /^ADBE Position(_[012])?$/.test(id) ? 0 : id === 'ADBE Scale' ? 1 : /^ADBE (Rotate [XYZ]|Orientation)$/.test(id) ? 2 : -1;
+    return n < 0 ? plainColour(id) : COLORS[n];
+  }
+  const LOOKS = { param: paramColour, kind: kindColour };
   // Without a button on, every curve in the graph gets a colour of its own. It keeps that one, also in the list while its layer is not selected.
   const own = new Map(), ownId = (layer, name, nth) => layer + '|' + name + '|' + nth;
   function colourCurves() {
     const at = new Map(S.layers.map(L => [L.id, L.i])), taken = new Set(), seenNames = {}, inLayer = {};
     curves.forEach(c => {
-      if (opt.colour) { c.color = opt.colour === 'param' ? paramColour(c) : layerColour(at.get(c.layer) || 1); return; }
+      if (opt.colour) { c.color = LOOKS[opt.colour] ? LOOKS[opt.colour](c) : layerColour(at.get(c.layer) || 1); return; }
       const q = c.layer + '|' + c.name, id = ownId(c.layer, c.name, seenNames[q] = (seenNames[q] || 0) + 1), n = inLayer[c.layer] = (inLayer[c.layer] || 0) + 1;
       let colour = own.get(id) || spread(n - 1); for (let i = 0; taken.has(colour); i++) colour = spread(i); taken.add(colour); own.set(id, colour); c.color = colour;
     });
   }
   function rowColour(L, n, nth, i) { // a parameter of a layer that is not selected
-    if (opt.colour) return opt.colour === 'param' ? paramColour(n.look) : layerColour(L.i);
+    if (opt.colour) return LOOKS[opt.colour] ? LOOKS[opt.colour](n.look) : layerColour(L.i);
     const id = ownId(L.id, n.name, nth); if (!own.has(id)) own.set(id, spread(i)); return own.get(id);
   }
 
@@ -136,7 +144,7 @@
      in the graph at that moment, until it is switched off again (lent). */
   let pins = new Set(), pinsOf = null, lent = false;
   const isPinned = c => pins.has('L' + c.layer) || pins.has(c.id), layerOf = pin => pin[0] === 'L' ? +pin.slice(1) : +pin.split(':')[0], pinned = () => [...new Set([...pins].map(layerOf))];
-  const asked = list => ({ ids: list, also: pinned() });
+  const asked = list => ({ ids: list, also: opt.live ? [] : pinned() }); // Live: only what is selected in After Effects, pins wait until it is off
   function pinsFor(d) { // true when another composition brings other pins
     const [proj, comp] = pinsOf || [null, null]; if (d.proj === proj && d.comp === comp) return false; pinsOf = [d.proj, d.comp];
     if (d.comp === comp && !proj) { savePins(); return false; } // the project got its name just now
@@ -161,11 +169,11 @@
         pins.delete(x.id);
       });
     }
-    if (lock && !pins.size) { lock = false; toggles(); } savePins(); await read(ids());
+    if (lock && !pins.size) { lock = false; toggles(); } savePins(); await read(ids()); if (opt.live && pins.size) Boot.say('Live is on, so pinned curves show again when you turn it off.');
   }
   function applyFocus() {
     const fits = curves.filter(c => C.nameMatches(c.name, filter)), live = new Set(ids()); focus = new Set(fits.filter(c => focus.has(c.id) && (!lock || isPinned(c))).map(c => c.id));
-    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : isPinned(c) || (live.has(c.layer) && chosen(c)));
+    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : (!opt.live && isPinned(c)) || (live.has(c.layer) && chosen(c)));
     // Never keep keyframes selected on curves that are out of sight
     const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
   }
@@ -177,6 +185,8 @@
     reading = true; wanted = null; const began = performance.now(); // anything still waiting is older than this read
     try {
       const d = await Host.call('read', asked(list)); readMs = performance.now() - began;
+      // Selected something else in After Effects just before this read: these are not its layers yet, so let the next check see that it changed
+      if (list && !lock && S && S.comp === d.comp && String(d.sel) !== String(list)) d.sel = S.sel;
       if (!drag && !busy) {
         if (d.comp && pinsFor(d) && pins.size) wanted = wanted || { list }; // its pinned layers have to be read too
         const data = JSON.stringify([d.comp, d.sel, d.live, d.layers, d.data]);
@@ -259,6 +269,7 @@
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
       else if (polls % 6 === 0 && readMs < 60) await follows(ids(), true);
       if (acts === Host.acts() && !drag && !busy && !settling && !reading) followTimeline(p, acts);
+      if (!drag && !busy && !settling && !reading) await scanLayers();
       await learnValues(); if (polls % 6 === 3 && readMs < 60) await learnValues(null, true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
@@ -553,12 +564,17 @@
     selection().forEach((ks, c) => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); if (c.kind === 'n') tall = true; keys.forEach((key, k) => {
       if (!C.isPicked(keys, key, ks)) return; const x = X(key.t), y = s.y(w.val(k)); n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); });
     if (n < 2) return null;
-    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1 }; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
+    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1 }; q.many = groups(selection()).n > 1; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
+  }
+  // What a stagger spreads out, from top to bottom: the layers in their order, or with a single layer its parameters
+  function groups(sel) {
+    const at = new Map(S.layers.map(L => [L.id, L.i])), layers = [...new Set([...sel.keys()].map(c => c.layer))].sort((a, b) => at.get(a) - at.get(b)), by = layers.length > 1 ? c => c.layer : c => c.uid;
+    const list = layers.length > 1 ? layers : [...new Set(curves.filter(c => sel.has(c)).map(by))]; return { n: list.length, of: c => list.indexOf(by(c)), what: layers.length > 1 ? 'layer' : 'parameter' };
   }
   function grips(q) { // sx, sy: which side it pulls, -1 for left or top
     const out = []; for (const sx of [-1, 0, 1]) for (const sy of [-1, 0, 1]) {
-      if ((!sx && !sy) || (sx && !q.wide) || (sy && !q.tall)) continue;
-      out.push({ sx, sy, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
+      if ((!sx && !sy) || (sx && !q.wide) || (sy && !q.tall && (sx || !q.many))) continue;
+      out.push({ sx, sy, flat: !!sy && !q.tall, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
     } return out;
   }
   function hitGrip(x, y) {
@@ -632,8 +648,16 @@
     const now = far < 11 ? best.x.toFixed(1) + ' ' + best.y.toFixed(1) : ''; if (now !== d.caught) { d.caught = now; d.caughtAt = performance.now(); }
     pivot.x = on(best.x, q.x0, q.x1); pivot.y = on(best.y, q.y0, q.y1);
   }
+  function dragStagger(d, dx) { // the side being pulled goes furthest, the other one stays
+    const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.flipX = d.flipY = false;
+    preview = step ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), step * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN };
+    const f = n => (n < 0 ? '\u2212' : '+') + Math.abs(n) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(step), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
+  }
   function dragGrip(d, p, e) {
-    p = hold(d, p); const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
+    p = hold(d, p); const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < (e.ctrlKey || d.flat ? 6 : 3)) return; d.go = true;
+    // Ctrl on the point in the middle of the top or bottom: sideways staggers, up and down stretches around the anchor. The first bit of the way decides.
+    if (!e.ctrlKey && !d.flat) d.way = ''; else if (!d.way) d.way = d.flat || (!sx && q.many && Math.abs(dx) > Math.abs(dy)) ? 'stagger' : 'stretch';
+    d.stagger = d.way === 'stagger'; if (d.stagger) return dragStagger(d, dx);
     // The still point: the opposite side, or the anchor with Ctrl. An anchor on the very side being pulled cannot hold anything, so the opposite side does.
     const still = (side, a, b, mid) => e.ctrlKey && !near(mid, side < 0 ? a : b, 1) ? mid : side < 0 ? b : a;
     const ax = still(sx, q.x0, q.x1, q.px), ay = still(sy, q.y0, q.y1, q.py), ex = (sx < 0 ? q.x0 : q.x1) - ax, ey = (sy < 0 ? q.y0 : q.y1) - ay;
@@ -665,7 +689,7 @@
     busy = false; await read(wanted ? wanted.list : ids());
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? gripCursor(o) : ''; }
+  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; if (hitKey(p.x, p.y) || hitHandle(p.x, p.y)) return ''; const o = hitGrip(p.x, p.y); return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
   cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
@@ -696,7 +720,7 @@
     const hk = hitKey(x, y), hh = hitHandle(x, y), piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
       grip = !hk && !hh && hitGrip(x, y);
     if (piv) { document.body.classList.add('anchor'); drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
-    } else if (grip) { const q = grip.q; drag = { type: 'grip', q, sx: grip.sx, sy: grip.sy, x, y, px: x, py: y, ta: T(x), va: level(y), box: { t: [q.x0, q.x1, q.px].map(T), v: [q.y0, q.y1, q.py].map(level) } };
+    } else if (grip) { const q = grip.q; drag = { type: 'grip', q, flat: grip.flat, sx: grip.sx, sy: grip.sy, x, y, px: x, py: y, ta: T(x), va: level(y), box: { t: [q.x0, q.x1, q.px].map(T), v: [q.y0, q.y1, q.py].map(level) } };
     } else if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
@@ -847,7 +871,7 @@
     if (d.inside && !d.go) d.type = 'box'; // just a click
     if (d.home && !preview) reframe();
     if (d.type === 'work') { refresh(); if (d.go && String(d.now) !== String(S.work)) setWork(d.now); return; }
-    if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
+    if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.stagger ? 'Stagger keyframes' : d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
     if (d.type === 'field') {
       document.body.classList.remove('scrub');
       if (!d.go) { frozen = null; d.el.focus(); return; }
@@ -1016,7 +1040,7 @@
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value', leftInfluence: 'Left Influence', rightInfluence: 'Right Influence' };
   const shownNum = x => num(Math.abs(x) < 5e-3 ? 0 : x, 2).replace('-', '\u2212');
   C.FIELDS.forEach(f => {
-    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; if (/Influence/.test(f)) l.className = 'wide';
+    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; l.className = /Influence/.test(f) ? 'pair' : /(left|right)Value/.test(f) ? 'low' : ''; // time and influence, the sideways part of a handle, share a line; value goes below
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
     wire(i, f);
@@ -1155,7 +1179,7 @@
     if (S && S.comp) {
       const on = new Set(ids()), finding = C.hasTerms(filter), pinnedNow = new Set(pinned());
       S.layers.forEach(L => {
-        const held = pinnedNow.has(L.id); if (lock ? !held : opt.animated && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
+        const held = pinnedNow.has(L.id); if (lock ? !held : !localStorage.every && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); f.appendChild(r);
@@ -1168,7 +1192,7 @@
             const nth = times[n.name] = (times[n.name] || 0) + 1, i = n.fixed ? 0 : place++; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
             const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1], here = c && isPinned(c) && curves.find(x => x.id === c.id); if (here) return own(here);
             const q = line(n.name, ' far', rowColour(L, n, nth, i)); q.dataset.name = n.name; q.dataset.nth = nth;
-            if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, false)); }
+            if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); }
           });
         }
         mine.props.forEach(p => {
@@ -1304,10 +1328,19 @@
     else { anchor = id; next = d.ctrl ? next.includes(id) ? next.filter(x => x !== id) : next.concat(id) : [id]; }
     choose(next);
   });
+  // Which layers have keyframes; the others stay out of the list unless they are selected. Looked up again after a change, with pauses in long compositions.
+  let scanned = '', scanning = false, scanNext = 0;
   async function scanLayers() {
-    if (!opt.animated || !S || !S.comp) return; const comp = S.comp, all = S.layers.map(l => l.id);
-    for (let i = 0; i < all.length; i += 10) { const part = all.slice(i, i + 10), r = await Host.call('scan', { ids: part }); if (S.comp !== comp) return; part.forEach((id, j) => { hasKeys[id] = r[j]; }); }
-    layersUI();
+    if (localStorage.every || scanning || !S || !S.comp) return; // every: also list layers without keyframes, only used by the tests
+    const comp = S.comp, all = S.layers.map(l => l.id), sig = comp + '|' + S.rev + '|' + all; if (sig === scanned || (performance.now() < scanNext && scanned.startsWith(comp + '|'))) return;
+    scanning = true; const began = performance.now(); let news = false;
+    try {
+      for (let i = 0; i < all.length; i += 10) {
+        const part = all.slice(i, i + 10), r = await Host.call('scan', { ids: part }); if (S.comp !== comp) return;
+        part.forEach((id, j) => { if (r[j] !== undefined && hasKeys[id] !== r[j]) { hasKeys[id] = r[j]; news = true; } });
+      }
+      scanned = sig; if (news) layersUI();
+    } finally { scanning = false; scanNext = performance.now() + Math.max(1000, 15 * (performance.now() - began)); }
   }
 
   // ---------- switches ----------
@@ -1350,7 +1383,7 @@
   }
   function shelfUI() {
     const box = $('shelf'); box.textContent = '';
-    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = x.name + ': put this curve on the selected keyframes. With one selected, on the move to the next keyframe' + (x.keys.length > 2 ? '. Adds ' + (x.keys.length - 2) + ' in between.' : '.') + ' Right-click to rename, update or delete.'; b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
+    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = x.name + ': put this curve on the selected keyframes.' + (x.keys.length > 2 ? ' With one selected, on the move to the next keyframe. Adds ' + (x.keys.length - 2) + ' in between.' : ' With one selected, on both of its handles.') + ' Right-click to rename, update or delete.'; b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
   }
   function usePreset(x) {
     if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
@@ -1378,9 +1411,9 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
-  [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } size(); cv.focus(); }; });
+  [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
   function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fit(false); size(); cv.focus(); }
   ['absolute', 'stacked'].forEach(id => { $(id).onclick = () => show(viewNow() === id ? 'absolute' : id); });
@@ -1389,7 +1422,10 @@
   $('lock').onclick = () => {
     cv.focus(); if (!S || !S.comp) return;
     if (!lock && !pins.size) { pins = new Set(focus.size ? focus : ids().map(id => 'L' + id)); if (!pins.size) return Boot.say('Select a layer first, or pin something with the pin on the right of its name.'); lent = true; }
-    lock = !lock; if (!lock && lent) { pins = new Set(); lent = false; } focus = new Set(); toggles(); if (lock) accept(S); else read(null);
+    lock = !lock; if (lock && opt.live) { opt.live = false; save(); } if (!lock && lent) { pins = new Set(); lent = false; } focus = new Set(); toggles(); if (lock) read(ids()); else read(null);
+  };
+  $('live').onclick = () => {
+    cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); toggles(); if (S && S.comp) read(null);
   };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
@@ -1400,11 +1436,11 @@
   function size() { W = Math.max(AXIS + 1, $('graph').clientWidth - AXIS); H = Math.max(RULER + 1, $('graph').clientHeight - BASE); dirty = true; }
   addEventListener('resize', size);
   function refresh() {
-    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length && !shown.length ? 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
+    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length && !shown.length ? opt.live ? 'Nothing is selected in After Effects.' : 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
     fieldsUI(); dirty = true;
   }
 
   toggles(); size(); loop();
-  Host.start().then(() => read(null)).then(() => { setInterval(tick, 250); scanLayers(); Boot.note('Started'); })
+  Host.start().then(() => read(null)).then(() => { setInterval(tick, 250); Boot.note('Started'); })
     .catch(e => { Boot.note('START ' + e.message); $('empty').textContent = e.message; });
 })();

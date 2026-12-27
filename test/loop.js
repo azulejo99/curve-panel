@@ -5,7 +5,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
   const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1200, height: 560 } }), errs = [];
   pg.on('pageerror', e => errs.push(e.message)); pg.setDefaultTimeout(4000);
-  await pg.addInitScript(() => { localStorage.opt = localStorage.opt || JSON.stringify({ instant: true }); });
+  await pg.addInitScript(() => { localStorage.every = 1; localStorage.opt = localStorage.opt || JSON.stringify({ instant: true }); });
   await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') });
   await pg.goto('http://localhost:' + srv.address().port + '/'); await pg.waitForTimeout(500);
   const out = process.argv[2], ok = m => console.log('ok', m), wait = (ms = 400) => pg.waitForTimeout(ms), shot = n => out && pg.screenshot({ path: p.join(out, n + '.png') });

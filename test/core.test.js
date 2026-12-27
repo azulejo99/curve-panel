@@ -314,11 +314,14 @@ test('presets with keyframes in between: added, replaced, blocked, too short, li
   const kk = (o, t, a, b) => ({ o, t, v: [a, b], it: 'B', ot: 'B', ei: [[0, 40], [0, 70]], eo: [[0, 40], [0, 70]] }), xy = C.buildCurves(99, { path: [1], chain: [['T', 'T'], ['S', 'S']], name: 's', label: 's', kind: 'n', dims: 2, keys: [kk(0, 0, 0, 10), kk(1, 1, 50, 90)] });
   if (xy.length > 1) { const m = C.applyPreset(P, new Map([[xy[0], [0, 1]]]), .04, 0).keys.get(xy[0].uid); for (let t = 0; t <= 1; t += .1) { near(C.valueAt(xy[1], m, t), C.valueAt(xy[1], xy[1].prop.keys, t), .02); near(C.valueAt(xy[0], m, t), .5 * C.valueAt(src, src.prop.keys, t), 1e-3); } const both = C.applyPreset(P, new Map([[xy[0], [0, 1]], [xy[1], [0, 1]]]), .04, 0).keys.get(xy[0].uid); A.equal(both.length, 3); near(both[1].v[1], 98); }
 });
-test('presets with a single keyframe: the move to the next one, or into the last one', () => {
-  const two = C.presetFrom(new Map([[mk([key(0, 0, 0, 0, 70), key(1, 1, 10, 0, 60)]), [0, 1]]])), three = C.presetFrom(new Map([[mk([key(0, 0, 0), key(1, .5, 12), key(2, 1, 10)]), [0, 1, 2]]]));
-  const d = mk([key(0, 0, 0), key(1, 1, 50), key(2, 3, 20)]);
-  for (const P of [two, three]) for (const [one, pair] of [[0, [0, 1]], [1, [1, 2]], [2, [1, 2]]]) A.deepEqual(C.applyPreset(P, new Map([[d, [one]]]), .04, 0).keys.get(d.uid), C.applyPreset(P, new Map([[d, pair]]), .04, 0).keys.get(d.uid));
-  A.equal(C.applyPreset(two, new Map([[mk([key(0, 0, 5)]), [0]]]), .04, 0).done, 0); A.equal(C.applyPreset(three, new Map([[mk([key(0, 0, 5)]), [0]]]), .04, 0).done, 0);
+test('presets with a single keyframe: both of its own handles, or the whole shape on the move to the next one', () => {
+  const src = mk([key(0, 0, 0, 0, 70), key(1, 1, 10, 0, 60)]); src.prop.keys[0].eo[0] = [2, 70]; src.prop.keys[1].ei[0] = [4, 60]; const two = C.presetFrom(new Map([[src, [0, 1]]])), three = C.presetFrom(new Map([[mk([key(0, 0, 0), key(1, .5, 12), key(2, 1, 10)]), [0, 1, 2]]]));
+  const d = mk([key(0, 0, 0), key(1, 1, 50), key(2, 3, 20), key(3, 4, 60)]), was = d.prop.keys, go = (P, ks) => C.applyPreset(P, new Map([[d, ks]]), .04, 0).keys.get(d.uid);
+  let k = go(two, [1]); near(k[1].eo[0][1], 70); near(k[1].eo[0][0], .2 * -15); near(k[1].ei[0][1], 60); near(k[1].ei[0][0], .4 * 50); [0, 2, 3].forEach(n => { A.deepEqual(k[n].ei, was[n].ei); A.deepEqual(k[n].eo, was[n].eo); });
+  k = go(two, [0]); near(k[0].eo[0][1], 70); A.deepEqual(k[1].ei, was[1].ei); k = go(two, [3]); near(k[3].ei[0][1], 60); A.deepEqual(k[2].eo, was[2].eo);
+  k = go(two, [0, 2]); near(k[0].eo[0][1], 70); near(k[2].ei[0][1], 60); near(k[2].eo[0][1], 70); A.deepEqual(k[1].ei, was[1].ei); // apart from each other: each on its own
+  for (const [one, pair] of [[0, [0, 1]], [1, [1, 2]], [3, [2, 3]]]) A.deepEqual(go(three, [one]), go(three, pair));
+  const alone = mk([key(0, 0, 5)]); for (const P of [two, three]) A.equal(C.applyPreset(P, new Map([[alone, [0]]]), .04, 0).done, 0);
 });
 test('influence: read in percent, set at the same speed, on every selected keyframe, within the limits', () => {
   const c = mk([key(0, 0, 0, 40, 50), key(1, 1, 90, 10, 70), key(2, 3, 0, 10, 30)]), d = mk([key(0, 0, 0, 5, 20), key(1, 2, 9, 5, 20)]), S = new Map([[c, [0, 1, 2]], [d, [0, 1]]]);
@@ -333,4 +336,8 @@ test('mirrored values: curves going down get the opposite, handles too, and all 
   r = go('rightValue', S); near(h(r, u, 0, 'o') - h0(u, 0, 'o'), 4); near(h(r, d, 0, 'o') - h0(d, 0, 'o'), -4); r = go('leftValue', S, -4); near(h(r, u, 1, 'i') - h0(u, 1, 'i'), -4); near(h(r, d, 1, 'i') - h0(d, 1, 'i'), 4);
   r = go('keyTime', S, 5); near(r.get(d.uid)[1].t, 1.2); r = go('leftInfluence', S, 5); near(r.get(d.uid)[1].ei[0][1], r.get(u.uid)[1].ei[0][1]);
   const one = go('keyValue', new Map([[u, [1]], [d, [1]]])); near(v(one, u, 1), 94); near(v(one, d, 1), 16);
+});
+test('stagger: each group a step later than the one before, handles and distances kept, an unselected key stays', () => {
+  const a = mk([key(0, 0, 0), key(1, 1, 50)]), b = mk([key(0, 0, 0), key(1, 1, 50), key(2, 3, 9)]); b.uid = 'b'; b.id = 'b'; b.prop.keys.forEach(k => { k.eo = [[3, 40]]; k.ei = [[3, 40]]; });
+  const r = C.stagger(new Map([[a, [0, 1]], [b, [0, 1]]]), c => c === b ? 2 : 0, .08); near(r.get(a.uid)[1].t, 1); const k = r.get('b'); near(k[0].t, .16); near(k[1].t, 1.16); near(k[2].t, 3); near(k[0].eo[0][1], 40); near(k[0].eo[0][0], 3);
 });
