@@ -357,3 +357,13 @@ test('break: the handles look the same but no longer move together, smooth and e
   const e = C.equalHandles(new Map([[b, [1]]])).get(b.uid), q = after(b, e); A.ok(C.view(q, q.prop.keys).linked(1));
   const f = [key(0, 0, 0), key(1, 1, 50), key(2, 2, 0)]; f.forEach(k => { k.it = k.ot = 'B'; k.ei = [[0, 33]]; k.eo = [[0, 33]]; }); const z = mk(f), y = after(z, C.breakTangents(new Map([[z, [1]]])).get(z.uid)); A.equal(C.view(y, y.prop.keys).linked(1), false, 'flat as well');
 });
+test('the transform box squeezes keyframes of different curves onto one frame, and no curve holds the others back', () => {
+  const one = (id, t, extra = []) => { const ks = [key(0, t, 10), ...extra]; ks.forEach(k => { k.it = k.ot = 'B'; k.ei = [[20, 40]]; k.eo = [[20, 40]]; }); const c = mk(ks); c.uid = c.id = id; return c; }, a = one('a', 1), b = one('b', 1.4), c = one('c', 2);
+  const S = new Map([[a, [0]], [b, [0]], [c, [0]]]), run = (sx, at, sel = S) => C.scaleKeys(sel, sx, 1, at, () => 0, .04, 0), t = r => ['a', 'b', 'c'].map(u => +r.keys.get(u)[0].t.toFixed(3));
+  A.deepEqual(t(run(.5, 1)), [1, 1.2, 1.52]); let r = run(0, 1); A.deepEqual(t(r), [1, 1, 1]); near(r.sx, 0); A.deepEqual(t(run(0, 2)), [2, 2, 2]); A.deepEqual(t(run(-.5, 1)), [1, .8, .52]);
+  for (const u of ['a', 'b', 'c']) A.deepEqual([r.keys.get(u)[0].ei[0], r.keys.get(u)[0].eo[0]], [[20, 40], [20, 40]], 'a keyframe on its own only moves');
+  // one curve with two keyframes on neighbouring frames, and one with three
+  const d = one('d', 1.4, [key(1, 1.44, 20)]), e = one('e', 1, [key(1, 1.5, 20), key(2, 2, 30)]), M = new Map([[a, [0]], [c, [0]], [d, [0, 1]], [e, [0, 1, 2]]]); r = run(0, 1, M);
+  near(r.keys.get('c')[0].t, 1); [1, 1.04].forEach((x, i) => near(r.keys.get('d')[i].t, x)); [1, 1.04, 1.08].forEach((x, i) => near(r.keys.get('e')[i].t, x)); r.keys.get('e').forEach((k, i) => A.equal(k.v[0], [10, 20, 30][i])); r.keys.forEach(l => l.forEach(k => { A.ok(isFinite(k.ei[0][0]) && isFinite(k.eo[0][0])); A.ok(k.ei[0][1] > 0 && k.eo[0][1] <= 100); }));
+  r = run(0, 2, M); [1.92, 1.96, 2].forEach((x, i) => near(r.keys.get('e')[i].t, x)); [1.96, 2].forEach((x, i) => near(r.keys.get('d')[i].t, x, 1e-6)); r = run(.5, 1, M); near(r.keys.get('c')[0].t, 1.52); near(r.keys.get('d')[1].t - r.keys.get('d')[0].t, .04);
+});

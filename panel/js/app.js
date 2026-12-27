@@ -618,14 +618,14 @@
   }
   function drawRetime() {
     if (opt.instant) cv.dataset.retime = ''; if (!retiming) return; const d = drag && drag.type === 'retime' ? drag : null, l = d ? d.to : busy || settling ? (cuts.get([...cuts.keys()].pop())) : linesOf(selection()); if (!l) return;
-    const a = X(l[0]), b = X(l[l.length - 1]), at = d ? d.n : ghostLine === null ? hitLine(l, mouse.x) : -1; g.save(); g.fillStyle = 'rgba(255,211,77,.045)'; g.fillRect(a, RULER, b - a, H - RULER); g.strokeStyle = g.fillStyle = GOLD;
+    const a = X(l[0]), b = X(l[l.length - 1]), at = d ? d.n : ghostLine === null ? hitLine(l, mouse.x) : -1; g.save(); g.fillStyle = 'rgba(255,211,77,.025)'; g.fillRect(a, RULER, b - a, H - RULER); g.strokeStyle = g.fillStyle = GOLD;
     const line = (t, alpha, width, dash) => { const x = Math.round(X(t)) + .5; g.globalAlpha = alpha; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.setLineDash([]); return x; };
-    if (d && d.go) line(d.from[d.n], .3, 1, [3, 4]); if (ghostLine !== null && !d) line(ghostLine, .4, 1, [4, 4]);
-    l.forEach((t, n) => { const edge = !n || n === l.length - 1, x = line(t, n === at ? 1 : edge ? .45 : .75, n === at ? 2 : 1); [RULER + 5, H - 5].forEach(y => { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.fill(); }); });
+    if (d && d.go) line(d.from[d.n], .3, 1, [3, 4]); if (ghostLine !== null && !d) line(ghostLine, .28, 1, [4, 4]);
+    l.forEach((t, n) => { const edge = !n || n === l.length - 1, x = line(t, n === at ? .7 : edge ? .22 : .4, 1); [RULER + 5, H - 5].forEach(y => { g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 4, y); g.lineTo(x, y + 4); g.lineTo(x - 4, y); g.fill(); }); });
     // Arrow tips on both sides of the line under the mouse: it can go left and right. Drawn here, because another mouse cursor would flicker
     const on = at >= 0 && (d || (mouse.y >= RULER && mouse.y <= H && over)); if (on) {
       const x = Math.round(X(l[at])) + .5, y = C.clamp(mouse.y - 12, RULER + 22, H - 22); g.globalAlpha = 1; g.lineCap = g.lineJoin = 'round';
-      [['#1b1b1b', 5], [GOLD, 2]].forEach(([colour, wide]) => { g.strokeStyle = colour; g.lineWidth = wide; [-1, 1].forEach(s => { g.beginPath(); g.moveTo(x + s * 9, y - 6); g.lineTo(x + s * 15, y); g.lineTo(x + s * 9, y + 6); g.stroke(); }); });
+      [['#1b1b1b', 3.6, 1], [GOLD, 1.2, .8]].forEach(([colour, wide, alpha]) => { g.globalAlpha = alpha; g.strokeStyle = colour; g.lineWidth = wide; [-1, 1].forEach(s => { g.beginPath(); g.moveTo(x + s * 6, y - 4); g.lineTo(x + s * 10, y); g.lineTo(x + s * 6, y + 4); g.stroke(); }); });
     }
     g.restore(); if (opt.instant) { cv.dataset.retime = JSON.stringify(l.map(X)); cv.dataset.arrows = on ? at : ''; }
   }
@@ -732,9 +732,9 @@
       const x = X(c.prop.keys[m.k].t); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)), m.since, .5 * left]); if (!m.on) dirty = true;
     });
     const flat = levelNow(); if (flat !== lastFlat) { lastFlat = flat; flatAt = now; }
-    if (flat !== null) { const y = Math.round(flat) + .5; g.globalAlpha = .6; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(AXIS, y); g.lineTo(W, y); g.stroke(); g.globalAlpha = 1; levels(drag).forEach(([c, i, y2]) => { if (Math.abs(y2 - flat) < .6) rings.push([X(c.prop.keys[i].t), y2, flatAt, .5]); }); }
+    if (flat !== null) { const y = Math.round(flat) + .5; g.globalAlpha = .35; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(AXIS, y); g.lineTo(W, y); g.stroke(); g.globalAlpha = 1; levels(drag).forEach(([c, i, y2]) => { if (Math.abs(y2 - flat) < .6) rings.push([X(c.prop.keys[i].t), y2, flatAt, .5]); }); }
     if (opt.instant) cv.dataset.flat = flat === null ? '' : flat;
-    lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .3 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
+    lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .22 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
     rings.forEach(r => ring(...r)); if (opt.instant) cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); // read by the tests
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
@@ -764,9 +764,10 @@
     let fx = sx ? 1 + dx / ex : 1, fy = sy ? 1 + dy / ey : 1;
     if (e.shiftKey && sx && sy) fx = fy = 1 + (dx * ex + dy * ey) / (ex * ex + ey * ey);
     const snap = (f, len) => near(f, -1, Math.min(14 / Math.abs(len), .35)) ? -1 : f; // catches at the exact mirror image
-    if (sx) fx = snap(fx, ex); if (sy) fy = snap(fy, ey);
+    if (sx) { fx = snap(fx, ex); if (Math.abs(fx) < Math.min(9 / Math.abs(ex), .15)) fx = 0; } // and where the two sides meet: everything on one frame
+    if (sy) fy = snap(fy, ey);
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
-        const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start); d.flipX = r.sx < 0; d.flipY = r.sy < 0;
+        const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start); d.flipX = fx < 0; d.flipY = r.sy < 0;
     preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; // where the side being pulled is now
     const row = (name, f) => [name, plain(Math.round(f * 100)) + '%', f === -1 ? 'flipped' : ''];
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']);
