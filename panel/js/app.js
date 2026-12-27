@@ -553,20 +553,20 @@
   function meets(sel) {
     const now = performance.now();
     if (drag && drag.type === 'key' && drag.go && preview) {
-      const moved = [], own = new Set(); sel.forEach((ks, c) => { own.add(c.uid); const keys = keysOf(c); keys.forEach(key => { if (C.isPicked(keys, key, ks)) moved.push(key.t); }); });
+      const moved = [], whose = []; sel.forEach((ks, c) => { const keys = keysOf(c); keys.forEach(key => { if (C.isPicked(keys, key, ks)) { moved.push(key.t); whose.push(c.uid); } }); });
       const from = metFrom && metFrom.length === moved.length ? metFrom : moved; metFrom = moved;
-      shown.forEach(c => { if (!own.has(c.uid)) c.prop.keys.forEach((key, k) => {
-        const id = c.id + ':' + k, on = moved.some(t => Math.abs(t - key.t) < S.fd * .1), was = met.get(id); if (!on && !moved.some((t, i) => (t - key.t) * (from[i] - key.t) < 0)) { if (was) was.on = false; return; }
+      stays(drag.sel).forEach(([uid, at, c, k]) => {
+        const id = c.id + ':' + k, on = moved.some((t, i) => whose[i] !== uid && Math.abs(t - at) < S.fd * .1), was = met.get(id); if (!on && !moved.some((t, i) => whose[i] !== uid && (t - at) * (from[i] - at) < 0)) { if (was) was.on = false; return; }
         const m = was && (was.on || now - was.at < FLASH) ? was : { c: c.id, k, since: now }; m.at = now; m.on = on; met.set(id, m);
-      }); });
+      });
     } else { metFrom = null; met.forEach(m => { m.on = false; }); }
     const lines = new Map(), rings = [];
     met.forEach((m, id) => {
-      const c = shown.find(x => x.id === m.c), left = m.on ? 1 : opt.instant ? 0 : 1 - (now - m.at) / FLASH; if (left <= 0 || !c || !c.prop.keys[m.k]) return met.delete(id);
-      const x = X(c.prop.keys[m.k].t), y = scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, y, m.since, .5 * left]); if (!m.on) dirty = true;
+      const c = curves.find(x => x.id === m.c), left = m.on ? 1 : opt.instant ? 0 : 1 - (now - m.at) / FLASH; if (left <= 0 || !c || !c.prop.keys[m.k]) return met.delete(id);
+      const x = X(c.prop.keys[m.k].t); lines.set(x, Math.max(left, lines.get(x) || 0)); if (shown.includes(c)) rings.push([x, scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)), m.since, .5 * left]); if (!m.on) dirty = true;
     });
     lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .3 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
-    rings.forEach(r => ring(...r)); if (opt.instant) cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); // read by the tests
+    rings.forEach(r => ring(...r)); if (opt.instant) { cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); cv.dataset.met2 = lines.size; } // read by the tests
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
     const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
@@ -666,11 +666,18 @@
     preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, opt.same); d.tip = handleTip(d);
   }
   // Snap: close to the time of a keyframe of another parameter, what is dragged lands exactly on it. The grabbed keyframe goes first.
-  const NEAR = 9;
+  // Always clearly further than the half frame a keyframe jumps by itself, but the frame next to it stays within reach.
+  const snapReach = () => Math.max(14 * (T(1) - T(0)), .9 * S.fd);
+  // The keyframes that stay where they are, as [parameter, time, curve, number]. With Snap on also those of parameters that are not shown at the moment.
+  function stays(sel) {
+    const going = new Map(), out = [], done = new Set(); sel.forEach((ks, c) => going.set(c.uid, new Set([...(going.get(c.uid) || []), ...ks])));
+    (opt.snap ? shown.concat(curves.filter(c => !shown.includes(c))) : shown).forEach(c => { if (done.has(c.id)) return; done.add(c.id); const g = going.get(c.uid); c.prop.keys.forEach((k, i) => { if (!g || !g.has(i)) out.push([c.uid, k.t, c, i]); }); });
+    return out;
+  }
   function snapped(d, dT, free) {
-    const own = new Set([...d.sel.keys()].map(c => c.uid)), to = shown.filter(c => !own.has(c.uid)).flatMap(c => c.prop.keys.map(k => k.t)), reach = NEAR * (T(1) - T(0)), held = d.h.curve.prop.keys[d.h.k].t;
-    const closest = from => { let best = null; from.forEach(t => to.forEach(x => { const by = x - t; if (Math.abs(by - free) <= reach && (best === null || Math.abs(by - free) < Math.abs(best - free))) best = by; })); return best; };
-    const by = closest([held]), other = by === null ? closest([...d.sel].flatMap(([c, ks]) => ks.map(k => c.prop.keys[k].t))) : by; return other === null ? dT : other;
+    const to = stays(d.sel), reach = snapReach();
+    const closest = from => { let best = null; from.forEach(([u, t]) => to.forEach(([v, x]) => { const by = x - t; if (u !== v && Math.abs(by - free) <= reach && (best === null || Math.abs(by - free) < Math.abs(best - free))) best = by; })); return best; };
+    const by = closest([[d.h.curve.uid, d.h.curve.prop.keys[d.h.k].t]]), other = by === null ? closest([...d.sel].flatMap(([c, ks]) => ks.map(k => [c.uid, c.prop.keys[k].t]))) : by; return other === null ? dT : other;
   }
   function dragKey(d, p, e) {
     p = hold(d, p);
