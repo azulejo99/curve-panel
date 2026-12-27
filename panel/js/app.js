@@ -448,6 +448,24 @@
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
+  /* After deleting keyframes the curve is at its new shape right away. The way it came fills with its colour: strongest at the new curve, fading out towards the old one.
+     The far end catches up with the curve while all of it disappears. */
+  let sweep = null; const SWEEP = 1000;
+  function drawSweep(trace) {
+    if (!sweep) return; const p = (performance.now() - sweep.at) / SWEEP; if (p >= 1 || opt.instant) { sweep = null; return; } dirty = true;
+    const BANDS = sweep.list.length > 12 ? 7 : 16, strength = 1 - p * p, from = p * p * (3 - 2 * p) * .9;
+    sweep.list.forEach(o => {
+      const c = shown.find(x => x.id === o.c.id) || o.c, keys = keysOf(c), y = scaleOf(c); g.fillStyle = g.strokeStyle = c.color;
+      if (!keys.length || c === o.c && !shown.includes(c)) { g.globalAlpha = .5 * strength; g.lineWidth = 1.2; trace(C.view(o.c, o.keys), y); g.lineWidth = 1; g.globalAlpha = 1; return; } // nothing left of it
+      const pts = []; for (let x = AXIS; x <= W + 3; x += 3) { const t = T(x); pts.push([x, y.y(C.loopedAt(c, o.keys, t)), y.y(C.loopedAt(c, keys, t))]); }
+      if (!pts.some(q => Math.abs(q[1] - q[2]) > .5)) return;
+      for (let i = 0; i < BANDS; i++) { // each one reaches from a bit closer up to the new curve, so they add up towards it
+        const q = from + (1 - from) * i / BANDS; g.globalAlpha = .62 / BANDS * (.35 + 1.3 * i / BANDS) * strength; g.beginPath();
+        pts.forEach((k, n) => { const v = k[1] + (k[2] - k[1]) * q; if (n) g.lineTo(k[0], v); else g.moveTo(k[0], v); }); for (let n = pts.length - 1; n >= 0; n--) g.lineTo(pts[n][0], pts[n][2]); g.fill();
+      }
+      g.globalAlpha = 1;
+    });
+  }
   function draw() {
     rowsUI();
     dirty = false; tipUI(); const r = devicePixelRatio || 1;
@@ -529,6 +547,7 @@
       w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1; g.lineWidth = 1;
     });
     if (ghost && !drag) dirty = true; // keep drawing until it is gone
+    drawSweep(trace);
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
@@ -1073,7 +1092,7 @@
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
-    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }); }
+    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (playing) return stopPlay(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
