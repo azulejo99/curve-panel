@@ -65,3 +65,4 @@ body.anchor,body.anchor *{cursor:none!important}
 #fields section{transition:box-shadow .12s}#fields section.lit{box-shadow:0 0 0 1px var(--c),0 0 8px -1px var(--c)}
 #strip #fields{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.3fr);gap:6px}#strip #fields input{font-size:12.5px}#strip #fields section{margin:0;padding:4px 9px 3px;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 8px}#strip #fields #keyBox{grid-template-columns:repeat(2,minmax(0,1fr))}#strip #fields h3{font-size:11.5px}#strip #fields label{gap:0;font-size:10.5px;white-space:nowrap}#strip #fields #keyBox h3{justify-content:center}
 :disabled{pointer-events:none}
+#tip b.up{color:#8ccf96}#tip b.down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}

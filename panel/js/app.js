@@ -301,7 +301,7 @@
   // After Effects sometimes reacts to the same key press itself, so first see whether it already did the job.
   const pause = ms => new Promise(r => setTimeout(r, ms)), animation = d => JSON.stringify([d.comp, d.data, d.work]);
   let line = Promise.resolve(), known = '', waiting = 0; // known: the animation as the panel last saw it
-  function history(redo, button) { // button: After Effects cannot have seen a click, so no need to check
+  function history(redo, button) { leave(); // button: After Effects cannot have seen a click, so no need to check
     const name = redo ? 'REDO' : 'UNDO', idle = !waiting++, editing = busy || !!drag, pressed = known; Boot.note(name + (button ? ' button' : ' key'));
     line = line.then(async () => {
       while (busy || drag || reading || timeBusy) await pause(15);
@@ -392,10 +392,17 @@
       if (more) { const q = document.createElement('div'), l = document.createElement('i'); l.textContent = 'and ' + more + ' more'; q.append(l); el.append(q); }
     }
   }
+  // After letting go the box with the changes stays for a second and then fades away; a new drag, Escape or undo takes over at once
+  let tipTimer = 0, staying = false;
+  function stay() {
+    if (opt.instant || $('tip').hidden) return; staying = true; clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => { $('tip').classList.add('fade'); tipTimer = setTimeout(leave, 400); }, 1000);
+  }
+  function leave() { clearTimeout(tipTimer); staying = false; $('tip').classList.remove('fade'); dirty = true; }
   function tipUI() {
     whoUI();
-    const el = $('tip'), rows = drag && (preview || drag.type === 'work') && drag.tip; el.hidden = !rows; if (!rows) return;
-    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; q.append(n); }); el.append(q); });
+    const el = $('tip'), rows = drag && (preview || drag.type === 'work') && drag.tip; if (rows && staying) leave(); if (!rows && staying) return; el.hidden = !rows; if (!rows) return;
+    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; if (i === 1 && /[1-9]/.test(x)) n.className = x[0] === '+' ? 'up' : x[0] === '\u2212' || x[0] === '-' ? 'down' : ''; q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
     const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
@@ -901,7 +908,7 @@
     dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'grip') fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
-    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); drag = null; followed = !!d.home && !!preview;
+    const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); if (preview || (d.type === 'work' && d.go)) { tipUI(); stay(); } drag = null; followed = !!d.home && !!preview;
     if (d.inside && !d.go) d.type = 'box'; // just a click
     if (d.home && !preview) reframe();
     if (d.type === 'work') { refresh(); if (d.go && String(d.now) !== String(S.work)) setWork(d.now); return; }
