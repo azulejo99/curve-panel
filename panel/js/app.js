@@ -93,7 +93,7 @@
     }));
     S.data.forEach(L => { called[L.id] = namesOf(L.props); seen.add(L.id); }); keep(S, S.data); learnNames(); learnValues();
     colourCurves();
-    const ids = new Set(curves.map(c => c.id));
+    const ids = new Set(curves.map(c => c.id)); if (livePick && !curves.some(c => livePick.has(c.id))) livePick = null;
     if (aim && aim.whole.concat(aim.far.map(x => x[0])).every(id => S.data.some(L => L.id === id))) {
       const a = aim; aim = null; const far = a.far.map(([id, name, nth]) => curves.filter(c => c.layer === id && c.name === name)[nth - 1]).filter(Boolean);
       focus = new Set(a.rows.concat(far.map(c => c.id), curves.filter(c => a.whole.includes(c.layer) && C.nameMatches(c.name, filter)).map(c => c.id)).filter(id => ids.has(id)));
@@ -171,9 +171,11 @@
     }
     if (lock && !pins.size) { lock = false; toggles(); } savePins(); await read(ids()); if (opt.live && pins.size) Boot.say('Live is on, so pinned curves show again when you turn it off.');
   }
+  let livePick = null; // Live: the curves of the parameters that are selected in After Effects, null when only whole layers are
+  const inLive = c => !opt.live || !livePick || livePick.has(c.id);
   function applyFocus() {
-    const fits = curves.filter(c => C.nameMatches(c.name, filter)), live = new Set(ids()); focus = new Set(fits.filter(c => focus.has(c.id) && (!lock || isPinned(c))).map(c => c.id));
-    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : (!opt.live && isPinned(c)) || (live.has(c.layer) && chosen(c)));
+    const fits = curves.filter(c => C.nameMatches(c.name, filter)), live = new Set(ids()); focus = new Set(fits.filter(c => focus.has(c.id) && (!lock || isPinned(c)) && inLive(c)).map(c => c.id));
+    const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : (!opt.live && isPinned(c)) || (live.has(c.layer) && chosen(c) && inLive(c)));
     // Never keep keyframes selected on curves that are out of sight
     const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
   }
@@ -239,6 +241,10 @@
     const leaves = p.props.filter(x => x[2]), hits = new Map();
     leaves.forEach(([layer, path, , keys]) => curves.forEach(c => { if (c.uid === layer + ':' + path) hits.set(c.id, keys); }));
     if (!hits.size) p.props.filter(x => !x[2]).forEach(([layer, path]) => curves.forEach(c => { if (c.uid.startsWith(layer + ':' + path + '.')) hits.set(c.id, []); })); // a whole group, such as Transform
+    if (opt.live) {
+      livePick = hits.size ? new Set(hits.keys()) : null; hits.forEach((_, id) => closed.delete(curves.find(c => c.id === id).layer));
+      if (!hits.size) { theirs = null; focus = new Set(); picked = new Map(); return accept(S); }
+    }
     if (hits.size) {
       focus = new Set(hits.keys()); byList = true;
       picked = new Map([...hits].map(([id, keys]) => { const all = allKeys(id), some = keys.map(k => all[k - 1]).filter(t => t !== undefined); if (some.length && some.length < all.length) byList = false; return [id, some.length ? some : all]; }));
@@ -1179,7 +1185,8 @@
     if (S && S.comp) {
       const on = new Set(ids()), finding = C.hasTerms(filter), pinnedNow = new Set(pinned());
       S.layers.forEach(L => {
-        const held = pinnedNow.has(L.id); if (lock ? !held : !localStorage.every && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
+        const held = pinnedNow.has(L.id); if (opt.live && (!on.has(L.id) || (livePick && !curves.some(c => c.layer === L.id && inLive(c))))) return; // Live: the list, too, only has what is selected in After Effects
+        if (lock ? !held : !localStorage.every && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); f.appendChild(r);
@@ -1197,7 +1204,7 @@
         }
         mine.props.forEach(p => {
           const cs = curves.filter(c => c.prop === p);
-          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter) && (!lock || isPinned(c))) own(c); }); else if (!lock && C.nameMatches(p.label, filter)) fixed(p.label);
+          if (cs.length) cs.forEach(c => { if (C.nameMatches(c.name, filter) && (!lock || isPinned(c)) && inLive(c)) own(c); }); else if (!lock && !(opt.live && livePick) && C.nameMatches(p.label, filter)) fixed(p.label);
         });
       });
     }
@@ -1244,6 +1251,10 @@
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
   function choose(ids2, then) {
+    if (opt.live) { // the list follows After Effects, so a click only picks from what is there: a layer shows that one alone, the empty part shows all of it again
+      if (then) aim = then; else { const some = ids2.length && ids2.length < ids().length; focus = new Set(some ? curves.filter(c => ids2.includes(c.layer) && inLive(c)).map(c => c.id) : livePick || []); }
+      accept(S); return Promise.resolve();
+    }
     if (lock) { // only the pinned ones are listed: a click on a layer shows that one alone, the empty part shows all of them again
       if (then) aim = then; else { focus = new Set(); if (ids2.length < pinned().length) curves.forEach(c => { if (ids2.includes(c.layer) && isPinned(c)) focus.add(c.id); }); }
       accept(S); return Promise.resolve();
@@ -1280,7 +1291,7 @@
   function reach(rows, add) {
     const mine = rows.filter(x => x.dataset.curve).map(x => x.dataset.curve), whole = rows.filter(x => x.dataset.id).map(x => +x.dataset.id), far = rows.filter(x => x.dataset.name).map(x => [+x.dataset.layer, x.dataset.name, +x.dataset.nth]);
     const must = new Set(whole.concat(far.map(x => x[0]))), got = [...new Set(rows.map(x => +(x.dataset.layer || x.dataset.id)))].filter(id => must.has(id) || ids().includes(id)), want = { rows: add ? [...focus, ...mine] : mine, whole, far };
-    anchor = got[0]; if (lock || got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
+    anchor = got[0]; if (lock || opt.live || got.every(id => ids().includes(id))) { aim = want; return accept(S); } // nothing turns off in After Effects
     return choose(add ? [...new Set(ids().concat(got))] : got, want);
   }
   function band(d) {
@@ -1425,7 +1436,7 @@
     lock = !lock; if (lock && opt.live) { opt.live = false; save(); } if (!lock && lent) { pins = new Set(); lent = false; } focus = new Set(); toggles(); if (lock) read(ids()); else read(null);
   };
   $('live').onclick = () => {
-    cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); toggles(); if (S && S.comp) read(null);
+    cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
