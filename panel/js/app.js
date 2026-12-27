@@ -401,24 +401,27 @@
   function tipUI() {
     whoUI();
     const el = $('tip'), rows = drag && (preview || drag.type === 'work') && drag.tip; if (rows && staying) leave(); if (!rows && staying) return; el.hidden = !rows; if (!rows) return;
-    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'); r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; if (i === 1 && /[1-9]/.test(x)) n.className = x[0] === '+' ? 'up' : x[0] === '\u2212' || x[0] === '-' ? 'down' : ''; q.append(n); }); el.append(q); });
+    // [name, what] or [name, where it is now, how much it changed]: the change is green or red
+    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'), turn = x => /[1-9]/.test(x) ? x[0] === '+' ? 'up' : x[0] === '\u2212' ? 'down' : '' : ''; r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; if (i === (r.length === 3 && r.moved ? 2 : 1) && turn(x)) n.className = turn(x); q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
     const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
+  const moved = (name, now, by, unit = '') => Object.assign([name, plain(now) + unit, signed(by)], { moved: true });
   function keyTip(d, dT, split) {
     const c = d.h.curve, key = c.prop.keys[d.h.k], n = Math.round(dT / S.fd), many = count(), rows = [];
     if (split) return [['Split', '\u00B1' + Math.abs(n) + frames(n)]];
-    rows.push(['Time', signed(n) + frames(n), 'now ' + plain(Math.round((key.t + dT + S.start) / S.fd))]);
     const to = c.kind === 'n' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - dT) < 1e-4 && (!k.dup || k.mark));
-    if (to) rows.push(['Value', signed(to.v[c.dims[0]] - key.v[c.dims[0]]), 'now ' + plain(to.v[c.dims[0]])]);
+    if (to) rows.push(moved('Value', to.v[c.dims[0]], to.v[c.dims[0]] - key.v[c.dims[0]]));
+    rows.push(moved('Time', Math.round((key.t + dT + S.start) / S.fd), n));
     if (many > 1) rows.push(['Moving', many + ' keyframes']);
     return rows;
   }
   function handleTip(d) {
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
-    return [['Influence', plain(C.view(now, now.prop.keys).ease(k, d.h.side).i) + '%'], ['Time', signed(f('Time')) + ' frames'], ['Value', signed(f('Value'))]];
+    const g = x => C.readField(c, k, (o ? 'right' : 'left') + x, S.fd, S.start), row = (x, unit) => moved(x, f(x), +(f(x) - (+g(x) || 0)).toFixed(2), unit);
+    return [row('Value'), row('Time'), row('Influence', '%')];
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
@@ -531,7 +534,7 @@
     inOut(0, RULER, '#1e1e1e', '#292929'); inOut(H, BASE, '#1e1e1e', '#292929');
     // Close to the top and bottom the numbers fade a little and get a bit smaller; everywhere else they are full
     const zone = Math.min(95, (H - RULER) * .24), calm = y => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
-    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y); g.globalAlpha = .4 + .6 * k; g.font = (9 + 2 * k).toFixed(2) + 'px "Segoe UI",sans-serif'; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
+    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y); g.globalAlpha = .3 + .7 * k; g.font = (8.3 + 2.7 * k).toFixed(2) + 'px "Segoe UI",sans-serif'; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
     ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); });
     g.restore();
@@ -579,7 +582,7 @@
   /* ---------- retime ----------
      With the tool on, the selected keyframes get a line at their start and end. A click in between adds a line, dragging one retimes both sides of it, Alt+click takes it away.
      The lines belong to where the selected keyframes are, so undo brings back the lines as well. */
-  let retiming = false, ghostLine = null; const cuts = new Map(), GOLD = '#ffd34d';
+  let retiming = false, ghostLine = null, over = false; /* over: the mouse is in the graph */ const cuts = new Map(), GOLD = '#ffd34d';
   const spot = sel => [...sel].map(([c, ks]) => c.id + ':' + ks.map(k => c.prop.keys[k].t.toFixed(3))).join('|');
   function linesOf(sel) { // null when there is nothing to retime
     let lo = Infinity, hi = -Infinity; sel.forEach((ks, c) => ks.forEach(k => { lo = Math.min(lo, c.prop.keys[k].t); hi = Math.max(hi, c.prop.keys[k].t); })); if (!(hi - lo > S.fd * .5)) return null;
@@ -606,8 +609,8 @@
     if (!d.go && Math.abs(p.x - d.x) < 3) return; d.go = true; const n = d.n, was = d.from[n], up = t => Math.ceil((t + S.start) / S.fd - 1e-4) * S.fd - S.start, down = t => Math.floor((t + S.start) / S.fd + 1e-4) * S.fd - S.start;
     let t = Math.round((T(C.clamp(p.x, AXIS, W) + d.grab) + S.start) / S.fd) * S.fd - S.start; if (d.room[0] > -Infinity) t = Math.max(t, Math.min(was, up(d.room[0]))); if (d.room[1] < Infinity) t = Math.min(t, Math.max(was, down(d.room[1])));
     d.to = d.from.slice(); d.to[n] = t; const move = Math.round((t - was) / S.fd); preview = move ? C.retimeKeys(d.sel, d.from, d.to, S.fd, S.start) : null;
-    const part = i => plain(Math.round((d.to[i + 1] - d.to[i]) / (d.from[i + 1] - d.from[i]) * 100)) + '%'; d.tip = [['Line', signed(move) + frames(move), 'now ' + plain((t + S.start) / S.fd)]];
-    if (n) d.tip.push(['Before it', part(n - 1), 'as long']); if (n < d.from.length - 1) d.tip.push(['After it', part(n), 'as long']);
+    const part = i => plain(Math.round((d.to[i + 1] - d.to[i]) / (d.from[i + 1] - d.from[i]) * 100)) + '%'; d.tip = [moved('Line', (t + S.start) / S.fd, move)];
+    if (n) d.tip.push(['Before it', part(n - 1)]); if (n < d.from.length - 1) d.tip.push(['After it', part(n)]);
   }
   function endRetime(d) {
     if (!preview) { frozen = null; return refresh(); }
@@ -619,7 +622,12 @@
     const line = (t, alpha, width, dash) => { const x = Math.round(X(t)) + .5; g.globalAlpha = alpha; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.setLineDash([]); return x; };
     if (d && d.go) line(d.from[d.n], .3, 1, [3, 4]); if (ghostLine !== null && !d) line(ghostLine, .4, 1, [4, 4]);
     l.forEach((t, n) => { const edge = !n || n === l.length - 1, x = line(t, n === at ? 1 : edge ? .45 : .75, n === at ? 2 : 1); [RULER + 5, H - 5].forEach(y => { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.fill(); }); });
-    g.restore(); if (opt.instant) cv.dataset.retime = JSON.stringify(l.map(X));
+    // Arrow tips on both sides of the line under the mouse: it can go left and right. Drawn here, because another mouse cursor would flicker
+    const on = at >= 0 && (d || (mouse.y >= RULER && mouse.y <= H && over)); if (on) {
+      const x = Math.round(X(l[at])) + .5, y = C.clamp(mouse.y - 12, RULER + 22, H - 22); g.globalAlpha = 1; g.lineCap = g.lineJoin = 'round';
+      [['#1b1b1b', 5], [GOLD, 2]].forEach(([colour, wide]) => { g.strokeStyle = colour; g.lineWidth = wide; [-1, 1].forEach(s => { g.beginPath(); g.moveTo(x + s * 9, y - 6); g.lineTo(x + s * 15, y); g.lineTo(x + s * 9, y + 6); g.stroke(); }); });
+    }
+    g.restore(); if (opt.instant) { cv.dataset.retime = JSON.stringify(l.map(X)); cv.dataset.arrows = on ? at : ''; }
   }
   /* Where a click would put a line; true while the mouse is in the tool's area. The mouse stays the plain arrow there: After Effects sets it back to the arrow at every check,
      so any other one would flicker. The line under it getting thicker, or the dashed one, shows what a click does. */
@@ -781,9 +789,9 @@
     busy = false; await read(wanted ? wanted.list : ids());
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
+  cv.addEventListener('mouseleave', () => { over = false; if (retiming) dirty = true; if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
   function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -1211,7 +1219,7 @@
   }
   function fieldsUI() {
     const sel = selection(); let spatial = false;
-    sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; });
+    sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; }); $('break').classList.toggle('on', C.broken(sel));
     C.FIELDS.forEach(f => {
       const el = $('f_' + f), text = fieldText(f, sel);
       if (document.activeElement === el) return;
@@ -1467,8 +1475,8 @@
   $('break').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
     const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
-    const r = C.breakTangents(sel); if (!r) return Boot.say('There is nothing to break here: the handles already move on their own, or there are none.');
-    Boot.say('Broken: the two handles now move on their own. Smooth or Equal handles joins them again.'); write(r, 'Break tangents', null);
+    const joined = C.broken(sel), r = joined ? C.joinTangents(sel) : C.breakTangents(sel); if (!r) return Boot.say('This keyframe does not have a handle on both sides.');
+    Boot.say(joined ? 'Joined: the two handles move together again.' : 'Broken: the two handles now move on their own. Click again to join them.'); write(r, joined ? 'Join tangents' : 'Break tangents', null);
   };
   $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;

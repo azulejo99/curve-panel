@@ -27,14 +27,14 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #note{color:#8a8a8a;margin:12px 0;padding:10px 2px 0;border-top:1px solid #333;line-height:1.4;white-space:normal}
 #pop{position:absolute;width:90px;z-index:3}
 #settings{position:absolute;right:6px;top:36px;z-index:5;background:#2a2a2a;border:1px solid #111;padding:12px;box-shadow:0 4px 14px #0008}
-#settings label{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}#settings .chk{justify-content:flex-start}#settings .chk input{height:auto}.row{display:flex;gap:4px}
+#update{display:block;width:100%;height:28px;margin-bottom:12px;background:#2b5c96;border-color:#3b78bd;color:#fff}#update:hover{background:#346cae}#settings label{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}#settings .chk{justify-content:flex-start}#settings .chk input{height:auto}.row{display:flex;gap:4px}
 #margin{width:60px}
 #separate.hint{background:#2b5c96;color:#fff;outline:2px solid #4aa3ff}
 #fields input:not(:disabled):not(:focus){cursor:ew-resize}body.scrub,body.scrub *{cursor:ew-resize!important}
 select{font:inherit;color:inherit;background:#2e2e2e;border:1px solid #111;border-radius:3px;height:24px}
 .ly.pick,.pr.pick{background:#3d5f86;color:#fff}.tw{flex:none;width:14px;margin-right:-4px;text-align:center;font-weight:400;font-size:13px;color:#999}.tw:hover{color:#fff}
 button{display:inline-flex;align-items:center;justify-content:center;gap:5px}svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}svg .f{fill:currentColor;stroke:none}
-#tip{position:absolute;left:0;top:0;z-index:3;pointer-events:none;padding:5px 8px;background:#141414;border:1px solid #4a90e2;border-radius:4px;color:#eee;line-height:1.5;white-space:nowrap;font-variant-numeric:tabular-nums}#tip div{display:flex;justify-content:space-between;gap:12px}#tip b{font-weight:600}#tip i{font-style:normal;color:#9a9a9a}
+#tip{position:absolute;left:0;top:0;z-index:3;pointer-events:none;display:grid;grid-template-columns:auto auto auto;padding:6px 10px;background:rgba(18,18,18,.92);border-radius:5px;box-shadow:0 3px 12px #0007;color:#eee;line-height:1.55;white-space:nowrap;font-variant-numeric:tabular-nums}#tip div{display:contents}#tip div>:first-child{grid-column:1;color:#8f8f8f;margin-right:14px}#tip b{grid-column:2;text-align:right;font-weight:600}#tip i{font-style:normal;color:#9a9a9a}#tip i:nth-child(3):not(:empty){margin-left:12px;text-align:right}
 .pr span{flex:1;min-width:0}.pr .val{flex:none;width:62px;height:19px;padding:0 2px;font-size:12px;text-align:right;color:#8f8f8f;background:none;border:0;border-bottom:1px solid transparent;border-radius:0}.pr .val.set{color:#eee}.pr .val:not(:focus){cursor:ew-resize}.pr .val:hover{color:#6db3ff}.pr .val:focus{outline:none;color:#fff;border-bottom-color:#4a90e2}
 #fields input{height:20px;padding:0 1px;font-size:13px;background:none;border:0;border-bottom:1px solid transparent;border-radius:0}#fields input:not(:disabled):not(:focus):hover{color:#6db3ff}#fields input:focus{outline:none;color:#fff;border-bottom-color:#4a90e2}#fields input::placeholder{color:#666}
 #menu{position:fixed;z-index:20;background:#2b2b2b;border:1px solid #111;border-radius:5px;box-shadow:0 6px 20px rgba(0,0,0,.5);padding:8px;display:grid;grid-template-columns:auto auto;gap:0 10px}#menu[hidden]{display:none}
@@ -65,4 +65,4 @@ body.anchor,body.anchor *{cursor:none!important}
 #fields section{transition:box-shadow .12s}#fields section.lit{box-shadow:0 0 0 1px var(--c),0 0 8px -1px var(--c)}
 #strip #fields{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr) minmax(0,1.32fr);gap:5px}#strip #fields input{font-size:12.5px}#strip #fields section{margin:0;padding:2px 8px;grid-template-columns:15px repeat(3,minmax(0,1fr));gap:0 7px;align-items:center}#strip #fields #keyBox{grid-template-columns:15px repeat(2,minmax(0,1fr))}#strip #fields #rightBox{grid-template-columns:repeat(3,minmax(0,1fr)) 15px}#strip #fields h3{grid-row:1}#strip #fields #rightBox h3{grid-column:4}#strip #fields #rightBox label{grid-row:1}#strip #fields label{gap:0;font-size:10.5px;white-space:nowrap}
 :disabled{pointer-events:none}
-#tip b.up{color:#8ccf96}#tip b.down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}
+#tip .up{color:#8ccf96}#tip .down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}

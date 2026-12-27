@@ -198,7 +198,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   await pg.evaluate(() => { comp.L[0].locked = false; }); await pg.keyboard.press('Escape'); await pg.locator('.pr:not(.far)', { hasText: 'Position' }).click(); await pg.click('#smooth'); await wait(); n0 = (await undo()).length;
   await pg.click('#separate'); await wait(); A.equal((await undo()).length, n0 + 1); A.equal(await pg.locator('.pr:not(.far)', { hasText: 'X Position' }).count(), 1); A.equal(await pg.locator('.pr:not(.far)', { hasText: 'distance' }).count(), 0);
   r = await pg.evaluate(() => comp.L[0].kids[0].kids[0].fol.slice(0, 2).map(f => f.k.map(k => [k.eo[0].speed, Math.round(k.eo[0].influence), k.ot === KeyframeInterpolationType.BEZIER]))); A.deepEqual(r, [[[0, 33, true], [0, 33, true]], [[0, 33, true], [0, 33, true]]]); ok('separating keeps smoothing, one undo step');
-  await pg.click('#gear'); await shot('settings');
+  A.equal(await pg.locator('#update').isVisible(), false); A.ok(await pg.locator('#ver').isVisible()); await pg.click('#gear'); await pg.click('#update'); A.match(await pg.textContent('#msg'), /only works inside After Effects/); await shot('settings');
   const c0 = await pg.evaluate(() => calls); await pg.waitForTimeout(1000); console.log('idle calls/s', await pg.evaluate(() => calls) - c0);
   A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();
 })().catch(e => { console.error(e); process.exit(1); });

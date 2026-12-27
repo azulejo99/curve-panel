@@ -352,6 +352,8 @@ test('break: the handles look the same but no longer move together, smooth and e
   const w0 = C.view(c, c.prop.keys); A.ok(w0.linked(1)); const k = C.breakTangents(sel).get(c.uid), b = after(c, k), w = C.view(b, b.prop.keys); A.equal(w.linked(1), false); near(k[1].eo[0][0], 40, .05); near(k[1].ei[0][0], 40); A.equal(k[1].v[0], 50);
   A.equal(C.breakTangents(new Map([[b, [1]]])), null, 'already broken');
   for (const m of [undefined, 'length', 'angle']) { const g = { curve: b, k: 1, side: 'o' }, r = C.dragHandles(new Map([[b, [1]]]), g, 10, 20, m, false, true).get(b.uid); A.deepEqual(r[1].ei, b.prop.keys[1].ei, String(m)); A.notDeepEqual(r[1].eo, b.prop.keys[1].eo); }
+  A.equal(C.broken(sel), false); A.equal(C.broken(new Map([[b, [1]]])), true); A.equal(C.broken(new Map([[b, [1, 2]]])), true, 'the last one has one handle only'); A.equal(C.joinTangents(sel), null);
+  b.prop.keys[1].eo = [[80, 55]]; const j = C.joinTangents(new Map([[b, [1]]])).get(b.uid); near(j[1].ei[0][0], 60); near(j[1].eo[0][0], 60); near(j[1].ei[0][1], 30); near(j[1].eo[0][1], 55);
   const e = C.equalHandles(new Map([[b, [1]]])).get(b.uid), q = after(b, e); A.ok(C.view(q, q.prop.keys).linked(1));
   const f = [key(0, 0, 0), key(1, 1, 50), key(2, 2, 0)]; f.forEach(k => { k.it = k.ot = 'B'; k.ei = [[0, 33]]; k.eo = [[0, 33]]; }); const z = mk(f), y = after(z, C.breakTangents(new Map([[z, [1]]])).get(z.uid)); A.equal(C.view(y, y.prop.keys).linked(1), false, 'flat as well');
 });
