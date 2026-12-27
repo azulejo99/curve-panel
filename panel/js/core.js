@@ -581,6 +581,37 @@
     }, true);
     return { keys, sx: real, sy, clipped };
   }
+  /* Retime: vertical lines cut the selected keyframes into parts, and moving a line stretches the part on one side and squeezes the one on the other.
+     from and to: the lines before and after, in order. Values stay, handles keep their share of the way, and a keyframe that was smooth stays smooth. */
+  const warp = (from, to) => t => {
+    let n = 1; while (n < from.length - 1 && t > from[n]) n++;
+    const a = from[n - 1], b = from[n]; return t <= from[0] - EPS || t >= from[from.length - 1] + EPS ? t : to[n - 1] + (t - a) * (to[n] - to[n - 1]) / (b - a);
+  };
+  function retimeKeys(sel, from, to, fd, start) {
+    const at = warp(from, to), place = t => Math.round((at(t) + start) / fd) * fd - start;
+    return edit(sel, out => {
+      const mine = new Map(); sel.forEach((ks, c) => { if (!mine.has(c.uid)) mine.set(c.uid, { c, set: new Set() }); ks.forEach(k => mine.get(c.uid).set.add(k)); });
+      retime(out, sel, place);
+      mine.forEach(({ c, set }, uid) => { const old = c.prop.keys, now = out.get(uid);
+        now.forEach((key, n) => {
+          if (!key.ei || !key.eo) return; const was = old[key.o], k = key.o, r = [[k - 1, n - 1], [k + 1, n + 1]].map(([a, b]) => old[a] && now[b] ? Math.abs(now[b].t - key.t) / Math.abs(old[a].t - was.t) : 1);
+          if (!set.has(k) || r.every(x => Math.abs(x - 1) < 1e-9)) return;
+          key.ei = was.ei.map(e => e && [e[0] / r[0], e[1]]); key.eo = was.eo.map(e => e && [e[0] / r[1], e[1]]);
+          if (old[k - 1] && old[k + 1] && was.it === 'B' && was.ot === 'B') was.ei.forEach((e, d) => { // one angle before, one angle after
+            const o = was.eo[d]; if (!e || !o || Math.abs(e[0] - o[0]) > 1e-3 * Math.max(1, Math.abs(e[0]))) return; const s = (key.ei[d][0] + key.eo[d][0]) / 2; key.ei[d] = [s, key.ei[d][1]]; key.eo[d] = [s, key.eo[d][1]];
+          });
+        });
+      });
+    }, true);
+  }
+  // How far line n can go before two keyframes of one curve would end up on the same frame
+  function retimeRoom(sel, lines, n, fd) {
+    const least = (a, b) => { // the smallest length the part from a to b can have
+      let f = 0; sel.forEach((ks, c) => { const ts = ks.map(k => c.prop.keys[k].t).sort((x, y) => x - y); for (let i = 1; i < ts.length; i++) if (ts[i] > a + EPS && ts[i - 1] < b - EPS) f = Math.max(f, fd / (ts[i] - ts[i - 1])); });
+      return Math.max(fd, Math.min(1, f) * (b - a));
+    };
+    return [n ? lines[n - 1] + least(lines[n - 1], lines[n]) : -Infinity, n < lines.length - 1 ? lines[n + 1] - least(lines[n], lines[n + 1]) : Infinity];
+  }
   // Every group of curves later than the one before it, by the same number of frames; group(curve) is its number, 0 stays where it is
   function stagger(sel, group, step) {
     return edit(sel, out => { new Map([...sel.keys()].map(c => [c.uid, group(c)])).forEach((n, uid) => { if (n && step) retime(out, new Map([...sel].filter(([c]) => c.uid === uid)), t => t + n * step); }); }, true);
@@ -796,6 +827,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -422,7 +422,7 @@
     return [['Influence', plain(C.view(now, now.prop.keys).ease(k, d.h.side).i) + '%'], ['Time', signed(f('Time')) + ' frames'], ['Value', signed(f('Value'))]];
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
-  const haunt = () => { ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
+  const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
   function draw() {
     rowsUI();
     dirty = false; tipUI(); const r = devicePixelRatio || 1;
@@ -466,7 +466,7 @@
       g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, top - RULER); g.fillRect(AXIS, low, W - AXIS, H - low);
       g.fillStyle = '#505050'; [top, low].forEach(y => { if (y > RULER && y < H) g.fillRect(AXIS, Math.round(y), W - AXIS, 1); });
     }
-    if (!lanes) { const y = yAt(0); if (y > RULER && y < H) { g.fillStyle = ZERO; g.fillRect(AXIS, y - .5, W - AXIS, 1); } } // positive above, negative below
+    if (!lanes) { const y = yAt(0); if (y > RULER && y < H) { g.fillStyle = ZERO; g.fillRect(AXIS, Math.round(y - .5), W - AXIS, 1); } } // positive above, negative below
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
     const sel = selection();
     const trace = (w, y) => { // the path of a curve, from its first to its last keyframe
@@ -514,7 +514,7 @@
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
       keys.forEach((key, k) => {
         const x = X(key.t), yy = y.y(w.val(k)), on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
-        if (on && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
+        if (on && !retiming && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
           const here = part === side; g.globalAlpha = part && part !== 'key' && !here ? .3 : 1;
           g.strokeStyle = here ? SIDE[side] : '#9a9a9a'; g.lineWidth = here ? 2 : 1; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke(); g.lineWidth = 1;
           if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 9, 0, 7); g.fill(); g.globalAlpha = 1; }
@@ -524,7 +524,7 @@
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
-    if (drag && drag.stagger) drawLean(); else { drawFrame(); if (opt.instant) cv.dataset.lean = ''; }
+    drawRetime(); if (drag && drag.stagger) drawLean(); else { drawFrame(); if (opt.instant) cv.dataset.lean = ''; }
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     // Numbers all around: time at the top and bottom, values on the left and right
@@ -575,10 +575,59 @@
     return false;
   }
   // ---------- transform box ----------
+  /* ---------- retime ----------
+     With the tool on, the selected keyframes get a line at their start and end. A click in between adds a line, dragging one retimes both sides of it, Alt+click takes it away.
+     The lines belong to where the selected keyframes are, so undo brings back the lines as well. */
+  let retiming = false, ghostLine = null; const cuts = new Map(), GOLD = '#ffd34d';
+  const spot = sel => [...sel].map(([c, ks]) => c.id + ':' + ks.map(k => c.prop.keys[k].t.toFixed(3))).join('|');
+  function linesOf(sel) { // null when there is nothing to retime
+    let lo = Infinity, hi = -Infinity; sel.forEach((ks, c) => ks.forEach(k => { lo = Math.min(lo, c.prop.keys[k].t); hi = Math.max(hi, c.prop.keys[k].t); })); if (!(hi - lo > S.fd * .5)) return null;
+    const key = spot(sel); if (!cuts.has(key)) cuts.set(key, [lo, hi]); return cuts.get(key);
+  }
+  function setRetime(on) {
+    if (on && !(S && S.comp && linesOf(selection()))) { retiming = false; toggles(); return Boot.say('Select the keyframes to retime first, at least two at different times. Ctrl+A selects everything in the graph.'); }
+    retiming = on; cuts.clear(); ghostLine = null; cv.style.cursor = ''; hot = ''; if (on) Boot.say('Click to add a line, then drag it. Alt+click takes a line away.'); toggles(); refresh();
+  }
+  function hitLine(l, x) { let best = -1, d = 7; l.forEach((t, n) => { const r = Math.abs(X(t) - x); if (r < d) { d = r; best = n; } }); return best; }
+  function newLine(sel, l, x) { // on a keyframe close by, otherwise on the nearest frame; null too close to another line
+    let t = Math.round((T(x) + S.start) / S.fd) * S.fd - S.start, d = 8; sel.forEach((ks, c) => ks.forEach(k => { const q = c.prop.keys[k].t, r = Math.abs(X(q) - x); if (r < d) { d = r; t = q; } }));
+    return t > l[0] + S.fd * .5 && t < l[l.length - 1] - S.fd * .5 && l.every(q => Math.abs(q - t) > S.fd * .5) ? t : null;
+  }
+  function pressRetime(x, y, e) { // true when the press belongs to the tool
+    const sel = selection(), l = linesOf(sel); if (!l) return false; const near = hitLine(l, x); let n = near;
+    if (n < 0) {
+      if (x < X(l[0]) || x > X(l[l.length - 1])) return false; if (e.altKey) return true;
+      const t = newLine(sel, l, x); if (t === null) return true; l.push(t); l.sort((a, b) => a - b); n = l.indexOf(t);
+    } else if (e.altKey) { if (n > 0 && n < l.length - 1) l.splice(n, 1); ghostLine = null; refresh(); return true; }
+    ghostLine = null; drag = { type: 'retime', n, x, grab: X(l[n]) - x, sel, from: l.slice(), to: l.slice(), room: C.retimeRoom(sel, l, n, S.fd) }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); refresh(); return true;
+  }
+  function dragRetime(d, p) {
+    if (!d.go && Math.abs(p.x - d.x) < 3) return; d.go = true; const n = d.n, was = d.from[n], up = t => Math.ceil((t + S.start) / S.fd - 1e-4) * S.fd - S.start, down = t => Math.floor((t + S.start) / S.fd + 1e-4) * S.fd - S.start;
+    let t = Math.round((T(C.clamp(p.x, AXIS, W) + d.grab) + S.start) / S.fd) * S.fd - S.start; if (d.room[0] > -Infinity) t = Math.max(t, Math.min(was, up(d.room[0]))); if (d.room[1] < Infinity) t = Math.min(t, Math.max(was, down(d.room[1])));
+    d.to = d.from.slice(); d.to[n] = t; const move = Math.round((t - was) / S.fd); preview = move ? C.retimeKeys(d.sel, d.from, d.to, S.fd, S.start) : null;
+    const part = i => plain(Math.round((d.to[i + 1] - d.to[i]) / (d.from[i + 1] - d.from[i]) * 100)) + '%'; d.tip = [['Line', signed(move) + frames(move), 'now ' + plain((t + S.start) / S.fd)]];
+    if (n) d.tip.push(['Before it', part(n - 1), 'as long']); if (n < d.from.length - 1) d.tip.push(['After it', part(n), 'as long']);
+  }
+  function endRetime(d) {
+    if (!preview) { frozen = null; return refresh(); }
+    const after = timesAfter(preview), sel = new Map([...d.sel.keys()].map(c => [c, after.get(c.id) || []])); cuts.set([...sel].map(([c, ts]) => c.id + ':' + ts.map(t => t.toFixed(3))).join('|'), d.to); return write(preview, 'Retime keyframes', after);
+  }
+  function drawRetime() {
+    if (opt.instant) cv.dataset.retime = ''; if (!retiming) return; const d = drag && drag.type === 'retime' ? drag : null, l = d ? d.to : busy || settling ? (cuts.get([...cuts.keys()].pop())) : linesOf(selection()); if (!l) return;
+    const a = X(l[0]), b = X(l[l.length - 1]), at = d ? d.n : ghostLine === null ? hitLine(l, mouse.x) : -1; g.save(); g.fillStyle = 'rgba(255,211,77,.045)'; g.fillRect(a, RULER, b - a, H - RULER); g.strokeStyle = g.fillStyle = GOLD;
+    const line = (t, alpha, width, dash) => { const x = Math.round(X(t)) + .5; g.globalAlpha = alpha; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.setLineDash([]); return x; };
+    if (d && d.go) line(d.from[d.n], .3, 1, [3, 4]); if (ghostLine !== null && !d) line(ghostLine, .4, 1, [4, 4]);
+    l.forEach((t, n) => { const edge = !n || n === l.length - 1, x = line(t, n === at ? 1 : edge ? .45 : .75, n === at ? 2 : 1); [RULER + 5, H - 5].forEach(y => { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.fill(); }); });
+    g.restore(); if (opt.instant) cv.dataset.retime = JSON.stringify(l.map(X));
+  }
+  function overRetime(p) { // where a click would put a line; true while the mouse is in the tool's area
+    const sel = selection(), l = p.y >= RULER && p.y <= H && linesOf(sel), was = ghostLine; ghostLine = null; dirty = true; if (!l) return ''; if (hitLine(l, p.x) >= 0) return 'ew-resize';
+    if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return ''; ghostLine = newLine(sel, l, p.x); return 'copy';
+  }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
   const pivot = { x: .5, y: .5 }, OUT = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right
   function frame() {
-    if (!opt.transform || !S || !S.comp) return null;
+    if (!opt.transform || retiming || !S || !S.comp) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
     selection().forEach((ks, c) => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); if (c.kind === 'n') tall = true; keys.forEach((key, k) => {
       if (!C.isPicked(keys, key, ks)) return; const x = X(key.t), y = s.y(w.val(k)); n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); });
@@ -729,9 +778,9 @@
     busy = false; await read(wanted ? wanted.list : ids());
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; light(''); } });
+  cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
   function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { const c = overRetime(p); if (c) { cv.style.cursor = c; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -758,6 +807,7 @@
     if (e.button !== 0) return;
     const flag = hitWork(x, y); if (flag >= 0) { drag = { type: 'work', side: flag, x, off: S.work[flag] - T(x), now: S.work.slice() }; return refresh(); }
     if (y < RULER || y > H) { drag = { type: 'time' }; scrub(x); return; }
+    if (retiming && pressRetime(x, y, e)) return;
     let hk = hitKey(x, y), hh = hitHandle(x, y); const piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
       near8 = hitGrip(x, y), grip = first(near8, hk, hh) && near8; if (grip) hk = hh = null;
     if (piv) { document.body.classList.add('anchor'); drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
@@ -903,14 +953,16 @@
     } else if (d.type === 'key') {
       d.mods = { ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }; if (!dragKey(d, p, d.mods)) return;
     }
+    else if (d.type === 'retime') dragRetime(d, p);
     else if (d.type === 'pivot') dragPivot(d, p);
     else if (d.type === 'grip') { d.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(d, p, d.mods); }
-    dirty = true; if (d.type === 'key' || d.type === 'handle' || d.type === 'grip') fieldsUI();
+    dirty = true; if (['key', 'handle', 'grip', 'retime'].includes(d.type)) fieldsUI();
   });
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); if (preview || (d.type === 'work' && d.go)) { tipUI(); stay(); } drag = null; followed = !!d.home && !!preview;
     if (d.inside && !d.go) d.type = 'box'; // just a click
     if (d.home && !preview) reframe();
+    if (d.type === 'retime') return endRetime(d);
     if (d.type === 'work') { refresh(); if (d.go && String(d.now) !== String(S.work)) setWork(d.now); return; }
     if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.stagger ? 'Stagger keyframes' : d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
     if (d.type === 'field') {
@@ -985,7 +1037,7 @@
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }); }
-    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
+    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
   window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
@@ -1080,8 +1132,9 @@
   }
   const NAMES = { keyTime: 'Key Time', keyValue: 'Key Value', leftTime: 'Left Time', leftValue: 'Left Value', rightTime: 'Right Time', rightValue: 'Right Value', leftInfluence: 'Left Influence', rightInfluence: 'Right Influence' };
   const shownNum = x => num(Math.abs(x) < 5e-3 ? 0 : x, 2).replace('-', '\u2212');
-  C.FIELDS.forEach(f => {
-    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; l.className = /Influence/.test(f) ? 'pair' : /(left|right)Value/.test(f) ? 'low' : ''; // time and influence, the sideways part of a handle, share a line; value goes below
+  const RANK = f => /Value/.test(f) ? 0 : /Time/.test(f) ? 1 : 2; // value, time, influence
+  C.FIELDS.slice().sort((a, b) => RANK(a) - RANK(b)).forEach(f => {
+    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; l.className = /Influence/.test(f) ? 'pair' : /(left|right)Value/.test(f) ? 'alone' : ''; // below each other: value on a line of its own, time and influence, the sideways part, together
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
     wire(i, f);
@@ -1463,7 +1516,7 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
@@ -1471,6 +1524,7 @@
   ['absolute', 'stacked'].forEach(id => { $(id).onclick = () => show(viewNow() === id ? 'absolute' : id); });
   if (!['relative', 'positive'].includes(opt.kind)) opt.kind = opt.positive ? 'positive' : 'relative';
   holdMenu($('relative'), 'Relative view', [['relative', 'Relative', 'Every curve at the same height'], ['positive', 'Relative +', 'Curves that go down are shown upside down, so all of them rise. Only the picture changes, not the values.']], () => opt.kind, () => show(viewNow() === opt.kind ? 'absolute' : opt.kind), way => { opt.kind = way; show(way); });
+  $('retime').onclick = () => { cv.focus(); if (!busy && !settling) setRetime(!retiming); };
   $('lock').onclick = () => {
     cv.focus(); if (!S || !S.comp) return;
     if (!lock && !pins.size) { pins = new Set(focus.size ? focus : ids().map(id => 'L' + id)); if (!pins.size) return Boot.say('Select a layer first, or pin something with the pin on the right of its name.'); lent = true; }

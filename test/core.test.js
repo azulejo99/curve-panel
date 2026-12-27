@@ -341,3 +341,9 @@ test('stagger: each group a step later than the one before, handles and distance
   const a = mk([key(0, 0, 0), key(1, 1, 50)]), b = mk([key(0, 0, 0), key(1, 1, 50), key(2, 3, 9)]); b.uid = 'b'; b.id = 'b'; b.prop.keys.forEach(k => { k.eo = [[3, 40]]; k.ei = [[3, 40]]; });
   const r = C.stagger(new Map([[a, [0, 1]], [b, [0, 1]]]), c => c === b ? 2 : 0, .08); near(r.get(a.uid)[1].t, 1); const k = r.get('b'); near(k[0].t, .16); near(k[1].t, 1.16); near(k[2].t, 3); near(k[0].eo[0][1], 40); near(k[0].eo[0][0], 3);
 });
+test('retime: lines squeeze one side and stretch the other, smooth stays smooth, never two keyframes on one frame', () => {
+  const ks = [key(0, 0, 0), key(1, 1, 50), key(2, 2, 80), key(3, 4, 100), key(4, 6, 0)]; ks.forEach(k => { k.it = k.ot = 'B'; k.ei = [[40, 30]]; k.eo = [[40, 60]]; }); ks[3].eo = [[10, 50]]; const c = mk(ks), sel = new Map([[c, [0, 1, 2, 3]]]);
+  const k = C.retimeKeys(sel, [0, 2, 4], [0, 1, 4], .04, 0).get(c.uid); [0, .52, 1, 4, 6].forEach((t, i) => near(k[i].t, t, .021)); A.deepEqual(k.map(q => q.v[0]), [0, 50, 80, 100, 0]);
+  near(k[2].ei[0][0], k[2].eo[0][0]); near(k[2].ei[0][1], 30); near(k[2].eo[0][1], 60); A.ok(k[2].ei[0][0] > 40 && k[2].ei[0][0] < 90); near(k[3].ei[0][0], 40 * 2 / 3); near(k[3].eo[0][0], 10); A.deepEqual(k[4], c.prop.keys[4]);
+  const room = C.retimeRoom(sel, [0, 2, 4], 1, .04); near(room[0], .08); near(room[1], 3.96); const e = C.retimeKeys(sel, [0, 2, 4], [0, .08, 4], .04, 0).get(c.uid); A.equal(e.length, 5); [0, .04, .08].forEach((t, i) => near(e[i].t, t)); A.equal(C.retimeRoom(sel, [0, 4], 0, .04)[0], -Infinity);
+});
