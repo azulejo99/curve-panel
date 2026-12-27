@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, animated: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -159,6 +159,7 @@
   const trail = new Map(), mark = () => { const k = JSON.stringify([S.comp, S.data]); trail.delete(k); trail.set(k, new Map(picked)); if (trail.size > 30) trail.delete(trail.keys().next().value); };
   function retrace() { const p = trail.get(JSON.stringify([S.comp, S.data])); if (p) picked = new Map([...p].filter(([id]) => curves.some(c => c.id === id))); }
   async function write(edited, label, pickedAfter) {
+    fresh = false;
     const ops = [];
     edited.forEach((keys, uid) => {
       const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), op = C.makeOp(c.layer, c.prop, keys);
@@ -182,7 +183,9 @@
   /* Selecting parameters in After Effects' timeline shows just those here, with the same keyframes selected.
      Only a new choice made there counts; changes that come from the panel's own edits are taken as they are. */
   let timeline = '[]', acted = 0, theirs = null; // theirs: what is shown because of the timeline, until something else is chosen here
+  let again = false, fresh = false; // again: back from After Effects, so what is selected there counts even if it did not change; fresh: just taken over, so the first click only wakes the panel
   function followTimeline(p, acts) {
+    if (again) { again = false; if (!count() && (!focus.size || theirs === [...focus].join()) && (p.props || []).some(x => x[3].length)) { timeline = ''; acted = acts; } }
     const now = JSON.stringify(p.props || []); if (now === timeline && acts === acted) return;
     if (acts === acted && !lock && String(p.sel) !== String(S.sel)) return; // the layers are read first
     const own = acts !== acted, same = now === timeline; timeline = now; acted = acts; if (own || same || lock) return;
@@ -192,7 +195,7 @@
     if (hits.size) {
       focus = new Set(hits.keys()); byList = true;
       picked = new Map([...hits].map(([id, keys]) => { const all = allKeys(id), some = keys.map(k => all[k - 1]).filter(t => t !== undefined); if (some.length && some.length < all.length) byList = false; return [id, some.length ? some : all]; }));
-      theirs = [...focus].join(); return accept(S);
+      theirs = [...focus].join(); fresh = true; return accept(S);
     }
     if (!p.props.length && theirs !== null && theirs === [...focus].join()) { theirs = null; focus = new Set(); picked = new Map(); accept(S); } // nothing chosen there any more: everything again
   }
@@ -223,6 +226,20 @@
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
   }
+  // Coming back from After Effects, by hovering or clicking: take the keyboard and look right away at what is selected there. Shortcuts wait for that.
+  let away = false, arriving = null;
+  function arrive() { if (away) { away = false; again = true; look(); } }
+  function look() {
+    const mine = arriving = (async () => { while (polling || reading) await pause(10); await tick(); })().finally(() => { if (arriving === mine) arriving = null; });
+  }
+  function ready(fn) { if (!arriving && again && !lock) look(); return arriving ? arriving.then(fn) : fn(); }
+  window.addEventListener('blur', () => { away = true; });
+  window.addEventListener('focus', arrive);
+  document.documentElement.addEventListener('mouseenter', e => {
+    if (e.buttons || drag) return;
+    if (!document.hasFocus()) { away = true; window.focus(); if (!typing()) cv.focus(); Host.front(); setTimeout(() => Boot.note('keyboard on hover: ' + (document.hasFocus() ? 'yes' : 'no')), 300); }
+    arrive();
+  });
   // Undo and redo run in order, even when pressed quickly or while an edit is still being written.
   // After Effects sometimes reacts to the same key press itself, so first see whether it already did the job.
   const pause = ms => new Promise(r => setTimeout(r, ms)), animation = d => JSON.stringify([d.comp, d.data, d.work]);
@@ -530,7 +547,7 @@
     const f = opt.instant ? 1 : Math.min(1, (performance.now() - since) / 140), e = 1 - (1 - f) * (1 - f);
     g.beginPath(); g.arc(x, y, 26 - 13 * e, 0, 7); g.globalAlpha = (.3 + .7 * e) * strength; g.strokeStyle = '#111'; g.lineWidth = 2.5; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; if (f < 1) dirty = true;
   }
-  // Dragged keyframes that come to the same time as a keyframe of another parameter: a line through both and a ring around the other one. Nothing snaps.
+  // Dragged keyframes that come to the same time as a keyframe of another parameter: a line through both and a ring around the other one. Only the Snap button makes them catch.
   // After a fast drag past one, or on moving on, it fades quickly.
   let met = new Map(), metFrom = null; const FLASH = 350;
   function meets(sel) {
@@ -563,7 +580,7 @@
     pivot.x = on(best.x, q.x0, q.x1); pivot.y = on(best.y, q.y0, q.y1);
   }
   function dragGrip(d, p, e) {
-    const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
+    p = hold(d, p); const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 3) return; d.go = true;
     // The still point: the opposite side, or the anchor with Ctrl. An anchor on the very side being pulled cannot hold anything, so the opposite side does.
     const still = (side, a, b, mid) => e.ctrlKey && !near(mid, side < 0 ? a : b, 1) ? mid : side < 0 ? b : a;
     const ax = still(sx, q.x0, q.x1, q.px), ay = still(sy, q.y0, q.y1, q.py), ex = (sx < 0 ? q.x0 : q.x1) - ax, ey = (sy < 0 ? q.y0 : q.y1) - ay;
@@ -573,7 +590,7 @@
     if (sx) fx = snap(fx, ex); if (sy) fy = snap(fy, ey);
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
         const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start); d.flipX = r.sx < 0; d.flipY = r.sy < 0;
-    preview = r.sx === 1 && r.sy === 1 ? null : r.keys;
+    preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; // where the side being pulled is now
     const row = (name, f) => [name, plain(Math.round(f * 100)) + '%', f === -1 ? 'flipped' : ''];
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']);
   }
@@ -608,7 +625,7 @@
     const hk = hitKey(x, y), hh = hitHandle(x, y), piv = !e.ctrlKey && hitPivot(x, y), // Ctrl+click on the curve adds a keyframe, also under the anchor
       grip = !hk && !hh && hitGrip(x, y);
     if (piv) { document.body.classList.add('anchor'); drag = { type: 'pivot', q: piv, dx: x - piv.px, dy: y - piv.py };
-    } else if (grip) { drag = { type: 'grip', q: grip.q, sx: grip.sx, sy: grip.sy, x, y };
+    } else if (grip) { const q = grip.q; drag = { type: 'grip', q, sx: grip.sx, sy: grip.sy, x, y, px: x, py: y, ta: T(x), va: level(y), box: { t: [q.x0, q.x1, q.px].map(T), v: [q.y0, q.y1, q.py].map(level) } };
     } else if (hh && (!hk || hh.d < hk.d)) {
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
@@ -617,29 +634,20 @@
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add, held } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { drag = { type: 'box', x, y, add: e.shiftKey }; }
+    if (drag && drag.type !== 'box') fresh = false;
     if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'grip')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
   });
-  let lastX = null; // where the mouse was last seen
   function scrub(x) {
     let t = Math.round((T(x) + S.start) / S.fd) * S.fd - S.start, d = 7;
     shown.forEach(c => c.prop.keys.forEach(k => { const q = Math.abs(X(k.t) - x); if (q < d) { d = q; t = k.t; } }));
     sendTime(C.clamp(t, 0, S.dur - S.fd));
   }
-  // J held, as in Cinema 4D: moving the mouse left and right, anywhere in the panel, moves the time along, from where it is. No click needed; clicks do nothing meanwhile.
-  function jog(on) {
-    if (on ? drag || !S || !S.comp : !drag || drag.type !== 'jog') return;
-    drag = on ? { type: 'jog', x: null, t: S.t } : null; document.body.classList.toggle('scrub', on); dirty = true;
-  }
-  ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel'].forEach(n => window.addEventListener(n, e => { if (drag && drag.type === 'jog') { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false }));
-  window.addEventListener('mousemove', e => {
-    const d = drag; if (!d || d.type !== 'jog') { lastX = e.clientX; return; } if (d.x === null) d.x = lastX === null ? e.clientX : lastX; lastX = e.clientX;
-    sendTime(C.clamp(Math.round((d.t + S.start + T(e.clientX) - T(d.x)) / S.fd) * S.fd - S.start, 0, S.dur - S.fd));
-  });
   // The grabbed spot is remembered as a time and a value, so the keyframe stays under the mouse while the view moves
   const level = y => V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
   function hold(d, p) {
-    d.x = X(d.ta); d.y = H - (d.va - V.v0) / (V.v1 - V.v0) * (H - RULER); d.sc = scaleOf(d.h.curve);
+    d.x = X(d.ta); d.y = H - (d.va - V.v0) / (V.v1 - V.v0) * (H - RULER); if (d.h) d.sc = scaleOf(d.h.curve);
+    if (d.type === 'grip') { const x = d.box.t.map(X), y = d.box.v.map(v => H - (v - V.v0) / (V.v1 - V.v0) * (H - RULER)); d.q = Object.assign({}, d.q, { x0: x[0], x1: x[1], px: x[2], y0: y[0], y1: y[1], py: y[2] }); }
     return { x: C.clamp(p.x, Math.min(d.px, AXIS + 14), Math.max(d.px, W - 14)), y: C.clamp(p.y, Math.min(d.py, RULER + 14), Math.max(d.py, H - 14)) }; // with the mouse outside, what is dragged waits at the edge, in sight
   }
   // Shift: only sideways, or only up and down. The first bit of the way decides, and that stays until Shift is let go, also back at the start.
@@ -657,6 +665,13 @@
     const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
     preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, opt.same); d.tip = handleTip(d);
   }
+  // Snap: close to the time of a keyframe of another parameter, what is dragged lands exactly on it. The grabbed keyframe goes first.
+  const NEAR = 9;
+  function snapped(d, dT, free) {
+    const own = new Set([...d.sel.keys()].map(c => c.uid)), to = shown.filter(c => !own.has(c.uid)).flatMap(c => c.prop.keys.map(k => k.t)), reach = NEAR * (T(1) - T(0)), held = d.h.curve.prop.keys[d.h.k].t;
+    const closest = from => { let best = null; from.forEach(t => to.forEach(x => { const by = x - t; if (Math.abs(by - free) <= reach && (best === null || Math.abs(by - free) < Math.abs(best - free))) best = by; })); return best; };
+    const by = closest([held]), other = by === null ? closest([...d.sel].flatMap(([c, ks]) => ks.map(k => c.prop.keys[k].t))) : by; return other === null ? dT : other;
+  }
   function dragKey(d, p, e) {
     p = hold(d, p);
     let dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < 4) return false; d.go = true;
@@ -666,7 +681,7 @@
       Boot.say(d.h.curve.prop.lead ? 'Joined Position only moves sideways here. Click "Separate X and Y" on the right to move it up and down.' : 'This property follows a path, so its keyframes only move sideways here.', true);
       if (!opt.side) $('side').click();
     }
-    const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
+    const t = d.h.curve.prop.keys[d.h.k].t; let dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0; if (opt.snap && dx && !e.altKey) dT = snapped(d, dT, T(dx) - T(0));
     d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
     if (e.altKey) {
       if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
@@ -677,14 +692,19 @@
     d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
     return true;
   }
-  /* Dragging a keyframe or a handle past an edge takes the view along. The further out the mouse, the faster; it speeds up and slows down gently.
+  const redrag = d => (d.type === 'key' ? dragKey : d.type === 'grip' ? dragGrip : dragHandle)(d, mouse, d.mods);
+  /* Dragging a keyframe, a handle or a side of the transform box past an edge takes the view along. The further out the mouse, the faster; it speeds up and slows down gently.
      The side being left behind moves slower at first, which zooms out a little. */
   const ZONE = 30, RAMP = 80;
   function follow(dt) {
-    const d = drag; if (!d || (d.type !== 'key' && d.type !== 'handle') || !d.go || !preview || !d.mods) return;
-    const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && d.type === 'key' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
-    let kx = X(key.t + (d.dT || 0)), ky = d.sc.y(to ? to.v[c.dims[0]] : C.view(c, c.prop.keys).val(d.h.k)); const slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12;
-    if (d.type === 'handle') { const w = C.view(c, preview.get(c.uid)), o = w.offset(d.h.k, d.h.side); kx = X(key.t + o.t); ky = d.sc.y(w.val(d.h.k) + o.v); }
+    const d = drag; if (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods) return;
+    const slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12; let kx, ky;
+    if (d.type === 'grip') { kx = d.at.x; ky = d.at.y; }
+    else {
+      const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && d.type === 'key' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
+      kx = X(key.t + (d.dT || 0)); ky = d.sc.y(to ? to.v[c.dims[0]] : C.view(c, c.prop.keys).val(d.h.k));
+      if (d.type === 'handle') { const w = C.view(c, preview.get(c.uid)), o = w.offset(d.h.k, d.h.side); kx = X(key.t + o.t); ky = d.sc.y(w.val(d.h.k) + o.v); }
+    }
     // Nothing moves until the mouse goes further out than where it started, nor when the keyframe itself has stopped, for example at 100 %
     const push = (at, start, key, lo, hi, slack) => {
       const far = Math.max(hi - ZONE, Math.min(start + 8, hi - 4)), near = Math.min(lo + ZONE, Math.max(start - 8, lo + 4));
@@ -699,7 +719,7 @@
       return speed > 0 ? [a + lag, b + step] : [a + step, b + lag];
     };
     const t = side(V.t0, V.t1, home.t0, home.t1, v.x), l = side(V.v0, V.v1, home.v0, home.v1, -v.y);
-    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; (d.type === 'key' ? dragKey : dragHandle)(d, mouse, d.mods); dirty = true; fieldsUI();
+    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; redrag(d); dirty = true; fieldsUI();
   }
   // After an edit the view travels quickly to where it belongs instead of jumping. In Relative the curves change scale as well, along the same way.
   const ranges = () => opt.relative ? new Map(shown.map(c => [c.id, range(c)])) : null;
@@ -713,12 +733,12 @@
     const f = C.clamp((performance.now() - glide.at) / glide.ms, 0, 1), q = glide.q = f * f * (3 - 2 * f), v = {};
     Object.keys(glide.to).forEach(k => { v[k] = glide.from[k] + (glide.to[k] - glide.from[k]) * q; });
     V = f < 1 ? v : glide.to; if (f < 1) glide.now = V; else glide = null;
-    if (drag && drag.go && drag.mods) (drag.type === 'key' ? dragKey : dragHandle)(drag, mouse, drag.mods); // keeps up with the mouse
+    if (drag && drag.go && drag.mods) redrag(drag); // keeps up with the mouse
   }
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
   window.addEventListener('mousemove', e => {
-    if (!drag || drag.type === 'nudge' || drag.type === 'list' || drag.type === 'jog') return;
+    if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
     if (drag.type === 'field') {
       const d = drag, step = e.clientX - d.x;
       if (!d.go && Math.abs(step) < 4) return;
@@ -753,6 +773,7 @@
       frozen = null; return refresh();
     }
     if (d.type === 'box') {
+      const first = fresh; fresh = false; if (first && !d.add && count() && Math.abs(mouse.x - d.x) <= 3 && Math.abs(mouse.y - d.y) <= 3) { frozen = null; return refresh(); }
       const whole = byList || !count(); byList = false; if (!d.add) picked = new Map();
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
       if (x1 - x0 > 3 || y1 - y0 > 3) {
@@ -806,24 +827,23 @@
   window.addEventListener('keydown', e => {
     if (typing()) return;
     const k = e.keyCode;
-    if (e.altKey && !e.ctrlKey && (k === 69 || k === 83)) { e.preventDefault(); if (!e.repeat) shape(k === 69 ? 'smooth' : 'flow'); return; } // as in Cinema 4D
+    if (e.altKey && !e.ctrlKey && (k === 69 || k === 83)) { e.preventDefault(); if (!e.repeat) ready(() => shape(k === 69 ? 'smooth' : 'flow')); return; } // as in Cinema 4D
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 65) { e.preventDefault(); return selectAll(); }
-    if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return copy(); }
+    if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return ready(copy); }
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
-    if (k === 74) { if (!e.repeat) jog(true); return; }
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 72) frameAll(); else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
-    else if (k === 46 || k === 8) { e.preventDefault(); if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }
+    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) write(C.removeKeys(selection()), 'Delete keyframes', new Map()); }); }
     else if (k === 27) { if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else picked = new Map(); refresh(); }
   });
   // Windows plays an alert for every Alt+letter that comes back to it, and the browser gives them all back, even when a page has used them. The only exception
   // is a letter that is some element's access key. That is all the two empty elements with accesskey e and s in index.html are for; the work is done above.
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
-  window.addEventListener('keyup', e => { if (e.keyCode === 74) jog(false); if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
-  window.addEventListener('blur', () => { held = {}; jog(false); Boot.note('keyboard left the panel'); });
+  window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
+  window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });
   window.addEventListener('focus', () => Boot.note('keyboard back in the panel'));
   $('undo').onclick = () => { history(false, true); cv.focus(); }; $('redo').onclick = () => { history(true, true); cv.focus(); };
 
@@ -1204,8 +1224,8 @@
     Boot.say(''); if (r.added) byList = false; write(r.keys, r.added ? 'Add middle keyframe' : 'Fit handles', r.added ? timesAfter(r.keys) : null);
   };
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'relative', 'positive', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('lock').classList.toggle('on', lock); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['same', 'autozoom', 'side', 'animated', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } if (k === 'animated') { layersUI(); scanLayers(); } size(); cv.focus(); }; });
   [['byParam', 'param'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the four views is always on; clicking the active one goes back to Absolute
   ['absolute', 'relative', 'positive', 'stacked'].forEach(id => { $(id).onclick = () => {

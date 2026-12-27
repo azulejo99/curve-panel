@@ -60,7 +60,7 @@
   const snap = () => { const o = []; const w = g => g.kids.forEach(p => p.kids ? w(p) : o.push([p, p.k.map(x => ({ ...x })), p.expression])); comp.L.forEach(l => { w(l); o.push([l, 0, 0, l.name]); }); return o; };
   window.$ = { global: {}, os: 'mock' }; window.comp = comp; const ae = window.$;
   let hostSrc; window.calls = 0;
-  window.__adobe_cep__ = { registerKeyEventsInterest(s) { window.keysAsked = JSON.parse(s); }, evalScript(s, cb) {
+  window.__adobe_cep__ = { requestOpenExtension(id) { (window.fronts = window.fronts || []).push(id); }, registerKeyEventsInterest(s) { window.keysAsked = JSON.parse(s); }, evalScript(s, cb) {
     window.calls++; setTimeout(async () => { let r; try { if (/evalFile/.test(s)) { hostSrc = await (await fetch('jsx/host.jsx')).text(); r = new Function('$', 'return eval(arguments[1])')(ae, hostSrc); } else r = new Function('$', 'return ' + s)(ae); } catch (e) { console.error(e); r = 'EvalScript error.'; } cb(String(r)); }, 2);
   } };
 })();

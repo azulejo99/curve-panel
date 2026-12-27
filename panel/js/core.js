@@ -211,24 +211,25 @@
     return edit(sel, out => sel.forEach((ks, c) => {
       const base = view(c, c.prop.keys), w = view(c, out.get(c.uid)), side = grab.side, other = side === 'o' ? 'i' : 'o', step = side === 'o' ? 1 : -1;
       const bez = (k, s) => base.has(k, s) && base.ease(k, s).type === 'B';
-      const inf = i => clampInf(i + (mode === 'angle' ? 0 : dInf));
+      const more = (k, s) => same ? dInf * gs.dt / base.seg(k, s).dt : dInf; // the same share of the gap, or with "same" the same time
+      const inf = (k, s) => clampInf(base.ease(k, s).i + (mode === 'angle' ? 0 : more(k, s)));
       const slope = (k, s, sign) => { // new speed of one handle after its share of the drag; sign -1 mirrors it
-        const e = base.ease(k, s), g = base.seg(k, s), move = sign * (frac === null || isFlat(g.dv) ? dV : frac * g.dv);
-        return (s === 'o' ? 1 : -1) * (base.offset(k, s).v + move) / (inf(e.i) / 100 * g.dt);
+        const g = base.seg(k, s), move = sign * (frac === null || isFlat(g.dv) ? dV : frac * g.dv);
+        return (s === 'o' ? 1 : -1) * (base.offset(k, s).v + move) / (inf(k, s) / 100 * g.dt);
       };
       ks.forEach(k => {
         const near = bez(k, side), far = !single && bez(k, other) && ks.some(x => (k - x) * step > 0), pair = near && !single && bez(k, other);
         if (mode === 'length') {
-          if (near) { const e = base.ease(k, side); w.setEase(k, side, e.s, e.i + dInf); }
-          if (pair || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + dInf); }
+          if (near) { const e = base.ease(k, side); w.setEase(k, side, e.s, e.i + more(k, side)); }
+          if (pair || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + more(k, other)); }
           return;
         }
         const s = near ? slope(k, side, 1) : 0;
-        if (near) w.setEase(k, side, s, inf(base.ease(k, side).i));
+        if (near) w.setEase(k, side, s, inf(k, side));
         // A smooth key stays smooth, except at a peak where each side follows its own direction
         const peak = pair && base.seg(k, 'i').dv * base.seg(k, 'o').dv < 0 && !(c === grab.curve && k === grab.k);
-        if (pair && base.linked(k) && !(far && peak)) { const e = base.ease(k, other); w.setEase(k, other, s, far ? inf(e.i) : e.i); }
-        else if (far) w.setEase(k, other, slope(k, other, -1), inf(base.ease(k, other).i));
+        if (pair && base.linked(k) && !(far && peak)) { const e = base.ease(k, other); w.setEase(k, other, s, far ? inf(k, other) : e.i); }
+        else if (far) w.setEase(k, other, slope(k, other, -1), inf(k, other));
       });
     }));
   }

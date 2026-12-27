@@ -11,6 +11,14 @@ test('handles follow direction and size', () => {
   const s = C.dragHandles(new Map([[a, [0]], [b, [0]]]), { curve: a, k: 0, side: 'o' }, 0, 9, 'free', false, true);
   near(C.view(b, s.get(b.uid)).offset(0, 'o').v, 9); near(a.prop.keys[0].eo[0][0], 0);
 });
+test('Same amount: handles also move the same time sideways', () => {
+  const a = up(), b = down(), S = new Map([[a, [0, 1]], [b, [0, 1]]]), at = (r, c, k, s) => C.view(c, r.get(c.uid)).offset(k, s).t, was = (c, k, s) => C.view(c, c.prop.keys).offset(k, s).t;
+  for (const mode of ['free', 'length']) for (const g of [{ curve: a, k: 0, side: 'o' }, { curve: b, k: 1, side: 'i' }]) { const gap = g.curve === a ? 1 : 2;
+    const same = C.dragHandles(S, g, 20, mode === 'free' ? 7 : 0, mode, false, true), prop = C.dragHandles(S, g, 20, 0, mode, false, false);
+    for (const c of [a, b]) { near(at(same, c, 0, 'o') - was(c, 0, 'o'), .2 * gap); near(at(same, c, 1, 'i') - was(c, 1, 'i'), -.2 * gap); near(at(prop, c, 0, 'o') - was(c, 0, 'o'), .2 * (c === a ? 1 : 2)); }
+    if (mode === 'free') near(Math.abs(C.view(b, same.get(b.uid)).offset(0, 'o').v), 7); }
+  const r = C.dragHandles(S, { curve: b, k: 0, side: 'o' }, 60, 0, 'free', false, true); near(at(r, a, 0, 'o'), 1); near(at(r, b, 0, 'o'), 2 / 3 + 1.2, 1e-3 + .01); // each stops at its own neighbour
+});
 test('linked, single, length and angle modes', () => {
   const c = mk([key(0, 0, 0), key(1, 1, 50, 50), key(2, 2, 100)]), S = new Map([[c, [1]]]), g = { curve: c, k: 1, side: 'o' }, e = (r, s) => C.view(c, r.get(c.uid)).ease(1, s);
   let r = C.dragHandles(S, g, 10, 5, 'free', false); near(e(r, 'i').s, e(r, 'o').s); near(e(r, 'i').i, 100 / 3);

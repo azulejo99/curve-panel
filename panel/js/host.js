@@ -23,9 +23,11 @@
     Boot.host = await call('info');
     // Ask for these keys, otherwise After Effects handles them itself
     if (cep.registerKeyEventsInterest) cep.registerKeyEventsInterest(JSON.stringify([
-      { keyCode: 69, altKey: true }, { keyCode: 83, altKey: true }, { keyCode: 72 }, { keyCode: 74 }, { keyCode: 83 }, { keyCode: 49 }, { keyCode: 50 }, { keyCode: 46 }, { keyCode: 8 }, { keyCode: 27 }, { keyCode: 38 }, { keyCode: 40 }, { keyCode: 38, shiftKey: true }, { keyCode: 40, shiftKey: true },
+      { keyCode: 69, altKey: true }, { keyCode: 83, altKey: true }, { keyCode: 72 }, { keyCode: 83 }, { keyCode: 49 }, { keyCode: 50 }, { keyCode: 46 }, { keyCode: 8 }, { keyCode: 27 }, { keyCode: 38 }, { keyCode: 40 }, { keyCode: 38, shiftKey: true }, { keyCode: 40, shiftKey: true },
       { keyCode: 38, altKey: true }, { keyCode: 40, altKey: true }, { keyCode: 65, ctrlKey: true }, { keyCode: 67, ctrlKey: true }, { keyCode: 86, ctrlKey: true },
       { keyCode: 90, ctrlKey: true }, { keyCode: 90, ctrlKey: true, shiftKey: true }]));
   }
-  window.Host = { call, start, acts: () => acts };
+  // Asks After Effects to bring this panel to the front, which gives it the keyboard; the page itself may only take it after a click
+  function front() { try { if (cep && cep.requestOpenExtension) cep.requestOpenExtension('com.curvepanel.ae.main', ''); } catch (e) { Boot.note('FRONT ' + e.message); } }
+  window.Host = { call, front, start, acts: () => acts };
 })();
