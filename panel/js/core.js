@@ -128,7 +128,7 @@
     fn(out); refit(sel, out, follow);
     return out;
   }
-  function isFitted(w, k) { if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); return a.type === 'B' && b.type === 'B' && marked(a.i) && marked(b.i); }
+  function isFitted(w, k) { if (!w.has(k, 'i') || !w.has(k, 'o')) return false; const a = w.ease(k, 'i'), b = w.ease(k, 'o'); return a.type === 'B' && b.type === 'B' && marked(a.i) && marked(b.i) && w.linked(k); }
   /* The handles of a middle keyframe: both in one line, and of all angles and lengths the ones that give the smoothest curve through it, given the
      keyframes on both sides. Those stay as they are, except that a handle reaching (almost) all the way to this keyframe is shortened to ROOM: longer than that
      leaves no room to turn, and always gives a kink. Neither handle goes past the time or the value of the keyframe next to it, so the curve cannot either.
@@ -221,7 +221,7 @@
         const near = bez(k, side), far = !single && bez(k, other) && ks.some(x => (k - x) * step > 0), pair = near && !single && bez(k, other);
         if (mode === 'length') {
           if (near) { const e = base.ease(k, side); w.setEase(k, side, e.s, e.i + more(k, side)); }
-          if (pair || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + more(k, other)); }
+          if ((pair && base.linked(k)) || far) { const e = base.ease(k, other); w.setEase(k, other, e.s, e.i + more(k, other)); }
           return;
         }
         const s = near ? slope(k, side, 1) : 0;
@@ -749,6 +749,13 @@
       groups.forEach(l => { const v = mean(l.map(x => how === 'all' ? Math.abs(x.v) : x.v)); l.forEach(x => view(x.c, out.get(x.c.uid)).setEase(x.k, x.side, (how === 'all' ? x.way * v : v) / t, len / x.room * 100)); });
     });
   }
+  /* Break: from here on the two handles of a keyframe move on their own. Handles belong together as long as their speeds are equal, so a difference
+     far too small to see takes them apart. It is kept in After Effects itself, also through undo and saving. Smooth and Equal handles join them again. */
+  function breakTangents(sel) {
+    let done = false;
+    const keys = edit(sel, out => sel.forEach((ks, c) => { const base = view(c, c.prop.keys), w = view(c, out.get(c.uid)); ks.forEach(k => { if (!base.linked(k)) return; const e = base.ease(k, 'o'); w.setEase(k, 'o', e.s + 1e-3 * Math.max(1, Math.abs(e.s)), e.i); done = true; }); }));
+    return done ? keys : null;
+  }
   /* Like Align Tangents in Cinema 4D: on each curve with two neighbouring keyframes selected, the handles between them
      point along the straight line from one to the other. The outer handle follows unless the keyframe is broken. */
   function alignTangents(sel, broken) {
@@ -827,6 +834,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -347,3 +347,11 @@ test('retime: lines squeeze one side and stretch the other, smooth stays smooth,
   near(k[2].ei[0][0], k[2].eo[0][0]); near(k[2].ei[0][1], 30); near(k[2].eo[0][1], 60); A.ok(k[2].ei[0][0] > 40 && k[2].ei[0][0] < 90); near(k[3].ei[0][0], 40 * 2 / 3); near(k[3].eo[0][0], 10); A.deepEqual(k[4], c.prop.keys[4]);
   const room = C.retimeRoom(sel, [0, 2, 4], 1, .04); near(room[0], .08); near(room[1], 3.96); const e = C.retimeKeys(sel, [0, 2, 4], [0, .08, 4], .04, 0).get(c.uid); A.equal(e.length, 5); [0, .04, .08].forEach((t, i) => near(e[i].t, t)); A.equal(C.retimeRoom(sel, [0, 4], 0, .04)[0], -Infinity);
 });
+test('break: the handles look the same but no longer move together, smooth and equal handles join them again', () => {
+  const ks = [key(0, 0, 0), key(1, 1, 50), key(2, 2, 100)]; ks.forEach(k => { k.it = k.ot = 'B'; k.ei = [[40, 30]]; k.eo = [[40, 30]]; }); const c = mk(ks), sel = new Map([[c, [1]]]), after = (c, k) => { const q = mk(k); return q; };
+  const w0 = C.view(c, c.prop.keys); A.ok(w0.linked(1)); const k = C.breakTangents(sel).get(c.uid), b = after(c, k), w = C.view(b, b.prop.keys); A.equal(w.linked(1), false); near(k[1].eo[0][0], 40, .05); near(k[1].ei[0][0], 40); A.equal(k[1].v[0], 50);
+  A.equal(C.breakTangents(new Map([[b, [1]]])), null, 'already broken');
+  for (const m of [undefined, 'length', 'angle']) { const g = { curve: b, k: 1, side: 'o' }, r = C.dragHandles(new Map([[b, [1]]]), g, 10, 20, m, false, true).get(b.uid); A.deepEqual(r[1].ei, b.prop.keys[1].ei, String(m)); A.notDeepEqual(r[1].eo, b.prop.keys[1].eo); }
+  const e = C.equalHandles(new Map([[b, [1]]])).get(b.uid), q = after(b, e); A.ok(C.view(q, q.prop.keys).linked(1));
+  const f = [key(0, 0, 0), key(1, 1, 50), key(2, 2, 0)]; f.forEach(k => { k.it = k.ot = 'B'; k.ei = [[0, 33]]; k.eo = [[0, 33]]; }); const z = mk(f), y = after(z, C.breakTangents(new Map([[z, [1]]])).get(z.uid)); A.equal(C.view(y, y.prop.keys).linked(1), false, 'flat as well');
+});

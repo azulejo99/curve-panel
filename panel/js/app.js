@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, same: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, prop: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -363,7 +363,6 @@
   const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
   function frameAll() { ownView = false; glideTo(() => fit(false, true), null, QUICK); }
-  $('zoomAll').onclick = () => { frameAll(); cv.focus(); };
   $('zoomWork').onclick = () => { glideTo(() => fitWork(), null, QUICK); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
@@ -620,9 +619,11 @@
     l.forEach((t, n) => { const edge = !n || n === l.length - 1, x = line(t, n === at ? 1 : edge ? .45 : .75, n === at ? 2 : 1); [RULER + 5, H - 5].forEach(y => { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.fill(); }); });
     g.restore(); if (opt.instant) cv.dataset.retime = JSON.stringify(l.map(X));
   }
-  function overRetime(p) { // where a click would put a line; true while the mouse is in the tool's area
-    const sel = selection(), l = p.y >= RULER && p.y <= H && linesOf(sel), was = ghostLine; ghostLine = null; dirty = true; if (!l) return ''; if (hitLine(l, p.x) >= 0) return 'ew-resize';
-    if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return ''; ghostLine = newLine(sel, l, p.x); return 'copy';
+  /* Where a click would put a line; true while the mouse is in the tool's area. The mouse stays the plain arrow there: After Effects sets it back to the arrow at every check,
+     so any other one would flicker. The line under it getting thicker, or the dashed one, shows what a click does. */
+  function overRetime(p) {
+    const sel = selection(), l = p.y >= RULER && p.y <= H && linesOf(sel), was = ghostLine; ghostLine = null; dirty = true; if (!l) return false; if (hitLine(l, p.x) >= 0) return true;
+    if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
   const pivot = { x: .5, y: .5 }, OUT = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right
@@ -663,7 +664,7 @@
     let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < (hot === o.sx + ',' + o.sy ? 12 : 8) && r < d) { d = r; best = o; best.d = r; } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
-  // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a selection.
+  // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
   function inBox(x, y) {
     const q = !outside(x, y) && x >= AXIS && frame(); if (!q || x < q.x0 - OUT || x > q.x1 + OUT || y < q.y0 - OUT || y > q.y1 + OUT) return null;
     let best = null, d = Infinity; const free = [...selection().keys()].some(c => c.kind === 'n'); // one that can go up and down, if there is any
@@ -780,7 +781,7 @@
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
   cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
   function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { const c = overRetime(p); if (c) { cv.style.cursor = c; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -819,7 +820,7 @@
       const add = e.shiftKey, held = (add ? has(hk.hit) : e.ctrlKey && !e.altKey) ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit)) pick(hk.hit, add); // Shift on a selected one: a click lets go of it, a drag takes it along
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add, held } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
-    } else { const h = !e.shiftKey && inBox(x, y); drag = h ? { type: 'key', inside: true, h, x, y, px: x, py: y, ta: T(x), va: level(y) } : { type: 'box', x, y, add: e.shiftKey }; }
+    } else { const h = inBox(x, y); drag = h && !e.shiftKey ? { type: 'key', inside: true, h, x, y, px: x, py: y, ta: T(x), va: level(y) } : { type: 'box', x, y, add: e.shiftKey, anew: !!h }; }
     if (drag && drag.type !== 'box' && !drag.inside) fresh = false;
     if (drag && (drag.type === 'key' || drag.type === 'handle' || drag.type === 'grip')) { drag.sel = selection(); frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); }
     refresh();
@@ -849,7 +850,7 @@
     const alone = e.shiftKey && (e.ctrlKey || e.altKey), [dx, dy] = straight(d, p.x - d.x, p.y - d.y, e.shiftKey && !alone), q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
     const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
     const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, opt.same); d.tip = handleTip(d);
+    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, !opt.prop); d.tip = handleTip(d);
   }
   // The shown keyframes that stay where they are during a drag, as [parameter, time, curve, number]
   function stays(sel) {
@@ -878,7 +879,7 @@
     if (e.altKey) {
       if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
       preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
-    } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, opt.same);
+    } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, !opt.prop);
     d.dT = e.altKey ? Math.round((T(dx) - T(0)) / S.fd) * S.fd : Math.abs(dT) < 1e-6 ? 0 : dT;
     const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
     d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
@@ -973,6 +974,7 @@
     }
     if (d.type === 'box') {
       const first = fresh; fresh = false; if (first && !d.add && count() && Math.abs(mouse.x - d.x) <= 3 && Math.abs(mouse.y - d.y) <= 3) { frozen = null; return refresh(); }
+      if (d.anew && (Math.abs(mouse.x - d.x) > 3 || Math.abs(mouse.y - d.y) > 3)) d.add = false; // drawn from inside the transform box: a new selection. From outside Shift adds to it.
       const whole = byList || !count(); byList = false; if (!d.add) picked = new Map();
       const [x0, x1] = [d.x, mouse.x].sort((a, b) => a - b), [y0, y1] = [d.y, mouse.y].sort((a, b) => a - b);
       if (x1 - x0 > 3 || y1 - y0 > 3) {
@@ -1460,6 +1462,12 @@
     const r = C.alignTangents(selection()); if (!r) return Boot.say('Select two keyframes next to each other on the same curve.');
     write(r, 'Align tangents', null);
   };
+  $('break').onclick = () => {
+    cv.focus(); if (busy || settling || drag) return;
+    const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
+    const r = C.breakTangents(sel); if (!r) return Boot.say('There is nothing to break here: the handles already move on their own, or there are none.');
+    Boot.say('Broken: the two handles now move on their own. Smooth or Equal handles joins them again.'); write(r, 'Break tangents', null);
+  };
   $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
     const r = C.middle(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add one between them, or a keyframe that has others on both sides.');
@@ -1516,8 +1524,8 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['same', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); if (k === 'autozoom' && opt[k]) { ownView = false; fit(false); } size(); cv.focus(); }; });
+  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') frameAll(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
   function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fit(false); size(); cv.focus(); }
