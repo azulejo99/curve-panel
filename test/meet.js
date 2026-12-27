@@ -3,7 +3,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
 (async () => {
   const root = p.join(__dirname, '../panel'), mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
   const srv = http.createServer((q, r) => { const f = p.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': mime[p.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
-  const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1200, height: 560 } }), errs = [];
+  const b = await chromium.launch(), pg = await b.newPage({ viewport: { width: 1200, height: 624 } }), errs = [];
   pg.on('pageerror', e => errs.push(e.message)); pg.setDefaultTimeout(4000);
   await pg.addInitScript(() => { localStorage.opt = localStorage.opt || JSON.stringify({ instant: true }); });
   await pg.addInitScript({ path: p.join(__dirname, 'mock-ae.js') });

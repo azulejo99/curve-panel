@@ -258,7 +258,7 @@
   async function tick() {
     if (polling || busy || settling || drag || reading) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
-    if (cv.style.cursor && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
+    if (hot && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
@@ -502,19 +502,22 @@
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
       g.globalAlpha = 1; g.lineWidth = 1.6; trace(w, y); g.lineWidth = 1;
     });
-    meets(sel);
+    meets(sel); const part = partNow(); if (opt.instant) cv.dataset.part = part;
     shown.forEach(c => {
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
       keys.forEach((key, k) => {
         const x = X(key.t), yy = y.y(w.val(k)), on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
         if (on && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
-          g.strokeStyle = '#9a9a9a'; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke();
-          g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 4, 0, 7); g.fill();
+          const here = part === side; g.globalAlpha = part && part !== 'key' && !here ? .3 : 1;
+          g.strokeStyle = here ? SIDE[side] : '#9a9a9a'; g.lineWidth = here ? 2 : 1; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke(); g.lineWidth = 1;
+          if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 9, 0, 7); g.fill(); g.globalAlpha = 1; }
+          g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, here ? 5.5 : 4, 0, 7); g.fill(); g.globalAlpha = 1;
         });
+        if (on && part === 'key') { g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(x - 8, yy - 8, 16, 16); }
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
-    drawFrame(); drawStagger();
+    if (drag && drag.stagger) drawLean(); else { drawFrame(); if (opt.instant) cv.dataset.lean = ''; }
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     // Numbers all around: time at the top and bottom, values on the left and right
@@ -586,6 +589,17 @@
       out.push({ sx, sy, flat: !!sy && !q.tall, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
     } return out;
   }
+  /* Boxes with numbers and the graph point at each other: with the mouse on a box, or while its numbers are being changed, that handle stands out in the graph;
+     with the mouse on a handle in the graph, its box lights up. */
+  const PARTS = { leftBox: 'i', keyBox: 'key', rightBox: 'o' }; let overBox = '';
+  const partOf = f => /^left/.test(f) ? 'i' : /^right/.test(f) ? 'o' : 'key';
+  function partNow() {
+    const a = document.activeElement; if (drag) return drag.type === 'field' ? partOf(drag.field) : '';
+    return overBox || (a && /^f_/.test(a.id) ? partOf(a.id.slice(2)) : '');
+  }
+  function light(part) { Object.keys(PARTS).forEach(id => $(id).classList.toggle('lit', PARTS[id] === part)); }
+  Object.keys(PARTS).forEach(id => { $(id).addEventListener('mouseenter', () => { overBox = PARTS[id]; dirty = true; }); $(id).addEventListener('mouseleave', () => { overBox = ''; dirty = true; }); });
+  ['focusin', 'focusout'].forEach(n => $('fields').addEventListener(n, () => { dirty = true; }));
   let hot = ''; // the point of the box the mouse is on
   const first = (grip, hk, hh) => grip && !(hk && hk.d <= grip.d) && !(hh && hh.d <= grip.d); // a point of the box or a keyframe or handle close to it: the nearest one
   function hitGrip(x, y) {
@@ -605,17 +619,12 @@
     const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y); return r < 11 && !(k && k.d < 5.5) ? q : null;
   }
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
-  // While staggering: a faint diagonal through each set of keyframes that belong together, with a dot for every layer, from the one that stays to the one that goes furthest
-  function drawStagger() {
-    const d = drag, q = d && d.stagger && frame(); if (opt.instant) cv.dataset.stagger = ''; if (!q) return;
-    const o = groups(d.sel), sets = Array.from({ length: o.n }, () => new Set()); d.sel.forEach((ks, c) => ks.forEach(k => sets[o.of(c)].add(+c.prop.keys[k].t.toFixed(4))));
-    const times = sets.map(x => [...x].sort((a, b) => a - b)), least = Math.min(...times.map(x => x.length)), even = times.every(x => x.length === least), all = [];
-    if (even && least <= 6) for (let k = 0; k < least; k++) all.push(times.map(x => x[k])); else { all.push(times.map(x => x[0])); if (least > 1) all.push(times.map(x => x[x.length - 1])); } // many, or not the same number everywhere: just the first and the last ones
-    const later = n => (d.sy > 0 ? n : o.n - 1 - n) * (d.step || 0) * S.fd, y = n => q.y0 - OUT + (q.y1 - q.y0 + 2 * OUT) * n / (o.n - 1), lines = all.map(x => x.map((t, n) => [X(t + later(n)), y(n)]));
-    g.save(); g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 1; lines.forEach(l => {
-      g.globalAlpha = .4; g.beginPath(); l.forEach(([a, b], n) => n ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke();
-      if (o.n <= 20) { g.globalAlpha = .6; l.forEach(([a, b]) => { g.beginPath(); g.arc(a, b, 1.8, 0, 7); g.fill(); }); }
-    }); g.restore(); if (opt.instant) cv.dataset.stagger = JSON.stringify(lines);
+  // While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays
+  function drawLean() {
+    const d = drag, q = d.q, by = X((d.far || 0) * S.fd) - X(0), y0 = q.y0 - OUT, y1 = q.y1 + OUT, lean = y => by * (d.sy > 0 ? y - y0 : y1 - y) / (y1 - y0), r = v => Math.round(v) + .5;
+    const c = [[q.x0 - OUT, y0], [q.x1 + OUT, y0], [q.x1 + OUT, y1], [q.x0 - OUT, y1]].map(([x, y]) => [x + lean(y), r(y)]), G = grips(q).map(o => [o.x + lean(o.y), o.y]);
+    g.beginPath(); c.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = 'rgba(74,163,255,.07)'; g.fill(); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.stroke(); g.lineWidth = 1;
+    g.fillStyle = BLUE; G.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }); if (opt.instant) cv.dataset.lean = JSON.stringify(c); // read by the tests
   }
   function drawFrame() {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
@@ -673,7 +682,7 @@
     pivot.x = on(best.x, q.x0, q.x1); pivot.y = on(best.y, q.y0, q.y1);
   }
   function dragStagger(d, dx) { // the side being pulled goes furthest, the other one stays
-    const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.step = step; d.flipX = d.flipY = false;
+    const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.far = far; d.flipX = d.flipY = false;
     preview = step ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), step * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN };
     const f = n => (n < 0 ? '\u2212' : '+') + Math.abs(n) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(step), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
   }
@@ -713,9 +722,9 @@
     busy = false; await read(wanted ? wanted.list : ids());
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; } });
-  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
-  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mouseleave', () => { if (!drag) { cv.style.cursor = ''; hot = ''; light(''); } });
+  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
+  cv.addEventListener('mousemove', e => { if (drag) return; const p = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -1214,11 +1223,11 @@
         if (lock ? !held : !localStorage.every && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); f.appendChild(r);
-        if (!open) return;
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.live && !!livePick; if (!slim) f.appendChild(r); // Live with single parameters selected: no rows for the layers, just their names next to the parameters
+        if (!open && !slim) return;
         const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
-        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
+        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; if (slim) { q.classList.add('slim'); const t = document.createElement('span'); t.className = 'from'; t.textContent = t.title = L.name; q.append(t); } loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
           const times = {}; let place = 0; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1, i = n.fixed ? 0 : place++; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
@@ -1469,7 +1478,12 @@
     const mv = m => { el.style.width = C.clamp(w + q * (m.clientX - x), 110, 500) + 'px'; size(); }, up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
     addEventListener('mousemove', mv); addEventListener('mouseup', up);
   }));
-  function size() { W = Math.max(AXIS + 1, $('graph').clientWidth - AXIS); H = Math.max(RULER + 1, $('graph').clientHeight - BASE); dirty = true; }
+  // The numbers of the left handle, the keyframe and the right handle: side by side above the graph when there is room, otherwise below each other on the right
+  function placeFields() {
+    const f = $('fields'), row = opt.side && $('mid').clientWidth >= 620, home = row ? $('strip') : $('right'); if (f.parentNode === home) return;
+    const a = document.activeElement, back = f.contains(a) && a; home.insertBefore(f, home.firstChild); if (back) back.focus();
+  }
+  function size() { placeFields(); W = Math.max(AXIS + 1, $('graph').clientWidth - AXIS); H = Math.max(RULER + 1, $('graph').clientHeight - BASE); dirty = true; }
   addEventListener('resize', size);
   function refresh() {
     $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length && !shown.length ? opt.live ? 'Nothing is selected in After Effects.' : 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
