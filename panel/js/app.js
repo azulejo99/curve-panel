@@ -701,8 +701,10 @@
     const way = hx < x ? -1 : 1, r = C.clamp(long * .6, 14, 40), a = Math.atan2(hy - y, hx - x), flat = way < 0 ? Math.PI : 0, up = way < 0 ? hy >= y : hy < y;
     g.save(); g.fillStyle = g.strokeStyle = colour; g.lineWidth = 1;
     const level = Math.abs(hy - y) < 1.5; if (opt.instant) cv.dataset.level = level ? 1 : '';
-    if (level) { // nothing between level and the handle: a faint flat dash along its beginning
-      g.globalAlpha = .4; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + way * 10, y); g.lineTo(x + way * Math.max(16, Math.min(34, long - 10)), y); g.stroke(); return g.restore();
+    if (level) { // nothing between level and the handle: the sign for a right angle, against an upright line
+      const q = 11 * way; g.globalAlpha = .15; g.fillRect(x, y, q, -11);
+      g.globalAlpha = .6; g.beginPath(); g.moveTo(x, y - 11); g.lineTo(x + q, y - 11); g.lineTo(x + q, y); g.stroke();
+      g.globalAlpha = .45; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 38); g.stroke(); return g.restore();
     }
     g.globalAlpha = .15; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, flat, a, up); g.fill();
     g.globalAlpha = .55; g.beginPath(); g.arc(x, y, r, flat, a, up); g.stroke();
