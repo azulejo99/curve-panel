@@ -448,12 +448,12 @@ $.global.CurvePanel = (function () {
         // Roving must come last: roving keys cannot be first or last
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
     }
-    /* Showing a drag in the viewport while it is going on. After Effects draws the old picture whenever something is undone, so during a drag nothing is:
-       a new position goes right on top of the last one, in one step the keyframes are put back by hand and changed again. When the drag ends those steps are undone and
-       the final edit takes their place, so there is one step to undo. They come out of After Effects' own list of 32 steps or more, so there are STEPS of them at most;
-       after that each position replaces the last step. What the properties look like is compared around each Undo: when it is not exactly that step, it is put back
-       and the live view ends. */
-    var STEPS = 20, lively = null; // { old: per property the keyframes at the start and how it looked after each step, n: steps, rev }
+    /* Showing a drag in the viewport while it is going on. A new position goes right on top of the last one: in one step the keyframes are put back by hand and changed
+       again. When the drag ends those steps are undone and the final edit takes their place, so there is one step to undo. One Undo takes about 28 ms in After Effects and
+       a new position about 10, so there are never more than STEPS of them. With all in use, the last ones make room: mostly one, every second time two, every fourth
+       three and so on. That way what shows up for an instant is nearly always where the keyframe was a moment ago, never where the drag began.
+       What the properties look like is compared around each Undo: when it is not exactly that step, it is put back and the live view ends. */
+    var STEPS = 8, lively = null; // { old: per property the keyframes at the start and how it looked after each step, n: steps, turn, rev }
     function look(c, o) {
         var out = [], k, p = findProp(c, { layer: o.layer, path: o.path, name: o.name }), kind = kindOf(p), e; out.push("#" + p.numKeys);
         for (k = 1; k <= p.numKeys; k++) {
@@ -508,8 +508,8 @@ $.global.CurvePanel = (function () {
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
         l = lively; if (!req.ops.length) { return takeBack(c) ? { on: false, n: 0, after: revision() } : { lost: true }; }
         if (l && (l.rev === null || revision() !== l.rev) && !looksLike(l.old, looks(c, l.old), l.n)) { lively = null; return { lost: true }; }
-        if (l && l.n >= STEPS && !takeBack(c, STEPS - 1)) { return { lost: true }; }
-        if (!l) { l = { old: [], n: 0 }; }
+        if (l && l.n >= STEPS) { for (i = 1, j = ++l.turn; j % 2 === 0 && i < STEPS - 1; j /= 2) { i++; } if (!takeBack(c, STEPS - i)) { return { lost: true }; } }
+        if (!l) { l = { old: [], n: 0, turn: 0 }; }
         for (i = 0; i < req.ops.length; i++) {
             o = null; for (j = 0; j < l.old.length; j++) { if (l.old[j].layer === req.ops[i].layer && String(l.old[j].path) === String(req.ops[i].path)) { o = l.old[j]; } }
             if (!o) { o = remember(c, req.ops[i], l.n); l.old.push(o); }
@@ -522,7 +522,7 @@ $.global.CurvePanel = (function () {
         } finally { app.endUndoGroup(); }
         now = looks(c, l.old); l.n++; for (i = 0; i < l.old.length; i++) { l.old[i].seen.push(now[i]); }
         l.rev = revision(); lively = l;
-        return { on: true, n: l.n, full: l.n >= STEPS, after: l.rev };
+        return { on: true, n: l.n, after: l.rev };
     }
     function apply(req) {
         var c = getComp(), i, before = revision();

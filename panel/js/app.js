@@ -11,6 +11,7 @@
   let preview = null;         // uid -> keys while dragging or writing
   let V = { t0: 0, t1: 5, v0: 0, v1: 100 }, frozen = null, ownView = false, glide = null;
   const QUICK = 130; // ms, for looking around: shortcuts, zoom buttons and selecting. After an edit it takes a little longer
+  let byLayer = null; // the selection a click on a layer made: grabbing one keyframe then takes just that one, the box takes all
   let byList = false, clicked = null; // byList: the selection came from the layer list, not from choosing keyframes
   let W = 0, H = 0, lock = false, drag = null, busy = false, settling = false, held = {}, mouse = { x: 0, y: 0 }, open = new Set(), hasKeys = {}, viewSig = '', anchor = null, dirty = true;
 
@@ -98,8 +99,8 @@
     const ids = new Set(curves.map(c => c.id)); if (livePick && !curves.some(c => livePick.has(c.id))) livePick = null;
     if (aim && aim.whole.concat(aim.far.map(x => x[0])).every(id => S.data.some(L => L.id === id))) {
       const a = aim; aim = null; const far = a.far.map(([id, name, nth]) => curves.filter(c => c.layer === id && c.name === name)[nth - 1]).filter(Boolean);
-      focus = new Set(a.rows.concat(far.map(c => c.id), curves.filter(c => a.whole.includes(c.layer) && C.nameMatches(c.name, filter)).map(c => c.id)).filter(id => ids.has(id)));
-      picked = new Map([...focus].map(id => [id, allKeys(id)])); byList = true;
+      focus = new Set(a.rows.concat(far.map(c => c.id), curves.filter(c => a.whole.includes(c.layer) && C.nameMatches(c.name, filter) && (!lock || isPinned(c)) && inLive(c)).map(c => c.id)).filter(id => ids.has(id)));
+      picked = new Map([...focus].map(id => [id, allKeys(id)])); byList = true; byLayer = a.whole.length ? picked : null;
     }
     focus = new Set([...focus].filter(id => ids.has(id)));
     applyFocus();
@@ -210,18 +211,17 @@
   }); return ops; };
   /* Live in the viewport: during a drag After Effects gets the newest position again and again, never more than one at a time and with a pause as long as the work itself.
      Escape, or dragging back to the start, takes the last one back. The final edit replaces it, see write. */
-  const viewport = { on: false, sent: null, job: null, next: 0, full: false, last: null, since: 0 };
+  const viewport = { on: false, sent: null, job: null, next: 0 };
   function showLive() {
     const v = viewport; if (v.job || busy || reading || polling) return;
     if (!drag) { if (v.on) { busy = true; v.sent = null; v.job = send([]).finally(() => { v.job = null; busy = false; dirty = true; }); } return; }
     if (!opt.viewport || preview === v.sent || (!preview && !v.on) || performance.now() < v.next) return;
-    if (v.last !== preview) { v.last = preview; v.since = performance.now(); } if (v.full && performance.now() - v.since < 100) return; // a very long drag: from now on whenever the mouse rests
     v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.took = n - at; v.next = n + Math.max(30, v.took); });
   }
   async function send(ops) {
     const v = viewport; if (!ops.length && !v.on) return; let r;
     try { r = await Host.call('live', { comp: S.comp, ops, label: 'Change keyframes' }); } catch (e) { r = { lost: true, why: e.message }; }
-    if (!r.lost) { v.on = r.on; v.full = !!r.full; v.steps = r.n; S.rev = r.after; return; }
+    if (!r.lost) { v.on = r.on; v.steps = r.n; S.rev = r.after; return; }
     v.on = false; opt.viewport = false; $('viewport').checked = false; save(); Boot.note('LIVE VIEW stopped' + (r.why ? ': ' + r.why : ''));
     drag = null; nudge = null; preview = null; ghost = null; frozen = null; document.body.classList.remove('scrub'); Boot.say('Live in the viewport did not work here and is now off. You can switch it on again in the settings.', true); wanted = null; await read(ids()); refresh();
   }
@@ -230,7 +230,7 @@
     if (!ops.length) { ghost = null; preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { if (viewport.job) await viewport.job; const live = viewport.on, steps = viewport.steps, began = performance.now(); viewport.on = viewport.full = false; viewport.sent = null; const r = await Host.call('apply', { comp: S.comp, ops, label, live }); if (live) Boot.note('LIVE VIEW ' + steps + ' positions, ' + Math.round(viewport.took || 0) + ' ms each, end ' + Math.round(performance.now() - began) + ' ms'); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
+    try { if (viewport.job) await viewport.job; const live = viewport.on, steps = viewport.steps, began = performance.now(); viewport.on = false; viewport.sent = null; const r = await Host.call('apply', { comp: S.comp, ops, label, live }); if (live) Boot.note('LIVE VIEW ' + steps + ' positions, ' + Math.round(viewport.took || 0) + ' ms each, end ' + Math.round(performance.now() - began) + ' ms'); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
     try { await read(ids()); } finally { settling = false; } { const away = [...new Set(ops.map(o => o.layer))].filter(id => !ids().includes(id)); if (away.length) await learnValues(away); } preview = null; if (!failed && S.comp) mark();
@@ -424,27 +424,28 @@
     whoUI();
     const el = $('tip'), rows = drag && (preview || drag.type === 'work') && drag.tip; if (rows && staying) leave(); if (!rows && staying) return; el.hidden = !rows; if (!rows) return;
     // [name, what] or [name, where it is now, how much it changed]: the change is green or red
-    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'), turn = x => /[1-9]/.test(x) ? x[0] === '+' ? 'up' : x[0] === '\u2212' ? 'down' : '' : ''; r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; const m = i && /^(.*\d)(\u202f?(?:\u00b0|%|px|dB|s))$/.exec(x); if (m) { const u = document.createElement('u'); u.textContent = m[2]; n.textContent = m[1]; n.append(u); } if (i === (r.length === 3 && r.moved ? 2 : 1) && turn(x)) n.className = turn(x); q.append(n); }); el.append(q); });
+    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'), turn = x => /[1-9]/.test(x) ? x[0] === '+' ? 'up' : x[0] === '\u2212' ? 'down' : '' : ''; r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; const m = i && /^(.*\d)(\u202f?(?:\u00b0|%|px|dB|s|F))$/.exec(x); if (m) { const u = document.createElement('u'); u.textContent = m[2]; n.textContent = m[1]; n.append(u); } if (i === (r.length === 3 && r.moved ? 2 : 1) && turn(x)) n.className = turn(x); q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
     const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
   const UNIT = { deg: '\u00b0', pct: '%', px: 'px', db: 'dB', s: 's' }, unitIn = c => { const u = UNIT[c.prop.unit] || ''; return u.length > 1 ? '\u202f' + u : u; }; // px and dB a little apart from the number
+  const FRAME = '\u202fF';
   const moved = (name, now, by, unit = '') => Object.assign([name, plain(now) + unit, signed(by)], { moved: true });
   function keyTip(d, dT, split) {
     const c = d.h.curve, key = c.prop.keys[d.h.k], n = Math.round(dT / S.fd), many = count(), rows = [];
     if (split) return [['Split', '\u00B1' + Math.abs(n) + frames(n)]];
     const to = c.kind === 'n' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - dT) < 1e-4 && (!k.dup || k.mark));
     if (to) rows.push(moved('Value', to.v[c.dims[0]], to.v[c.dims[0]] - key.v[c.dims[0]], unitIn(c)));
-    rows.push(moved('Time', Math.round((key.t + dT + S.start) / S.fd), n));
+    rows.push(moved('Time', Math.round((key.t + dT + S.start) / S.fd), n, FRAME));
     if (many > 1) rows.push(['Moving', many + ' keyframes']);
     return rows;
   }
   function handleTip(d) {
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
     const g = x => C.readField(c, k, (o ? 'right' : 'left') + x, S.fd, S.start), row = (x, unit) => moved(x, f(x), +(f(x) - (+g(x) || 0)).toFixed(2), unit);
-    return [row('Value', unitIn(c)), row('Time'), row('Influence', '%')];
+    return [row('Value', unitIn(c)), row('Time', FRAME), row('Influence', '%')];
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
@@ -895,7 +896,7 @@
       const h = hh.hit, w = C.view(h.curve, h.curve.prop.keys);
       drag = { type: 'handle', h, x, y, px: x, py: y, ta: T(x), va: level(y), w, i: w.ease(h.k, h.side).i, dt: w.seg(h.k, h.side).dt };
     } else if (hk) {
-      const add = e.shiftKey, held = (add ? has(hk.hit) : e.ctrlKey && !e.altKey) ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit)) pick(hk.hit, add); // Shift on a selected one: a click lets go of it, a drag takes it along
+      const add = e.shiftKey, held = (add ? has(hk.hit) : e.ctrlKey && !e.altKey) ? { picked: new Map([...picked].map(([id, ts]) => [id, ts.slice()])) } : null; if (!has(hk.hit) || (!add && !held && picked === byLayer)) pick(hk.hit, add); // Shift on a selected one: a click lets go of it, a drag takes it along
       drag = has(hk.hit) ? { type: 'key', h: hk.hit, x, y, px: x, py: y, ta: T(x), va: level(y), was: add, held } : null;
     } else if (e.ctrlKey && !e.shiftKey && !e.altKey && hitCurve(x, y)) { return addPoint(hitCurve(x, y));
     } else { const h = inBox(x, y); drag = h && !e.shiftKey ? { type: 'key', inside: true, h, x, y, px: x, py: y, ta: T(x), va: level(y) } : { type: 'box', x, y, add: e.shiftKey, anew: !!h }; }
@@ -1251,7 +1252,7 @@
   const keyNow = c => c.prop.keys.findIndex(k => Math.abs(k.t - S.t) < S.fd / 2);
   const selectedAfter = (el, r) => el && el.curve && !(picked.get(el.curve) || []).length ? undefined : timesAfter(r);
   function enter(field, text, el) {
-    const x = C.parseEntry(/Influence/.test(field) ? String(text).replace(/%\s*$/, '') : text), sel = target(el);
+    const x = C.parseEntry(/Influence/.test(field) ? String(text).replace(/%\s*$/, '') : /Time/.test(field) ? String(text).replace(/f\s*$/i, '') : text), sel = target(el);
     if (!x) { Boot.say('Type a number, such as 12 or -5. To add or take away, type +=5 or -=5.'); return refresh(); }
     if (!sel.size || busy || settling) return refresh();
     const r = C.setField(sel, field, x, S.fd, S.start); write(r, 'Set value', selectedAfter(el, r));
@@ -1264,7 +1265,8 @@
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
     l.addEventListener('mouseenter', () => { overField = f; dirty = true; }); l.addEventListener('mouseleave', () => { overField = ''; dirty = true; });
-    if (f === 'keyValue') { const u = document.createElement('span'); u.id = 'unit'; l.append(u); i.addEventListener('input', () => unitUI()); }
+    if (f === 'keyValue') { const u = document.createElement('span'); u.id = 'unit'; u.className = 'unit'; l.append(u); i.addEventListener('input', () => unitUI()); }
+    if (/Time/.test(f)) { const u = document.createElement('span'); u.className = 'unit frame'; l.append(u); i.addEventListener('input', () => unitUI()); }
     wire(i, f);
   });
   function wire(i, f) {
@@ -1334,12 +1336,13 @@
     boxes.forEach((i, id) => {
       if (!i.isConnected) return; const c = curveOf(id); if (!c) return;
       i.classList.toggle('set', selIdx(c).length > 0 || keyNow(c) >= 0); if (document.activeElement === i) return;
-      const text = rowText(id); if (i.value !== text) i.value = text; i.dataset.was = text;
+      const text = rowText(id); if (i.value !== text) i.value = text; i.dataset.was = text; const u = i.nextElementSibling; if (u && u.tagName === 'U') u.style.visibility = text === 'mixed' ? 'hidden' : '';
     });
   }
   // Right after the value: what it stands for. Keyframes without a number show what they are instead.
   const SIGNS = { path: ['Path', 'M3 12.5C3 6 7 3.5 13 3.5M1.5 11h3v3h-3zM11.5 2h3v3h-3z'], colour: ['Colour', 'M8 2C5 6 3.8 7.8 3.8 10a4.2 4.2 0 0 0 8.4 0C12.2 7.8 11 6 8 2z'], text: ['Text', 'M3 5V3h10v2M8 3v10.5M6 13.5h4'] };
   function unitUI(sel = selection()) {
+    document.querySelectorAll('#fields .frame').forEach(b => { const v = b.parentElement.querySelector('input').value; b.textContent = ''; if (v && v !== 'mixed') { const i = document.createElement('i'); i.textContent = v; b.append(i, 'F'); } }); // time is in frames
     const el = $('f_keyValue'), box = $('unit'), all = [...new Set([...sel.keys()].map(c => c.prop.unit || ''))], u = all.length === 1 ? all[0] : '', sign = SIGNS[u];
     box.dataset.unit = u; box.title = sign ? sign[0] : ''; el.placeholder = sign ? '' : '\u2013'; box.textContent = '';
     if (sign) box.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="' + sign[1] + '"/></svg>';
@@ -1497,11 +1500,13 @@
     }
     focus = new Set(); aim = then || null; return Host.call('select', { ids: ids2 }).then(() => read(ids2)).catch(e => Boot.say(e.message, true));
   }
+  // Selecting a layer in the list selects all of its parameters, with their keyframes, just like clicking each of them
+  const chooseLayers = list => choose(list, list.length ? { rows: [], whole: list, far: [] } : null);
   // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
   let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
   function selectAll() {
     if (busy || settling || drag || !S || !S.comp) return; // a routine check running right now is no reason to ignore it
-    if (overList) { const all = [...list.querySelectorAll('.ly')].map(r => +r.dataset.id); return all.length && choose(all); }
+    if (overList) { const all = [...list.querySelectorAll('.ly')].map(r => +r.dataset.id); return all.length && chooseLayers(all); }
     picked = new Map(shown.filter(c => c.prop.keys.length).map(c => [c.id, allKeys(c.id)])); byList = true; refresh();
   }
   const allKeys = id => curves.find(x => x.id === id).prop.keys.map(k => k.t);
@@ -1533,14 +1538,6 @@
   function band(d) {
     const to = listY(d.y), a = Math.min(d.from, to), b = Math.max(d.from, to); d.hit = [];
     list.querySelectorAll(d.kind).forEach(r => { const top = listY(r.getBoundingClientRect().top), on = top < b && top + r.offsetHeight > a; if (on) d.hit.push(r); });
-    // While filtering, parameters are what gets selected: a layer's name only counts when none of its own parameters were touched
-    if (d.find) { const own = new Set(d.hit.filter(r => r.dataset.layer).map(r => r.dataset.layer)); d.hit = d.hit.filter(r => r.dataset.layer || !own.has(r.dataset.id)); }
-    // Started on a layer's name or on empty space: whole layers when the box touches their names, otherwise exactly the parameters it touches
-    if (d.free) {
-      const names = d.hit.filter(r => r.dataset.id), rows = d.hit.filter(r => r.dataset.layer);
-      const layers = !rows.length || (d.row ? names.length > 1 : rows.every(r => names.some(n => n.dataset.id === r.dataset.layer)));
-      d.hit = layers ? names : rows;
-    }
     list.querySelectorAll('.ly,.pr').forEach(r => r.classList.toggle('pick', d.hit.includes(r)));
     // The box itself, kept inside the visible part of the list
     if (!d.box) { d.box = document.createElement('div'); d.box.className = 'band'; list.append(d.box); }
@@ -1551,20 +1548,20 @@
   window.addEventListener('mouseup', () => {
     const d = drag; if (!d || d.type !== 'list') return; drag = null; clearInterval(d.timer); if (d.box) d.box.remove(); const r = d.row, add = d.ctrl || d.shift; // Shift or Ctrl adds to what is selected
     list.querySelectorAll('.pick').forEach(x => x.classList.remove('pick'));
-    if (d.go && (d.find || d.hit.some(x => x.dataset.name || (d.free && x.dataset.layer)))) {
-      if (!d.hit.length) return;
-      return reach(d.hit, add);
-    }
-    if (d.go && d.hit.length > 1 || d.go && !r) { // dragged over several rows
-      if (!d.hit.length) return;
-      if (d.free) { const got = d.hit.map(x => +x.dataset.id); anchor = got[0]; return choose(add ? [...new Set(ids().concat(got))] : got); }
+    if (d.go && !d.hit.length) return;
+    if (d.go && (d.find || d.free)) { // exactly the parameters the box touched; a layer's name stands for all of its parameters when none of them was touched
+      const own = new Set(d.hit.filter(x => x.dataset.layer).map(x => x.dataset.layer)), hit = d.hit.filter(x => x.dataset.layer || !own.has(x.dataset.id));
+      if (d.find || own.size) return reach(hit, add);
+      if (hit.length > 1 || !r) { const got = hit.map(x => +x.dataset.id); anchor = got[0]; return chooseLayers(add ? [...new Set(ids().concat(got))] : got); }
+    } else if (d.go && d.hit.length > 1) {
+      if (d.hit.some(x => x.dataset.name)) return reach(d.hit, add);
       if (!add) { focus = new Set(); picked = new Map(); }
       d.hit.forEach(x => { focus.add(x.dataset.curve); picked.set(x.dataset.curve, allKeys(x.dataset.curve)); }); byList = true; return accept(S);
     }
     if (!r) { if (!add && (ids().length || lock)) { anchor = null; picked = new Map(); return choose([]); } return; } // a click in the empty part deselects everything
     if (r.dataset.name) return reach([r], add);
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
-      const id = r.dataset.curve, off = focus.has(id) && (add || focus.size === 1);
+      const id = r.dataset.curve, off = focus.has(id) && (add || (focus.size === 1 && picked !== byLayer));
       if (!add) { focus = new Set(); picked = new Map(); }
       if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, allKeys(id)); }
       byList = true; return accept(S);
@@ -1573,7 +1570,7 @@
     const id = +r.dataset.id; let next = ids();
     if (d.shift && anchor !== null) { const all = [...document.querySelectorAll('.ly')].map(x => +x.dataset.id), a = all.indexOf(anchor), b = all.indexOf(id); if (a >= 0) next = all.slice(Math.min(a, b), Math.max(a, b) + 1); }
     else { anchor = id; next = d.ctrl ? next.includes(id) ? next.filter(x => x !== id) : next.concat(id) : [id]; }
-    choose(next);
+    chooseLayers(next);
   });
   // Which layers have keyframes; the others stay out of the list unless they are selected. Looked up again after a change, with pauses in long compositions.
   let scanned = '', scanning = false, scanNext = 0;
