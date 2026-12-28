@@ -258,7 +258,7 @@
   Boot.state = () => 'checks ' + polls + (polling ? ' (waiting)' : '') + ', hidden ' + document.hidden + ', busy ' + [busy, settling, reading, !!drag].map(Number).join('') + ', read ' + Math.round(readMs) + ' ms, lock ' + lock;
   let askedAt = 0;
   async function tick() {
-    if (polling || busy || settling || drag || reading) return;
+    if (polling || busy || settling || drag || reading || Host.refused()) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
     if (hot && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
@@ -281,7 +281,7 @@
       else if ((rare || polls % 6 === 0) && readMs < 60) await follows(ids(), true);
       if (acts === Host.acts() && !drag && !busy && !settling && !reading) followTimeline(p, acts);
       if (!drag && !busy && !settling && !reading) await scanLayers();
-      await learnValues(); if (polls % 6 === 3 && readMs < 60) await learnValues(null, true);
+      if (Host.refused()) return; await learnValues(); if (polls % 6 === 3 && readMs < 60) await learnValues(null, true);
     } catch (e) { Boot.note('POLL ' + e.message); }
     finally { polling = false; }
   }
@@ -429,7 +429,7 @@
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
   /* After deleting keyframes the curve is at its new shape right away. Five copies show the way it came, from the old shape (very faint) to the new one (half as strong as the curve).
      All of them fade from the first moment. */
-  let sweep = null; const SWEEP = 700;
+  let sweep = null; const SWEEP = 1000;
   function drawSweep(trace) {
     if (!sweep) return; const p = (performance.now() - sweep.at) / SWEEP; if (p >= 1 || opt.instant) { sweep = null; return; } dirty = true;
     const COPIES = 5, strength = 1 - p;

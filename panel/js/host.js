@@ -2,8 +2,11 @@
 (function () {
   'use strict';
   const cep = window.__adobe_cep__;
+  // While a window like the colour picker is open, After Effects refuses every script and shows an error window for each one. A panel cannot see that such a window is open,
+  // so after the first refusal it stops asking by itself until the mouse or the keyboard is back in the panel, which only works once that window is closed.
+  let refused = false; ['mousemove', 'mousedown', 'keydown'].forEach(n => window.addEventListener(n, () => { refused = false; }, true));
   const raw = script => new Promise((ok, no) => {
-    const t = setTimeout(() => no(new Error('After Effects is busy.')), 60000);
+    const t = setTimeout(() => { refused = true; no(new Error('After Effects is busy.')); }, 60000);
     cep.evalScript(script, r => { clearTimeout(t); ok(r); });
   });
   let acts = 0; // how often the panel itself did something that can change what is selected in After Effects
@@ -11,7 +14,7 @@
     if (/^(apply|paste|separate|loop|history|select)$/.test(name)) acts++;
     const json = JSON.stringify(arg === undefined ? null : arg).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
     const r = await raw('$.global.CurvePanel.' + name + '(' + json + ')');
-    let x; try { x = JSON.parse(r); } catch (e) { throw new Error('After Effects did not answer (' + name + ').'); }
+    let x; try { x = JSON.parse(r); } catch (e) { refused = true; throw new Error('After Effects did not answer (' + name + ').'); }
     if (!x.ok) { Boot.note('HOST ' + name + ' line ' + x.line + ': ' + x.error); throw new Error(x.error.replace(/ \[[^\]]*\]$/, '')); }
     return x.data;
   }
@@ -29,5 +32,5 @@
   }
   // Asks After Effects to bring this panel to the front, which gives it the keyboard; the page itself may only take it after a click
   function front() { try { if (cep && cep.requestOpenExtension) cep.requestOpenExtension('com.curvepanel.ae.main', ''); } catch (e) { Boot.note('FRONT ' + e.message); } }
-  window.Host = { call, front, start, acts: () => acts };
+  window.Host = { call, front, start, acts: () => acts, refused: () => refused };
 })();
