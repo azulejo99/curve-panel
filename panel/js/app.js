@@ -955,8 +955,29 @@
   /* Dragging a keyframe, a handle or a side of the transform box past an edge takes the view along. The further out the mouse, the faster; it speeds up and slows down gently.
      The side being left behind moves slower at first, which zooms out a little. */
   const ZONE = 30, RAMP = 80;
+  /* Changing a number does the same: the view opens up just enough to keep what is being changed in the picture, and closes again on the way back.
+     Only for what was in the picture to begin with. */
+  function changing(d, keysFor) { // where the changed keyframes are, or the ends of their handles: time and height in the picture
+    const side = /^left/.test(d.field) ? 'i' : /^right/.test(d.field) ? 'o' : '', list = new Map();
+    d.sel.forEach((ks, c) => { const keys = keysFor(c), y = scaleOf(c), w = C.view(c, keys); keys.forEach((key, k) => {
+      if (!C.isPicked(keys, key, ks) || (side && !w.has(k, side))) return; const o = side ? w.offset(k, side) : { t: 0, v: 0 };
+      list.set(c.id + '|' + key.o, { t: key.t + o.t, v: V.v0 + (H - y.y(w.val(k) + o.v)) / (H - RULER) * (V.v1 - V.v0) });
+    }); });
+    return list;
+  }
+  function followField(d, dt) {
+    if (!d.sel || (!preview && !d.from)) return;
+    if (!d.from) { const v = V; d.from = { view: v, at: new Map([...changing(d, c => c.prop.keys)].filter(([, q]) => q.t >= v.t0 && q.t <= v.t1 && q.v >= v.v0 && q.v <= v.v1)) }; }
+    const v = d.from.view, to = Object.assign({}, v), mt = (v.t1 - v.t0) * .08, mv = (v.v1 - v.v0) * .12;
+    changing(d, c => preview && preview.get(c.uid) || c.prop.keys).forEach((q, id) => {
+      const s = d.from.at.get(id); if (!s) return;
+      to.t0 = Math.min(to.t0, q.t - Math.min(mt, s.t - v.t0)); to.t1 = Math.max(to.t1, q.t + Math.min(mt, v.t1 - s.t)); to.v0 = Math.min(to.v0, q.v - Math.min(mv, s.v - v.v0)); to.v1 = Math.max(to.v1, q.v + Math.min(mv, v.v1 - s.v));
+    });
+    const far = ['t0', 't1'].some(k => Math.abs(to[k] - V[k]) > (V.t1 - V.t0) * 5e-4) || ['v0', 'v1'].some(k => Math.abs(to[k] - V[k]) > (V.v1 - V.v0) * 5e-4); if (!far) return;
+    d.home = v; const e = plainly() ? 1 : 1 - Math.exp(-dt / .08), n = {}; Object.keys(to).forEach(k => { n[k] = V[k] + (to[k] - V[k]) * e; }); V = n; dirty = true;
+  }
   function follow(dt) {
-    const d = drag; if (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods) return;
+    const d = drag; if (d && (d.type === 'nudge' || d.type === 'field' && d.go)) return followField(d, dt); if (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods) return;
     const slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12; let kx, ky;
     if (d.type === 'grip') { kx = d.at.x; ky = d.at.y; }
     else {
@@ -1258,7 +1279,7 @@
     const n = nudge; if (!n) return;
     if (!n.sel) {
       if (busy || settling || drag) { n.timer = setTimeout(showNudge, 25); return; }
-      n.sel = target(n.el); if (!n.sel.size) { nudge = null; return; } drag = { type: 'nudge' }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
+      n.sel = target(n.el); if (!n.sel.size) { nudge = null; return; } drag = { type: 'nudge', sel: n.sel, field: n.f }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
     preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start);
@@ -1270,7 +1291,7 @@
     if (preview) haunt(); nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
     if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = n.el.curve ? rowText(n.el.curve) : boxText(n.el, n.f, selection()); n.el.select(); }
   }
-  function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { ghost = null; drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
+  function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { const home = drag && drag.home; if (home) glideTo(() => { V = home; }); ghost = null; drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
   // The number beside each parameter in the list. The boxes themselves are kept while the list is rebuilt, so typing in one is never interrupted.
   let moving = false; const boxes = new Map();
   function rowText(id) {

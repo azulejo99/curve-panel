@@ -1,9 +1,9 @@
 {
- "version": "0.66.0",
+ "version": "0.66.1",
  "files": {
   "CSXS/manifest.xml": "e74a13eeba6fbccfb6ecc1ed0bc2d0c861f81ae5e04f7a63dc55bd5e13e31b45",
   "index.html": "90858b3b77a290bc08d52a438a67b8f1e5b318d1b25a2b661d6139309247d117",
-  "js/app.js": "81952af4c4cbc2f44fa4acc173c07f9773ec8159de33ac5d49c97aae1ad15d53",
+  "js/app.js": "bf329ef2fe3595abea096ee60f306c5deb4115a1c4a7b18c0ca2f3b4613dbd54",
   "js/boot.js": "f3708ce5e9407095da3b170bc8a07b0f5acc61ca4c31a4ba9482866e34dcbd33",
   "js/core.js": "4d9f96cf3b070c518ac17f2f65cbb5e41fbff49934d9c8d59aecdd790d5bfcaf",
   "js/host.js": "73a9a96b7145bb62091d4b2e3b10a6cd185d163145c54ea971e26520eee96f5a",
