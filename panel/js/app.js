@@ -701,10 +701,8 @@
     const way = hx < x ? -1 : 1, r = C.clamp(long * .6, 14, 40), a = Math.atan2(hy - y, hx - x), flat = way < 0 ? Math.PI : 0, up = way < 0 ? hy >= y : hy < y;
     g.save(); g.fillStyle = g.strokeStyle = colour; g.lineWidth = 1;
     const level = Math.abs(hy - y) < 1.5; if (opt.instant) cv.dataset.level = level ? 1 : '';
-    if (level) { // nothing between level and the handle: the sign for a right angle, against an upright line
-      const q = 11 * way; g.globalAlpha = .15; g.fillRect(x, y, q, -11);
-      g.globalAlpha = .6; g.beginPath(); g.moveTo(x, y - 11); g.lineTo(x + q, y - 11); g.lineTo(x + q, y); g.stroke();
-      g.globalAlpha = .45; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 38); g.stroke(); return g.restore();
+    if (level) { // nothing between level and the handle: a faint flat dash along its beginning
+      g.globalAlpha = .4; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + way * 10, y); g.lineTo(x + way * Math.max(16, Math.min(34, long - 10)), y); g.stroke(); return g.restore();
     }
     g.globalAlpha = .15; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, flat, a, up); g.fill();
     g.globalAlpha = .55; g.beginPath(); g.arc(x, y, r, flat, a, up); g.stroke();
@@ -1222,6 +1220,7 @@
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
     l.addEventListener('mouseenter', () => { overField = f; dirty = true; }); l.addEventListener('mouseleave', () => { overField = ''; dirty = true; });
+    if (f === 'keyValue') { const u = document.createElement('span'); u.id = 'unit'; l.append(u); i.addEventListener('input', () => unitUI()); }
     wire(i, f);
   });
   function wire(i, f) {
@@ -1291,6 +1290,14 @@
       const text = rowText(id); if (i.value !== text) i.value = text; i.dataset.was = text;
     });
   }
+  // Right after the value: what it stands for. Keyframes without a number show what they are instead.
+  const UNIT = { deg: '\u00b0', pct: '%', px: 'px', db: 'dB', s: 's' }, SIGNS = { path: ['Path', 'M3 12.5C3 6 7 3.5 13 3.5M1.5 11h3v3h-3zM11.5 2h3v3h-3z'], colour: ['Colour', 'M8 2C5 6 3.8 7.8 3.8 10a4.2 4.2 0 0 0 8.4 0C12.2 7.8 11 6 8 2z'], text: ['Text', 'M3 5V3h10v2M8 3v10.5M6 13.5h4'] };
+  function unitUI(sel = selection()) {
+    const el = $('f_keyValue'), box = $('unit'), all = [...new Set([...sel.keys()].map(c => c.prop.unit || ''))], u = all.length === 1 ? all[0] : '', sign = SIGNS[u];
+    box.dataset.unit = u; box.title = sign ? sign[0] : ''; el.placeholder = sign ? '' : '\u2013'; box.textContent = '';
+    if (sign) box.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="' + sign[1] + '"/></svg>';
+    else if (UNIT[u] && el.value && el.value !== 'mixed') { const i = document.createElement('i'); i.textContent = el.value; box.append(i, UNIT[u]); }
+  }
   function fieldsUI() {
     const sel = selection(); let spatial = false;
     sel.forEach((ks, c) => { if (c.kind === 's') spatial = true; }); $('break').classList.toggle('on', C.broken(sel));
@@ -1300,6 +1307,7 @@
       el.disabled = !text || (f === 'keyValue' && spatial && sel.size === 1);
       el.value = text; el.dataset.was = text;
     });
+    unitUI(sel);
     const anyS = shown.some(c => c.kind === 's');
     $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
@@ -1637,7 +1645,7 @@
   $('live').onclick = () => {
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
-  // For now: sliders to find the right speed and strength of the animation
+  // The speed and strength of the animation after deleting, undo and redo
   { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5, on: true }, opt.tune), ALL = ['race', 'fade', 'glow', 'lines'];
     const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = !t.on; }); $('t_on').checked = t.on; };
     $('t_on').onchange = () => { t.on = $('t_on').checked; use(); save(); dirty = true; cv.focus(); };

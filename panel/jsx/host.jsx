@@ -182,6 +182,17 @@ $.global.CurvePanel = (function () {
         var kind = kindOf(p);
         return kind === "n" && p.propertyValueType !== PropertyValueType.OneD ? readProp(p, path, layer) : { label: labelOf(p, path), kind: kind, dims: 1, chain: [[p.matchName, p.name]] };
     }
+    // What the number of a parameter stands for: "deg", "pct", "px", "db", "s"; for those without a number "path", "colour" or "text"
+    var UNITS = { "ADBE Rotate X": "deg", "ADBE Rotate Y": "deg", "ADBE Rotate Z": "deg", "ADBE Orientation": "deg", "ADBE Opacity": "pct", "ADBE Scale": "pct", "ADBE Position": "px", "ADBE Position_0": "px", "ADBE Position_1": "px", "ADBE Position_2": "px", "ADBE Anchor Point": "px" };
+    function unitOf(p) {
+        var v = p.propertyValueType, u = "";
+        if (v === PropertyValueType.SHAPE) { return "path"; }
+        if (v === PropertyValueType.COLOR) { return "colour"; }
+        if (v === PropertyValueType.TEXT_DOCUMENT) { return "text"; }
+        if (UNITS.hasOwnProperty(p.matchName)) { return UNITS[p.matchName]; }
+        try { u = String(p.unitsText || "").toLowerCase(); } catch (e) {}
+        return /deg|grad|\u00b0/.test(u) ? "deg" : /percent|por ?cent|pourcent|prozent|%/.test(u) ? "pct" : /pixel|p\u00edxe/.test(u) ? "px" : /^db|decib/.test(u) ? "db" : /^sec|^seg/.test(u) ? "s" : "";
+    }
     function readProp(p, path, layer) {
         var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;
         for (k = 1; k <= p.numKeys; k++) {
@@ -206,7 +217,7 @@ $.global.CurvePanel = (function () {
         label = labelOf(p, path);
         var chain = [], q = p;
         while (q && q.parentProperty) { chain.unshift([q.matchName, q.name]); q = q.parentProperty; }
-        return { path: path, chain: chain, name: p.name, is3d: !!layer.threeDLayer, label: label, kind: kind, dims: dims, lo: lo, hi: hi, lead: lead, loop: loopOf(p), keys: keys };
+        return { path: path, chain: chain, name: p.name, is3d: !!layer.threeDLayer, label: label, kind: kind, unit: unitOf(p), dims: dims, lo: lo, hi: hi, lead: lead, loop: loopOf(p), keys: keys };
     }
     // Loops before the first and after the last keyframe are small expressions of After Effects' own loop functions.
     // Gives [before, after] for one of those, null for any other expression, and ["", ""] without one.

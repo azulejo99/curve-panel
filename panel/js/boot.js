@@ -79,7 +79,7 @@
     try { swapIn(load(saveDir)); } catch (e) { note('BACK ' + e.message); say('Could not go back: ' + e.message, true); }
   };
   $('reload').onclick = () => location.reload();
-  $('gear').onclick = () => { $('settings').hidden = !$('settings').hidden; };
+  $('gear').onclick = () => { $('settings').hidden = !$('settings').hidden; $('settings').style.top = $('gear').getBoundingClientRect().bottom + 7 + 'px'; }; // right below the cog, also when the buttons take two rows
   $('report').onclick = () => {
     const t = document.createElement('textarea');
     t.value = 'Curve Panel ' + Boot.version + '\nAfter Effects: ' + JSON.stringify(Boot.host) + '\n' + navigator.userAgent + '\nUpdates: ' + (fs ? 'ready' : 'no file access') + (Boot.state ? '\nState: ' + Boot.state() : '') + '\n\n' + (log.join('\n') || 'No errors recorded.');
