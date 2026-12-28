@@ -176,9 +176,12 @@
   }
   let livePick = null; // Live: the curves of the parameters that are selected in After Effects, null when only whole layers are
   const inLive = c => !opt.live || !livePick || livePick.has(c.id);
+  // Live: after a click on the empty part of the list nothing is in the graph, until something is clicked or something else is selected in After Effects
+  let blank = null; const here = () => String(S.sel) + timeline, blanked = () => opt.live && blank !== null && blank === here() && !focus.size;
   function applyFocus() {
     const fits = curves.filter(c => C.nameMatches(c.name, filter)), live = new Set(ids()); focus = new Set(fits.filter(c => focus.has(c.id) && (!lock || isPinned(c)) && inLive(c)).map(c => c.id));
     const chosen = c => !focus.size || focus.has(c.id); shown = fits.filter(c => lock ? isPinned(c) && chosen(c) : live.has(c.layer) && chosen(c) && inLive(c));
+    if (focus.size) blank = null; else if (blanked()) shown = [];
     // Never keep keyframes selected on curves that are out of sight
     const seen = new Set(shown.map(c => c.id)); [...picked.keys()].forEach(id => { if (!seen.has(id)) picked.delete(id); });
   }
@@ -247,7 +250,7 @@
   let timeline = '[]', acted = 0, theirs = null; // theirs: what is shown because of the timeline, until something else is chosen here
   let again = false, fresh = false; // again: back from After Effects, so what is selected there counts even if it did not change; fresh: just taken over, so the first click only wakes the panel
   function followTimeline(p, acts) {
-    if (again) { again = false; if (!count() && (!focus.size || theirs === [...focus].join()) && (p.props || []).some(x => x[3].length)) { timeline = ''; acted = acts; } }
+    if (again) { again = false; if (!count() && !blanked() && (!focus.size || theirs === [...focus].join()) && (p.props || []).some(x => x[3].length)) { timeline = ''; acted = acts; } }
     const now = JSON.stringify(p.props || []); if (now === timeline && acts === acted) return;
     if (acts === acted && !lock && String(p.sel) !== String(S.sel)) return; // the layers are read first
     const own = acts !== acted, same = now === timeline; timeline = now; acted = acts; if (own || same) return;
@@ -1490,8 +1493,8 @@
   const list = $('layers'), listY = y => y - list.getBoundingClientRect().top + list.scrollTop;
   let aim = null; // parameters to select as soon as their layers have been read: { rows: curve ids, whole: layers whose every matching parameter counts, far: [layer, name, which one of that name] }
   function choose(ids2, then) {
-    if (opt.live) { // the list follows After Effects, so a click only picks from what is there: a layer shows that one alone, the empty part shows all of it again
-      if (then) aim = then; else { const some = ids2.length && ids2.length < ids().length; focus = new Set(some ? curves.filter(c => ids2.includes(c.layer) && inLive(c)).map(c => c.id) : livePick || []); }
+    if (opt.live) { // the list follows After Effects, so a click only picks from what is there: a layer shows that one alone, the empty part takes everything out of the graph
+      if (then) aim = then; else { focus = new Set(); blank = here(); }
       accept(S); return Promise.resolve();
     }
     if (lock) { // only the pinned ones are listed: a click on a layer shows that one alone, the empty part shows all of them again
@@ -1563,7 +1566,7 @@
     if (r.dataset.curve) { // show this property alone with all its keyframes selected; click again to show everything
       const id = r.dataset.curve, off = focus.has(id) && (add || (focus.size === 1 && picked !== byLayer));
       if (!add) { focus = new Set(); picked = new Map(); }
-      if (off) { focus.delete(id); picked.delete(id); } else { focus.add(id); picked.set(id, allKeys(id)); }
+      if (off) { focus.delete(id); picked.delete(id); if (!focus.size && opt.live) blank = here(); } else { focus.add(id); picked.set(id, allKeys(id)); }
       byList = true; return accept(S);
     }
     if (d.twice) return rename(+r.dataset.id); // the first click has already selected it
@@ -1687,7 +1690,7 @@
     focus = new Set(); if (lock) read(ids()); else read(null);
   };
   $('live').onclick = () => {
-    cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
+    cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; blank = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
   // The speed and strength of the animation after deleting, undo and redo
   { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5 }, opt.tune), ALL = ['race', 'fade', 'glow', 'lines'];
@@ -1710,7 +1713,7 @@
   function size() { placeFields(); W = Math.max(AXIS + 1, $('graph').clientWidth - AXIS); H = Math.max(RULER + 1, $('graph').clientHeight - BASE); dirty = true; }
   addEventListener('resize', size);
   function refresh() {
-    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length && !shown.length ? opt.live ? 'Nothing is selected in After Effects.' : 'Select a layer to see its curves.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
+    $('empty').textContent = !S || !S.comp ? 'Open a composition in After Effects.' : !ids().length && !shown.length ? opt.live ? 'Nothing is selected in After Effects.' : 'Select a layer to see its curves.' : blanked() ? 'Nothing is selected in the list.' : !shown.length && curves.length ? 'No parameter in the selected layers matches the filter.' : !shown.length ? 'These layers have no keyframes to graph.' : '';
     fieldsUI(); dirty = true;
   }
 
