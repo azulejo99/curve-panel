@@ -1552,10 +1552,12 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
     if (e.target.tagName === 'INPUT') return;
     e.preventDefault(); cv.focus(); closePop(); const r = e.target.closest('.ly,.pr'), pin = e.target.closest('.pin'); if (pin) return void togglePin(pin.dataset.pin);
     if (r && e.target.className === 'tw' && e.target.textContent) {
-      const id = +r.dataset.id; if (C.hasTerms(filter)) { shut.has(id) ? shut.delete(id) : shut.add(id); return layersUI(); }
+      const id = +r.dataset.id, lit = r.classList.contains('on') ? [...list.querySelectorAll('.ly.on')].map(x => +x.dataset.id) : [id]; // on one of several highlighted layers: they all open or close together
+      const flip = set => { const off = set.has(id); lit.forEach(x => off ? set.delete(x) : set.add(x)); return layersUI(); };
+      if (C.hasTerms(filter)) return flip(shut);
       if (seen.has(id) && called[id] && !closed.has(id) && !ids().includes(id)) { closed.add(id); return layersUI(); } // closing never changes the selection
       if (!ids().includes(id)) { closed.delete(id); anchor = id; const keep = focus; choose(ids().concat(id)).then(() => { focus = keep; accept(S); }); return; }
-      closed.has(id) ? closed.delete(id) : closed.add(id); return layersUI();
+      return flip(closed);
     }
     if (r && r.classList.contains('dim')) return;
     const twice = e.detail === 2 && !!r && !r.dataset.layer && r.dataset.id === pressed && !e.ctrlKey && !e.shiftKey; pressed = r && !r.dataset.layer ? r.dataset.id : null;
