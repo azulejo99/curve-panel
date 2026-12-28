@@ -427,28 +427,18 @@
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
-  /* After deleting keyframes the curve is at its new shape right away. The way it came fills with its colour: strongest at the new curve, fading out towards the old one.
-     The far end catches up with the curve while all of it disappears. */
+  /* After deleting keyframes the curve is at its new shape right away. Five copies show the way it came, from the old shape (very faint) to the new one (half as strong as the curve).
+     All of them fade from the first moment. */
   let sweep = null; const SWEEP = 700;
-  function drawPop() { // where a deleted keyframe was, a few dots pop out a little and are gone
-    const f = (performance.now() - sweep.at) / 380; if (f >= 1) return; const out = 4 + 9 * (1 - (1 - f) * (1 - f));
-    sweep.dots.forEach((o, n) => {
-      const c = shown.find(x => x.id === o.c.id) || o.c, x = X(o.t), y = scaleOf(c).y(o.v); if (x < AXIS || x > W) return; g.fillStyle = c.color; g.globalAlpha = .75 * (1 - f);
-      for (let i = 0; i < 6; i++) { const a = (i + .5 * (n % 2)) * Math.PI / 3, r = out * (i % 2 ? .8 : 1); g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 1.5 - .7 * f, 0, 7); g.fill(); }
-    }); g.globalAlpha = 1;
-  }
   function drawSweep(trace) {
     if (!sweep) return; const p = (performance.now() - sweep.at) / SWEEP; if (p >= 1 || opt.instant) { sweep = null; return; } dirty = true;
-    const BANDS = sweep.list.length > 12 ? 7 : 16, strength = (1 - p) * (1 - p), from = p * .9; // starts fading at once
+    const COPIES = 5, strength = 1 - p;
     sweep.list.forEach(o => {
       const c = shown.find(x => x.id === o.c.id) || o.c, keys = keysOf(c), y = scaleOf(c); g.fillStyle = g.strokeStyle = c.color;
       if (!keys.length || c === o.c && !shown.includes(c)) { g.globalAlpha = .3 * strength; g.lineWidth = 1.2; trace(C.view(o.c, o.keys), y); g.lineWidth = 1; g.globalAlpha = 1; return; } // nothing left of it
       const pts = []; for (let x = AXIS; x <= W + 3; x += 3) { const t = T(x); pts.push([x, y.y(C.loopedAt(c, o.keys, t)), y.y(C.loopedAt(c, keys, t))]); }
       if (!pts.some(q => Math.abs(q[1] - q[2]) > .5)) return;
-      for (let i = 0; i < BANDS; i++) { // each one reaches from a bit closer up to the new curve, so they add up towards it
-        const q = from + (1 - from) * i / BANDS; g.globalAlpha = .2 / BANDS * (.35 + 1.3 * i / BANDS) * strength; g.beginPath();
-        pts.forEach((k, n) => { const v = k[1] + (k[2] - k[1]) * q; if (n) g.lineTo(k[0], v); else g.moveTo(k[0], v); }); for (let n = pts.length - 1; n >= 0; n--) g.lineTo(pts[n][0], pts[n][2]); g.fill();
-      }
+      for (let i = 0; i < COPIES; i++) { const q = i / COPIES; g.globalAlpha = .5 * (i + 1) / COPIES * strength; g.beginPath(); pts.forEach((k, n) => { const v = k[1] + (k[2] - k[1]) * q; if (n) g.lineTo(k[0], v); else g.moveTo(k[0], v); }); g.stroke(); }
       g.globalAlpha = 1;
     });
   }
@@ -533,7 +523,7 @@
       w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1; g.lineWidth = 1;
     });
     if (ghost && !drag) dirty = true; // keep drawing until it is gone
-    drawSweep(trace); if (sweep) drawPop();
+    drawSweep(trace);
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
@@ -1077,7 +1067,7 @@
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
-    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); const dots = []; selection().forEach((ks, c) => ks.forEach(k => dots.push({ c, t: c.prop.keys[k].t, v: C.view(c, c.prop.keys).val(k) }))); sweep = { at: performance.now(), dots: dots.slice(0, 150), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
+    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
@@ -1512,9 +1502,9 @@
   // Tidying up, on every curve in the graph
   function tidy(find, label, none, done) {
     cv.focus(); if (busy || settling || drag) return; if (!shown.length) return Boot.say('Select the layers or parameters to tidy up first.');
-    const out = new Map(), dots = []; let n = 0;
-    shown.forEach(c => { if (out.has(c.uid) || !c.prop.keys.length) return; const all = curves.filter(x => x.uid === c.uid), gone = find(all.length ? all : [c]); if (!gone.length) return; out.set(c.uid, C.withoutKeys(c.prop, gone)); n += gone.length; shown.filter(x => x.uid === c.uid).forEach(x => gone.forEach(k => dots.push({ c: x, t: x.prop.keys[k].t, v: C.view(x, x.prop.keys).val(k) }))); });
-    if (!n) return Boot.say(none); sweep = { at: performance.now(), dots: dots.slice(0, 150), list: [] }; Boot.say(done(n)); write(out, label, new Map());
+    const out = new Map(); let n = 0;
+    shown.forEach(c => { if (out.has(c.uid) || !c.prop.keys.length) return; const all = curves.filter(x => x.uid === c.uid), gone = find(all.length ? all : [c]); if (!gone.length) return; out.set(c.uid, C.withoutKeys(c.prop, gone)); n += gone.length; });
+    if (!n) return Boot.say(none); Boot.say(done(n)); write(out, label, new Map());
   }
   $('unused').onclick = () => tidy(l => C.unusedKeys(l, S.fd), 'Delete unused keyframes', 'No unused keyframes in the graph.', n => n === 1 ? 'Deleted 1 unused keyframe. The curves stay the same.' : 'Deleted ' + n + ' unused keyframes. The curves stay the same.');
   $('single').onclick = () => tidy(l => l[0].prop.keys.length === 1 ? [0] : [], 'Delete single keyframes', 'No parameter in the graph has only one keyframe.', n => n === 1 ? '1 parameter had only one keyframe. It is gone, the value stays.' : n + ' parameters had only one keyframe. Those are gone, the values stay.');
