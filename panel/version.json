@@ -1,5 +1,5 @@
 {
- "version": "0.75.0",
+ "version": "0.75.1",
  "files": {
   "CSXS/manifest.xml": "e74a13eeba6fbccfb6ecc1ed0bc2d0c861f81ae5e04f7a63dc55bd5e13e31b45",
   "index.html": "ea4ad19732771fc4a99b29306da680919703550fe85d48e77b77fcff03c51124",
@@ -8,6 +8,6 @@
   "js/core.js": "8f3fbe0007753ee62bc87dc8be2726ea2d499c109c778b0bdf6919da89664b67",
   "js/host.js": "73a9a96b7145bb62091d4b2e3b10a6cd185d163145c54ea971e26520eee96f5a",
   "jsx/host.jsx": "82dd6076c6f0d06decf403c33d6d7173160354ea1f70a87ed34eaf1af5908f91",
-  "style.css": "4956e411c2a8a23cb107a56dbbb0a1b1efdf92593763bc47d74fb10e3d9ca02b"
+  "style.css": "a9d7681bccda8fbc83370e39f97b3c39ae46037a66d5dcadcfc5f7eea9d52c22"
  }
 }
