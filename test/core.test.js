@@ -92,7 +92,7 @@ test('paste easing keeps shape across size and direction, and repeats', () => {
 test('paste values: exact, relative, repeat, other property refused', () => {
   const a = mk([key(0, 0, 100), key(1, 1, 300)]), clip = C.copy(new Map([[a, [0, 1]]])), b = mk([key(0, 0, 500), key(1, 1, 0), key(2, 2, 0)]), S = new Map([[b, [0, 1, 2]]]), v = r => r.get(b.uid).map(x => x.v[0]);
   A.deepEqual(v(C.pasteValues(clip, S, false)), [100, 300, 100]); A.deepEqual(v(C.pasteValues(clip, S, true)), [500, 700, 500]);
-  const o = mk([key(0, 0, 5)], { chain: [['T', 'T'], ['Q', 'Q']] }); A.equal(C.pasteValues(clip, new Map([[o, [0]]]), false), null);
+  const o = mk([key(0, 0, 5)], { chain: [['T', 'T'], ['Q', 'Q']] }); near(C.pasteValues(clip, new Map([[o, [0]]]), false).get(o.uid)[0].v[0], clip.items[0].keys[0].v[0]); near(C.pasteValues(clip, new Map([[o, [0]]]), true).get(o.uid)[0].v[0], 5);
 });
 const pos = (o, t, v, s, i, x = {}) => Object.assign({ o, t, v, it: 'B', ot: 'B', ei: [[s, i]], eo: [[s, i]], si: [0, 0, 0], so: [0, 0, 0] }, x);
 const track = (list, t) => C.valueAt({ dims: [0], kind: 'n' }, list.map(k => Object.assign({}, k, { v: [k.v] })), t);
@@ -386,4 +386,16 @@ test('unused keyframes: only those that change nothing', () => {
   const two = [[0, 0], [5, 0], [5, 0], [5, 9]].map((v, i) => ({ o: i, t: i, v, ei: [[0, 33], [0, 33]], eo: [[0, 33], [0, 33]], it: 'B', ot: 'B' })); A.deepEqual(run(two), []); // y still needs the third, x the second
   const path = l => l.map((v, i) => ({ o: i, t: i, v, ei: [[0, 33]], eo: [[0, 33]], it: 'B', ot: 'B', si: [0, 0], so: [0, 0] })); A.deepEqual(run(path([[0, 0], [9, 0], [9, 0], [9, 0], [9, 9]]), { kind: 's' }), [2]); A.deepEqual(run(path([[0, 0], [5, 5], [9, 9]]), { kind: 's' }), []);
   A.equal(C.withoutKeys({ keys: [K(0, 0, 0), K(1, 1, 50), K(2, 2, 50)] }, [1]).map(k => k.o).join(), '0,2');
+});
+test('whole numbers only while Ctrl is held', () => {
+  const c = mk([key(0, 0, 0), key(1, 1, 45.37, 30, 33.33), key(2, 2, 100)]), S = new Map([[c, [1]]]);
+  for (const x of [1, -1, 7]) for (const f of ['keyValue', 'rightInfluence', 'leftInfluence', 'rightTime', 'leftTime', 'rightValue']) {
+    const r = C.setField(S, f, { rel: true, x, whole: true }, 1 / 25, 0), v = C.readField(Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: r.get(c.uid) }) }), 1, f, 1 / 25, 0); near(v, Math.round(v), 1e-6); }
+  near(C.setField(S, 'keyValue', { rel: true, x: 1, whole: true }, 1 / 25, 0).get(c.uid)[1].v[0], 46); near(C.setField(S, 'keyValue', { rel: true, x: 1 }, 1 / 25, 0).get(c.uid)[1].v[0], 46.37);
+});
+test('values onto another parameter', () => {
+  // several: one after the other; one number fills both sides of a linked parameter; the parameter itself goes first
+  const P = (n, v, x) => mk(v.map((q, i) => key(i, i, q)), Object.assign({ chain: [[n, n], ['Z', 'Z']] }, x)), a = P('A', [180, 90]), b = P('B', [7, 8]), x = P('X', [1, 2, 3]), y = P('Y', [4, 5]), two = C.copy(new Map([[a, [0, 1]], [b, [0, 1]]])), one = C.copy(new Map([[a, [0, 1]]])), to = (cl, m, rel) => { const S = new Map(m), r = C.pasteValues(cl, S, rel); return m.map(([c]) => r.get(c.uid).map(k => k.v[0])); };
+  two.items.forEach(i => { i.layer = 'L'; }); two.layers = ['L']; one.items.forEach(i => { i.layer = 'L'; }); one.layers = ['L'];
+  x.layer = y.layer = 'M'; A.deepEqual(to(two, [[x, [0, 1, 2]], [y, [0, 1]]], false), [[180, 90, 180], [7, 8]]); A.deepEqual(to(one, [[x, [0, 1]], [y, [0, 1]]], false), [[180, 90, 3], [180, 90]]); A.deepEqual(to(one, [[x, [0, 1]]], true), [[1, -89, 3]]);
 });

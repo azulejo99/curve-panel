@@ -439,6 +439,17 @@
         ks.forEach((k, n) => { out.get(c.uid)[k].v[d] = limit(c.prop, it.keys[n % it.keys.length].v[d] + add); });
       });
     }));
+    return hits ? res : pasteAcross(clip, sel, relative);
+  }
+  /* Values onto other parameters than they came from: the plain numbers, 180 degrees become 180 pixels. Single numbers go one by one:
+     the first copied one onto the first selected one and so on, starting again when there are more to fill. One number fills X and Y together. */
+  function pasteAcross(clip, sel, relative) {
+    const targets = [...new Set([...sel.keys()].map(c => c.layer))], turn = {}; let hits = 0;
+    const res = edit(sel, out => sel.forEach((ks, c) => {
+      const from = sourceFor(clip, targets, c.layer), lines = clip.items.filter(x => x.layer === from && x.kind !== 't').flatMap(x => (x.kind === 's' ? x.keys[0].v.map((_, d) => d) : x.dims).map(d => x.keys.map(k => k.v[d]))); if (!lines.length) return;
+      const first = turn[c.layer] || 0, dims = (c.kind === 's' ? c.prop.keys[0].v.map((_, d) => d) : c.dims).filter(d => c.kind !== 's' || d < 2 || lines.length > 2); if (lines.length > 1) turn[c.layer] = first + dims.length;
+      dims.forEach((d, j) => { const l = lines[(first + j) % lines.length], add = relative ? c.prop.keys[ks[0]].v[d] - l[0] : 0; hits++; ks.forEach((k, n) => { out.get(c.uid)[k].v[d] = limit(c.prop, l[n % l.length] + add); }); });
+    }));
     return hits ? res : null;
   }
   function pasteEasing(clip, sel) {
@@ -726,7 +737,7 @@
        For a keyframe the direction is that of its curve, for a handle that of the stretch it is on. */
     const way = (c, ks, k) => { const r = field === 'keyValue' ? reference(c, ks) : view(c, c.prop.keys).has(k, field[0] === 'l' ? 'i' : 'o') ? view(c, c.prop.keys).seg(k, field[0] === 'l' ? 'i' : 'o').dv : 0; return isFlat(r) ? 0 : Math.sign(r); };
     let mirror = !!entry.mirror && entry.rel && /Value/.test(field); if (mirror) mirror = [...sel].some(([c, ks]) => c.kind !== 't' && ks.some(k => way(c, ks, k) > 0));
-    const next = (cur, sign = 1) => entry.rel ? cur + sign * entry.x : entry.x;
+    const next = (cur, sign = 1) => { const n = entry.rel ? cur + sign * entry.x : entry.x; return entry.whole ? Math.round(n) : n; }; // entry.whole: every number lands on a whole one
     return edit(sel, out => {
       if (field === 'keyTime') return retime(out, sel, t => next((t + (start || 0)) / fd) * fd - (start || 0));
       sel.forEach((ks, c) => {

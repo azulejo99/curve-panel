@@ -431,7 +431,7 @@
   /* After deleting keyframes, and after undo and redo, the curve races to its new shape. On its way it leaves five copies behind: each one lights up at the moment the curve passes it, the later the stronger
      (up to half as strong as the curve), and then fades out by itself. */
   const plainly = () => opt.instant || opt.motion === false; // no animations: switched off in the settings, or in the tests
-  let sweep = null; const RACE = 100, FADING = 300, COPIES = 5;
+  let sweep = null; const COPIES = 5; let RACE = 50, FADING = 300, GLOW = .5; // milliseconds for the curve, milliseconds for a line to fade, how strong the strongest line is
   const sweepAge = () => { if (sweep && (plainly() || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
   function between(c, old, q) { // the path of a curve on its way: q 0 is the old shape, 1 the new one
     const y = scaleOf(c), keys = keysOf(c); let far = 0; g.beginPath();
@@ -443,10 +443,10 @@
     const age = sweepAge(); if (age < 0) return; dirty = true;
     sweep.list.forEach(o => {
       const c = shown.find(x => x.id === o.c.id) || o.c; g.strokeStyle = c.color;
-      if (!keysOf(c).length || c === o.c && !shown.includes(c)) { g.globalAlpha = .3 * Math.max(0, 1 - age / FADING); g.lineWidth = 1.2; trace(C.view(o.c, o.keys), scaleOf(c)); g.lineWidth = 1; g.globalAlpha = 1; return; } // nothing left of it
+      if (!keysOf(c).length || c === o.c && !shown.includes(c)) { g.globalAlpha = .6 * GLOW * Math.max(0, 1 - age / FADING); g.lineWidth = 1.2; trace(C.view(o.c, o.keys), scaleOf(c)); g.lineWidth = 1; g.globalAlpha = 1; return; } // nothing left of it
       for (let i = 0; i < COPIES; i++) {
         const q = i / COPIES, since = age - RACE * (1 - Math.sqrt(1 - q)), left = 1 - since / FADING; if (since < 0 || left <= 0) continue; // not passed yet, or gone already
-        g.globalAlpha = .5 * (i + 1) / COPIES * left; if (between(c, o.keys, q)) g.stroke();
+        g.globalAlpha = GLOW * (i + 1) / COPIES * left; if (between(c, o.keys, q)) g.stroke();
       }
       g.globalAlpha = 1;
     });
@@ -539,13 +539,13 @@
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
       g.globalAlpha = 1; g.lineWidth = 1.6; trace(w, y); g.lineWidth = 1;
     });
-    meets(sel); const part = partNow(); if (opt.instant) cv.dataset.part = part;
+    meets(sel); const part = partNow(), turn = angleNow(); if (opt.instant) { cv.dataset.part = part; cv.dataset.angle = turn ? part : ''; }
     shown.forEach(c => {
       const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [], way = racing(c); // keyframes ride along on a racing curve
       keys.forEach((key, k) => {
         const x = X(key.t), end = y.y(w.val(k)), from = way && y.y(C.loopedAt(c, way.old, key.t)), yy = way ? from + (end - from) * way.q : end, on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
         if (on && !way && !retiming && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
-          const here = part === side; g.globalAlpha = part && part !== 'key' && !here ? .3 : 1;
+          const here = part === side && !turn; if (turn && part === side) wedge(x, yy, hx, hy, SIDE[side]); g.globalAlpha = part && part !== 'key' && part !== side ? .3 : 1;
           g.strokeStyle = here ? SIDE[side] : '#9a9a9a'; g.lineWidth = here ? 2 : 1; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke(); g.lineWidth = 1;
           if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 9, 0, 7); g.fill(); g.globalAlpha = 1; }
           g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, here ? 5.5 : 4, 0, 7); g.fill(); g.globalAlpha = 1;
@@ -686,11 +686,23 @@
   }
   /* Boxes with numbers and the graph point at each other: with the mouse on a box, or while its numbers are being changed, that handle stands out in the graph;
      with the mouse on a handle in the graph, its box lights up. */
-  const PARTS = { leftBox: 'i', keyBox: 'key', rightBox: 'o' }; let overBox = '';
+  const PARTS = { leftBox: 'i', keyBox: 'key', rightBox: 'o' }; let overBox = '', overField = '';
   const partOf = f => /^left/.test(f) ? 'i' : /^right/.test(f) ? 'o' : 'key';
   function partNow() {
     const a = document.activeElement; if (drag) return drag.type === 'field' ? partOf(drag.field) : '';
     return overBox || (a && /^f_/.test(a.id) ? partOf(a.id.slice(2)) : '');
+  }
+  const angleNow = () => { // the value of a handle is its angle
+    const a = document.activeElement, f = drag ? drag.type === 'field' ? drag.field : '' : overBox ? overField : a && /^f_/.test(a.id) ? a.id.slice(2) : ''; return /^(left|right)Value$/.test(f);
+  };
+  // A faint wedge between level and the handle
+  function wedge(x, y, hx, hy, colour) {
+    const long = Math.hypot(hx - x, hy - y); if (long < 6) return;
+    const way = hx < x ? -1 : 1, r = C.clamp(long * .6, 14, 40), a = Math.atan2(hy - y, hx - x), flat = way < 0 ? Math.PI : 0, up = way < 0 ? hy >= y : hy < y;
+    g.save(); g.fillStyle = g.strokeStyle = colour; g.lineWidth = 1;
+    g.globalAlpha = .15; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, flat, a, up); g.fill();
+    g.globalAlpha = .55; g.beginPath(); g.arc(x, y, r, flat, a, up); g.stroke();
+    g.globalAlpha = .4; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(x + way * (r + 18), y); g.stroke(); g.restore();
   }
   function light(part) { Object.keys(PARTS).forEach(id => $(id).classList.toggle('lit', PARTS[id] === part)); }
   Object.keys(PARTS).forEach(id => { $(id).addEventListener('mouseenter', () => { overBox = PARTS[id]; dirty = true; }); $(id).addEventListener('mouseleave', () => { overBox = ''; dirty = true; }); });
@@ -980,9 +992,9 @@
   }
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
-  function fieldDrag(d, mirror) { // Ctrl: curves going the other way change the other way
-    const x = d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
-    preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror }, S.fd, S.start) : null; dirty = true; fieldsUI();
+  function fieldDrag(d, ctrl) { // Ctrl: whole numbers only, one by one, and curves going the other way change the other way
+    const x = ctrl || d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
+    preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; dirty = true; fieldsUI();
   }
   window.addEventListener('mousemove', e => {
     if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
@@ -1119,7 +1131,7 @@
     const sel = selection();
     if (sel.size) {
       const r = C.pasteValues(clip, sel, opt.pasteRel);
-      return r ? write(r, 'Paste values', null) : Boot.say('The selected keyframes belong to a different property. Deselect them to paste new keyframes.');
+      return r ? write(r, 'Paste values', null) : Boot.say('Masks, paths and colours have no numbers to paste onto.');
     }
     return pasteOn(false);
   }
@@ -1203,10 +1215,11 @@
     const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; l.className = /Influence/.test(f) ? 'pair' : /(left|right)Value/.test(f) ? 'alone' : ''; // below each other: value on a line of its own, time and influence, the sideways part, together
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
+    l.addEventListener('mouseenter', () => { overField = f; dirty = true; }); l.addEventListener('mouseleave', () => { overField = ''; dirty = true; });
     wire(i, f);
   });
   function wire(i, f) {
-    i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps.' + (/Value/.test(f) ? ' Ctrl: curves going down change the opposite way of curves going up.' : '') + ' Click to type, or use the arrow keys.';
+    i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Ctrl: whole numbers only.' + (/Value/.test(f) ? ' With several curves, Ctrl also makes those going down change the opposite way of those going up.' : '') + ' Click to type, or use the arrow keys.';
     // Drag right to raise the number, left to lower it. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
@@ -1618,6 +1631,10 @@
   $('live').onclick = () => {
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
+  // For now: sliders to find the right speed and strength of the animation
+  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50 }, opt.tune), ALL = ['race', 'fade', 'glow'];
+    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + (k === 'glow' ? '%' : ' ms'); }); };
+    ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
   $('motion').checked = opt.motion !== false; $('motion').onchange = () => { opt.motion = $('motion').checked; save(); dirty = true; };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
