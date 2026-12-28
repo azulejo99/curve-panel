@@ -214,17 +214,20 @@
   }); return ops; };
   /* Live in the viewport: during a drag After Effects gets the newest position again and again, never more than one at a time and with a pause as long as the work itself.
      Escape, or dragging back to the start, takes the last one back. The final edit replaces it, see write. */
-  const viewport = { on: false, sent: null, job: null, next: 0 };
+  const viewport = { on: false, sent: null, job: null, at: 0, last: null, since: 0, steps: 0, full: false };
   function showLive() {
     const v = viewport; if (v.job || busy || reading || polling) return;
     if (!drag) { if (v.on) { busy = true; v.sent = null; v.job = send([]).finally(() => { v.job = null; busy = false; dirty = true; }); } return; }
-    if (!opt.viewport || preview === v.sent || (!preview && !v.on) || performance.now() < v.next) return;
-    v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.took = n - at; v.next = n + Math.max(30, v.took); });
+    if (!opt.viewport || preview === v.sent || (!preview && !v.on)) return;
+    // There are few positions to spend: the first ones quickly after each other, later ones further apart, and one more whenever the mouse rests
+    const now = performance.now(); if (v.last !== preview) { v.last = preview; v.since = now; } const rests = now - v.since;
+    if (v.on && (v.full ? rests < 150 : now - v.at < 60 * Math.pow(1.2, v.steps) && (rests < 90 || now - v.at < 60))) return;
+    v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.took = n - at; v.at = n; });
   }
   async function send(ops) {
     const v = viewport; if (!ops.length && !v.on) return; let r;
     try { r = await Host.call('live', { comp: S.comp, ops, label: 'Change keyframes' }); } catch (e) { r = { lost: true, why: e.message }; }
-    if (!r.lost) { v.on = r.on; v.steps = r.n; S.rev = r.after; return; }
+    if (!r.lost) { v.on = r.on; v.steps = r.n; v.full = !!r.full; S.rev = r.after; return; }
     v.on = false; opt.viewport = false; $('viewport').checked = false; save(); Boot.note('LIVE VIEW stopped' + (r.why ? ': ' + r.why : ''));
     drag = null; nudge = null; preview = null; ghost = null; frozen = null; document.body.classList.remove('scrub'); Boot.say('Live in the viewport did not work here and is now off. You can switch it on again in the settings.', true); wanted = null; await read(ids()); refresh();
   }
