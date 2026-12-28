@@ -411,12 +411,13 @@
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
+  const UNIT = { deg: '\u00b0', pct: '%', px: 'px', db: 'dB', s: 's' }, unitIn = c => { const u = UNIT[c.prop.unit] || ''; return u.length > 1 ? '\u202f' + u : u; }; // px and dB a little apart from the number
   const moved = (name, now, by, unit = '') => Object.assign([name, plain(now) + unit, signed(by)], { moved: true });
   function keyTip(d, dT, split) {
     const c = d.h.curve, key = c.prop.keys[d.h.k], n = Math.round(dT / S.fd), many = count(), rows = [];
     if (split) return [['Split', '\u00B1' + Math.abs(n) + frames(n)]];
     const to = c.kind === 'n' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - dT) < 1e-4 && (!k.dup || k.mark));
-    if (to) rows.push(moved('Value', to.v[c.dims[0]], to.v[c.dims[0]] - key.v[c.dims[0]]));
+    if (to) rows.push(moved('Value', to.v[c.dims[0]], to.v[c.dims[0]] - key.v[c.dims[0]], unitIn(c)));
     rows.push(moved('Time', Math.round((key.t + dT + S.start) / S.fd), n));
     if (many > 1) rows.push(['Moving', many + ' keyframes']);
     return rows;
@@ -424,7 +425,7 @@
   function handleTip(d) {
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
     const g = x => C.readField(c, k, (o ? 'right' : 'left') + x, S.fd, S.start), row = (x, unit) => moved(x, f(x), +(f(x) - (+g(x) || 0)).toFixed(2), unit);
-    return [row('Value'), row('Time'), row('Influence', '%')];
+    return [row('Value', unitIn(c)), row('Time'), row('Influence', '%')];
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
@@ -1305,6 +1306,8 @@
     let i = boxes.get(c.id); if (!i) { i = document.createElement('input'); i.curve = c.id; i.className = 'val'; wire(i, 'keyValue'); boxes.set(c.id, i); }
     i.setAttribute('aria-label', c.name + ' value'); return i;
   }
+  // A column of its own, so the numbers stay lined up
+  function unitMark(c) { const u = document.createElement('u'); u.textContent = UNIT[c.prop.unit] || ''; return u; }
   function rowsUI() {
     if (!S || !S.comp) return;
     boxes.forEach((i, id) => {
@@ -1314,7 +1317,7 @@
     });
   }
   // Right after the value: what it stands for. Keyframes without a number show what they are instead.
-  const UNIT = { deg: '\u00b0', pct: '%', px: 'px', db: 'dB', s: 's' }, SIGNS = { path: ['Path', 'M3 12.5C3 6 7 3.5 13 3.5M1.5 11h3v3h-3zM11.5 2h3v3h-3z'], colour: ['Colour', 'M8 2C5 6 3.8 7.8 3.8 10a4.2 4.2 0 0 0 8.4 0C12.2 7.8 11 6 8 2z'], text: ['Text', 'M3 5V3h10v2M8 3v10.5M6 13.5h4'] };
+  const SIGNS = { path: ['Path', 'M3 12.5C3 6 7 3.5 13 3.5M1.5 11h3v3h-3zM11.5 2h3v3h-3z'], colour: ['Colour', 'M8 2C5 6 3.8 7.8 3.8 10a4.2 4.2 0 0 0 8.4 0C12.2 7.8 11 6 8 2z'], text: ['Text', 'M3 5V3h10v2M8 3v10.5M6 13.5h4'] };
   function unitUI(sel = selection()) {
     const el = $('f_keyValue'), box = $('unit'), all = [...new Set([...sel.keys()].map(c => c.prop.unit || ''))], u = all.length === 1 ? all[0] : '', sign = SIGNS[u];
     box.dataset.unit = u; box.title = sign ? sign[0] : ''; el.placeholder = sign ? '' : '\u2013'; box.textContent = '';
@@ -1405,13 +1408,13 @@
         if (!open && !slim || !mine && !found) return;
         const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.textContent = o.title = L.name; q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
-        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
+        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c), unitMark(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
           const times = {}; let place = 0; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1, i = n.fixed ? 0 : place++; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
             const c = kept.has(L.id) && kept.get(L.id).curves.filter(x => x.name === n.name)[nth - 1], here = c && isPinned(c) && curves.find(x => x.id === c.id); if (here) return own(here);
             const q = line(n.name, ' far', rowColour(L, n, nth, i)); q.dataset.name = n.name; q.dataset.nth = nth;
-            if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); }
+            if (c) { q.dataset.kept = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c), unitMark(c)); q.append(pinSign(c.id, isPinned(c))); }
           });
         }
         mine.props.forEach(p => {
