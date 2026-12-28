@@ -431,8 +431,8 @@
   /* After deleting keyframes, and after undo and redo, the curve races to its new shape. On its way it leaves five copies behind: each one lights up at the moment the curve passes it, the later the stronger
      (up to half as strong as the curve), and then fades out by itself. */
   const plainly = () => opt.instant || opt.motion === false; // no animations: switched off in the settings, or in the tests
-  let sweep = null; const COPIES = 5; let RACE = 50, FADING = 300, GLOW = .5; // milliseconds for the curve, milliseconds for a line to fade, how strong the strongest line is
-  const sweepAge = () => { if (sweep && (plainly() || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
+  let sweep = null; let COPIES = 5, RACE = 50, FADING = 300, GLOW = .5; // milliseconds for the curve, milliseconds for a line to fade, how strong the strongest line is
+  const sweepAge = () => { if (sweep && (plainly() || !opt.tune.on || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
   function between(c, old, q) { // the path of a curve on its way: q 0 is the old shape, 1 the new one
     const y = scaleOf(c), keys = keysOf(c); let far = 0; g.beginPath();
     for (let x = AXIS; x <= W + 2; x += 2) { const t = T(x), a = y.y(C.loopedAt(c, old, t)), b = y.y(C.loopedAt(c, keys, t)); far = Math.max(far, Math.abs(b - a)); if (x === AXIS) g.moveTo(x, a + (b - a) * q); else g.lineTo(x, a + (b - a) * q); }
@@ -700,6 +700,12 @@
     const long = Math.hypot(hx - x, hy - y); if (long < 6) return;
     const way = hx < x ? -1 : 1, r = C.clamp(long * .6, 14, 40), a = Math.atan2(hy - y, hx - x), flat = way < 0 ? Math.PI : 0, up = way < 0 ? hy >= y : hy < y;
     g.save(); g.fillStyle = g.strokeStyle = colour; g.lineWidth = 1;
+    const level = Math.abs(hy - y) < 1.5; if (opt.instant) cv.dataset.level = level ? 1 : '';
+    if (level) { // nothing between level and the handle: the sign for a right angle, against an upright line
+      const q = 11 * way; g.globalAlpha = .15; g.fillRect(x, y, q, -11);
+      g.globalAlpha = .6; g.beginPath(); g.moveTo(x, y - 11); g.lineTo(x + q, y - 11); g.lineTo(x + q, y); g.stroke();
+      g.globalAlpha = .45; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 38); g.stroke(); return g.restore();
+    }
     g.globalAlpha = .15; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, flat, a, up); g.fill();
     g.globalAlpha = .55; g.beginPath(); g.arc(x, y, r, flat, a, up); g.stroke();
     g.globalAlpha = .4; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(x + way * (r + 18), y); g.stroke(); g.restore();
@@ -1632,8 +1638,9 @@
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
   // For now: sliders to find the right speed and strength of the animation
-  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50 }, opt.tune), ALL = ['race', 'fade', 'glow'];
-    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + (k === 'glow' ? '%' : ' ms'); }); };
+  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5, on: true }, opt.tune), ALL = ['race', 'fade', 'glow', 'lines'];
+    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = !t.on; }); $('t_on').checked = t.on; };
+    $('t_on').onchange = () => { t.on = $('t_on').checked; use(); save(); dirty = true; cv.focus(); };
     ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
   $('motion').checked = opt.motion !== false; $('motion').onchange = () => { opt.motion = $('motion').checked; save(); dirty = true; };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };

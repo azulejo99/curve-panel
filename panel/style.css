@@ -67,4 +67,4 @@ body.anchor,body.anchor *{cursor:none!important}
 :disabled{pointer-events:none}
 #tip .up{color:#8ccf96}#tip .down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}
 #pasteRel.on{--g:255,205,70}
-#tune{border-bottom:1px solid #3a3a3a;padding-bottom:8px;margin-bottom:10px}#tune h3{margin:0 0 5px;font-size:12px;font-weight:600;color:#ddd}#tune label{display:block;font-size:11px;color:#aaa;margin-bottom:3px}#tune span{display:flex;justify-content:space-between}#tune output{color:#ddd}#tune input{width:100%;margin:1px 0 0;height:14px;padding:0;accent-color:#4aa3ff}
+#tune{border-bottom:1px solid #3a3a3a;padding-bottom:8px;margin-bottom:10px}#tune .chk{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:12px;font-weight:600;color:#ddd}#tune input:disabled{opacity:.35}#tune label{display:block;font-size:11px;color:#aaa;margin-bottom:3px}#tune span{display:flex;justify-content:space-between}#tune output{color:#ddd}#tune input{accent-color:#4aa3ff}#tune input[type=range]{width:100%;margin:1px 0 0;height:14px;padding:0}#tune .chk input{margin:0}
