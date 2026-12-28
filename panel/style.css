@@ -68,5 +68,6 @@ body.anchor,body.anchor *{cursor:none!important}
 #tip .up{color:#8ccf96}#tip .down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}
 #pasteRel.on{--g:255,205,70}
 #settings{max-height:calc(100vh - 80px);overflow-y:auto}#tune{border:solid #3a3a3a;border-width:1px 0;padding:10px 0 4px;margin:4px 0 12px}#settings #tune label:not(.chk){display:block;font-size:11px;color:#aaa;margin-bottom:5px}#tune span{display:flex;justify-content:space-between}#tune output{color:#ddd}#tune input{accent-color:#4aa3ff}#tune input:disabled{opacity:.35}#tune input[type=range]{width:100%;margin:1px 0 0;height:14px;padding:0}
-#fields label{position:relative}#unit{position:absolute;left:2px;bottom:0;height:20px;line-height:20px;font-size:13px;color:#8d8d8d;pointer-events:none;white-space:pre}#strip #unit{font-size:12.5px}#unit i{font-style:normal;visibility:hidden}#unit:not([data-unit=deg]) i{margin-right:3px}#unit svg{width:14px;height:14px;margin-top:3px;fill:none;stroke:#b9b9b9;stroke-width:1.5}
-.pr u{flex:none;width:14px;margin-left:-6px;text-decoration:none;font-size:11px;color:#7d7d7d}
+#fields label{position:relative}#unit{position:absolute;left:2px;bottom:0;height:20px;line-height:20px;font-size:13px;color:#666;pointer-events:none;white-space:pre}#strip #unit{font-size:12.5px}#unit i{font-style:normal;visibility:hidden}#unit:not([data-unit=deg]) i{margin-right:3px}#unit svg{width:14px;height:14px;margin-top:3px;fill:none;stroke:#858585;stroke-width:1.5}
+.pr u{flex:none;width:14px;margin-left:-6px;text-decoration:none;font-size:11px;color:#5c5c5c}
+#tip u{text-decoration:none;font-weight:400;color:#6b6b6b}

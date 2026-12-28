@@ -104,7 +104,7 @@
     focus = new Set([...focus].filter(id => ids.has(id)));
     applyFocus();
     const sig = S.comp + '|' + shown.map(c => c.id).join();
-    if (sig !== viewSig) { const fresh = !viewSig.startsWith(S.comp + '|'); viewSig = sig; if (shown.length || fresh) { ownView = false; if (opt.autozoom) { if (fresh) fit(false, true); else glideTo(() => fit(false), null, QUICK); } } } // with nothing to show, the view stays where it is
+    if (sig !== viewSig) { const fresh = !viewSig.startsWith(S.comp + '|'); viewSig = sig; if (shown.length || fresh) { ownView = false; if (opt.autozoom) { if (fresh) fitHome(true); else glideTo(() => fitHome(), null, QUICK); } } } // with nothing to show, the view stays where it is
     layersUI(); refresh();
   }
   // What the animated parameters of each layer are called. Selected layers are known already; the filter asks After Effects about the rest.
@@ -288,7 +288,7 @@
       if (!p.comp) return;
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? rare || polls % 6 === 0 : p.rev !== S.rev;
       if (p.t !== S.t) { S.t = p.t; dirty = true; }
-      if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; }
+      if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; if (inOut()) goHome(); }
       if (moved && !lock) await follows(null);
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
       // Safety net: some changes may not raise the project's change counter, so re-read now and then while that is cheap
@@ -379,8 +379,12 @@
   }
   const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
   Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
-  function frameAll() { ownView = false; glideTo(() => fit(false, true), null, QUICK); }
-  $('zoomWork').onclick = () => { glideTo(() => fitWork(), null, QUICK); cv.focus(); };
+  // Where auto zoom goes: to all keyframes, or with In and out switched on always to the time between those two points
+  const inOut = () => opt.autozoom && !!opt.inout;
+  function fitHome(whole) { if (inOut() && shown.some(c => c.prop.keys.length)) { fitWork(true); ownView = false; } else fit(false, whole); }
+  function goHome() { ownView = false; glideTo(() => fitHome(true), null, QUICK); }
+  function frameAll() { ownView = false; glideTo(() => { fit(false, true); ownView = inOut(); }, null, QUICK); } // H always shows everything
+  $('zoomWork').onclick = () => { opt.inout = !inOut(); if (opt.inout) opt.autozoom = true; save(); toggles(); goHome(); cv.focus(); };
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
     fx = C.clamp((V.t1 - V.t0) * fx, .01, 1e5) / (V.t1 - V.t0); fy = C.clamp((V.v1 - V.v0) * fy, 1e-5, 1e8) / (V.v1 - V.v0);
@@ -419,7 +423,7 @@
     whoUI();
     const el = $('tip'), rows = drag && (preview || drag.type === 'work') && drag.tip; if (rows && staying) leave(); if (!rows && staying) return; el.hidden = !rows; if (!rows) return;
     // [name, what] or [name, where it is now, how much it changed]: the change is green or red
-    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'), turn = x => /[1-9]/.test(x) ? x[0] === '+' ? 'up' : x[0] === '\u2212' ? 'down' : '' : ''; r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; if (i === (r.length === 3 && r.moved ? 2 : 1) && turn(x)) n.className = turn(x); q.append(n); }); el.append(q); });
+    el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'), turn = x => /[1-9]/.test(x) ? x[0] === '+' ? 'up' : x[0] === '\u2212' ? 'down' : '' : ''; r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; const m = i && /^(.*\d)(\u202f?(?:\u00b0|%|px|dB|s))$/.exec(x); if (m) { const u = document.createElement('u'); u.textContent = m[2]; n.textContent = m[1]; n.append(u); } if (i === (r.length === 3 && r.moved ? 2 : 1) && turn(x)) n.className = turn(x); q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
     const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
@@ -560,7 +564,7 @@
       keys.forEach((key, k) => {
         const x = X(key.t), end = y.y(w.val(k)), from = way && y.y(C.loopedAt(c, way.old, key.t)), yy = way ? from + (end - from) * way.q : end, on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
         if (on && !way && !retiming && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
-          const here = part === side && !turn; if (turn && part === side) wedge(x, yy, hx, hy, SIDE[side]); g.globalAlpha = part && part !== 'key' && part !== side ? .3 : 1;
+          const here = part === side && !turn; if (turn && part === side) wedge(x, yy, hx, hy, SIDE[side], w.offset(k, side).v); g.globalAlpha = part && part !== 'key' && part !== side ? .3 : 1;
           g.strokeStyle = here ? SIDE[side] : '#9a9a9a'; g.lineWidth = here ? 2 : 1; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke(); g.lineWidth = 1;
           if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 9, 0, 7); g.fill(); g.globalAlpha = 1; }
           g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, here ? 5.5 : 4, 0, 7); g.fill(); g.globalAlpha = 1;
@@ -711,11 +715,12 @@
     const a = document.activeElement, f = drag ? drag.type === 'field' ? drag.field : '' : overBox ? overField : a && /^f_/.test(a.id) ? a.id.slice(2) : ''; return /^(left|right)Value$/.test(f);
   };
   // A faint wedge between level and the handle
-  function wedge(x, y, hx, hy, colour) {
+  function wedge(x, y, hx, hy, colour, v) { // v: the handle's Value, as its box shows it
     const long = Math.hypot(hx - x, hy - y); if (long < 6) return;
-    const way = hx < x ? -1 : 1, r = C.clamp(long * .6, 14, 40), a = Math.atan2(hy - y, hx - x), flat = way < 0 ? Math.PI : 0, up = way < 0 ? hy >= y : hy < y;
+    const way = hx < x ? -1 : 1, level = Math.abs(v) < .005, least = Math.abs(hx - x) * .09; if (!level && Math.abs(hy - y) < least) hy = y - Math.sign(v) * least; // a small angle is drawn wide enough to be seen
+    const r = C.clamp(long * .6, 14, 40), a = Math.atan2(hy - y, hx - x), flat = way < 0 ? Math.PI : 0, up = way < 0 ? hy >= y : hy < y;
     g.save(); g.fillStyle = g.strokeStyle = colour; g.lineWidth = 1;
-    const level = Math.abs(hy - y) < 1.5; if (opt.instant) cv.dataset.level = level ? 1 : '';
+    if (opt.instant) cv.dataset.level = level ? 1 : '';
     if (level) { // nothing between level and the handle: the sign for a right angle, against an upright line
       const q = 11 * way; g.globalAlpha = .15; g.fillRect(x, y, q, -11);
       g.globalAlpha = .6; g.beginPath(); g.moveTo(x, y - 11); g.lineTo(x + q, y - 11); g.lineTo(x + q, y); g.stroke();
@@ -846,7 +851,7 @@
     d.tip = [[d.side ? 'Out' : 'In', String(n(d.now[d.side]))], ['Length', len + frames(len)]];
   }
   async function setWork([a, b]) {
-    if (busy || settling) return; busy = true; Boot.say(''); S.work = [a, b]; dirty = true;
+    if (busy || settling) return; busy = true; Boot.say(''); S.work = [a, b]; dirty = true; if (inOut()) goHome();
     try { await Host.call('setWork', { comp: S.comp, a, b }); } catch (e) { Boot.say(e.message, true); }
     busy = false; await read(wanted ? wanted.list : ids());
   }
@@ -1020,7 +1025,7 @@
   }
   // After an edit the view travels quickly to where it belongs instead of jumping. In Relative the curves change scale as well, along the same way.
   const ranges = () => opt.relative ? new Map(shown.map(c => [c.id, range(c)])) : null;
-  function reframe(was) { const move = opt.autozoom && !ownView; if (move || was) glideTo(() => { if (move) fit(false); }, was); }
+  function reframe(was) { const move = opt.autozoom && !ownView; if (move || was) glideTo(() => { if (move) fitHome(); }, was); }
   function glideTo(set, was, ms) {
     const from = V; glide = null; set(); dirty = true; if (plainly()) return;
     glide = { from, to: V, at: performance.now(), now: from, ranges: was, q: 0, ms: ms || 220 }; V = from;
@@ -1666,11 +1671,11 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') frameAll(); cv.focus(); }; });
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
-  function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fit(false); size(); cv.focus(); }
+  function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fitHome(); size(); cv.focus(); }
   ['absolute', 'stacked'].forEach(id => { $(id).onclick = () => show(viewNow() === id ? 'absolute' : id); });
   if (!['relative', 'positive'].includes(opt.kind)) opt.kind = opt.positive ? 'positive' : 'relative';
   holdMenu($('relative'), 'Relative view', [['relative', 'Relative', 'Every curve at the same height'], ['positive', 'Relative +', 'Curves that go down are shown upside down, so all of them rise. Only the picture changes, not the values.']], () => opt.kind, () => show(viewNow() === opt.kind ? 'absolute' : opt.kind), way => { opt.kind = way; show(way); });
@@ -1692,7 +1697,7 @@
     ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
   $('viewport').checked = !!opt.viewport; $('viewport').onchange = () => { opt.viewport = $('viewport').checked; save(); cv.focus(); };
   $('motion').checked = opt.motion !== false; $('motion').onchange = () => { opt.motion = $('motion').checked; save(); dirty = true; };
-  $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
+  $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fitHome(); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
     const mv = m => { el.style.width = C.clamp(w + q * (m.clientX - x), 110, 500) + 'px'; size(); }, up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
