@@ -541,8 +541,8 @@
   }
   /* The transform box: stretches the selected keyframes and their handles as one shape. sx and sy are factors, negative ones flip.
      at: the time that stays where it is; level(curve): the value that stays. Squeezed all the way, the keyframes of different curves meet on one frame;
-     those of the same curve become one there (merged: how many are gone), the one closest to the still point. Just before that they sit on frames next to each other. */
-  function scaleKeys(sel, sx, sy, at, level, fd, start) {
+     those of the same curve become one there (merged: how many are gone): the one closest to the side being pulled (side: 1 right, -1 left). Just before that they sit on frames next to each other. */
+  function scaleKeys(sel, sx, sy, at, level, fd, start, side) {
     const times = new Map(); sel.forEach((ks, c) => { if (!times.has(c.uid)) times.set(c.uid, new Set()); ks.forEach(k => times.get(c.uid).add(k)); });
     let lo = Infinity, hi = -Infinity, clipped = false, merged = 0; const flat = Math.abs(sx) < 1e-9, stays = new Map(), frame = t => Math.round((t + start) / fd), spots = new Map(), size = new Map(); let a1 = Infinity, b1 = -Infinity;
     sel.forEach((_, c) => times.get(c.uid).forEach(k => { const t = c.prop.keys[k].t; lo = Math.min(lo, t); hi = Math.max(hi, t); }));
@@ -550,7 +550,7 @@
     if (sx !== 1) sel.forEach((_, c) => {
       if (spots.has(c.uid)) return; const to = new Map(), l = [...times.get(c.uid)].map(k => c.prop.keys[k].t).sort((a, b) => back ? b - a : a - b), f = l.map(t => frame(at + (t - at) * sx)); spots.set(c.uid, to);
       let mid = 0, pushed = false; l.forEach((t, i) => { if (Math.abs(t - at) < Math.abs(l[mid] - at)) mid = i; }); // the one closest to the still point keeps its place, the others make room
-      if (flat && l.length > 1) { merged += l.length - 1; stays.set(c.uid, l[mid]); size.set(c.uid, 1); } else {
+      if (flat && l.length > 1) { merged += l.length - 1; const end = l.length - 1, last = side ? side > 0 : Math.abs(l[end] - at) >= Math.abs(l[0] - at); stays.set(c.uid, l[last ? end : 0]); size.set(c.uid, 1); } else {
       for (let i = mid + 1; i < f.length; i++) if (f[i] <= f[i - 1]) { f[i] = f[i - 1] + 1; pushed = true; }
       for (let i = mid - 1; i >= 0; i--) if (f[i] >= f[i + 1]) { f[i] = f[i + 1] - 1; pushed = true; }
       }
