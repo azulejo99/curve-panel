@@ -212,31 +212,12 @@
   const opsOf = edited => { const ops = []; edited.forEach((keys, uid) => {
     const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), op = c && C.makeOp(c.layer, c.prop, keys); if (op) ops.push(op);
   }); return ops; };
-  /* Live in the viewport: during a drag After Effects gets the newest position again and again, never more than one at a time and with a pause as long as the work itself.
-     Escape, or dragging back to the start, takes the last one back. The final edit replaces it, see write. */
-  const viewport = { on: false, sent: null, job: null, at: 0, last: null, since: 0, steps: 0, full: false };
-  function showLive() {
-    const v = viewport; if (v.job || busy || reading || polling) return;
-    if (!drag) { if (v.on) { busy = true; v.sent = null; v.job = send([]).finally(() => { v.job = null; busy = false; dirty = true; }); } return; }
-    if (!opt.viewport || preview === v.sent || (!preview && !v.on)) return;
-    // There are few positions to spend: the first ones quickly after each other, later ones further apart, and one more whenever the mouse rests
-    const now = performance.now(); if (v.last !== preview) { v.last = preview; v.since = now; } const rests = now - v.since;
-    if (v.on && (v.full ? rests < 150 : now - v.at < 60 * Math.pow(1.2, v.steps) && (rests < 90 || now - v.at < 60))) return;
-    v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.took = n - at; v.at = n; });
-  }
-  async function send(ops) {
-    const v = viewport; if (!ops.length && !v.on) return; let r;
-    try { r = await Host.call('live', { comp: S.comp, ops, label: 'Change keyframes' }); } catch (e) { r = { lost: true, why: e.message }; }
-    if (!r.lost) { v.on = r.on; v.steps = r.n; v.full = !!r.full; S.rev = r.after; return; }
-    v.on = false; opt.viewport = false; $('viewport').checked = false; save(); Boot.note('LIVE VIEW stopped' + (r.why ? ': ' + r.why : ''));
-    drag = null; nudge = null; preview = null; ghost = null; frozen = null; document.body.classList.remove('scrub'); Boot.say('Live in the viewport did not work here and is now off. You can switch it on again in the settings.', true); wanted = null; await read(ids()); refresh();
-  }
   async function write(edited, label, pickedAfter) {
     fresh = false; const ops = opsOf(edited);
     if (!ops.length) { ghost = null; preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { if (viewport.job) await viewport.job; const live = viewport.on, steps = viewport.steps, began = performance.now(); viewport.on = false; viewport.sent = null; const r = await Host.call('apply', { comp: S.comp, ops, label, live }); if (live) Boot.note('LIVE VIEW ' + steps + ' positions, ' + Math.round(viewport.took || 0) + ' ms each, end ' + Math.round(performance.now() - began) + ' ms'); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
+    try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
     try { await read(ids()); } finally { settling = false; } { const away = [...new Set(ops.map(o => o.layer))].filter(id => !ids().includes(id)); if (away.length) await learnValues(away); } preview = null; if (!failed && S.comp) mark();
@@ -1046,7 +1027,7 @@
     if (drag && drag.go && drag.mods) redrag(drag); // keeps up with the mouse
   }
   let movedAt = performance.now();
-  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); showLive(); if (!drag) document.body.classList.remove('anchor'); }
+  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
   function fieldDrag(d, ctrl) { // Ctrl: whole numbers only, one by one, and curves going the other way change the other way
     const x = ctrl || d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
     preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; dirty = true; fieldsUI();
@@ -1275,6 +1256,15 @@
     if (f !== 'keyValue') { const u = document.createElement('span'); u.className = 'unit after'; l.append(u); i.addEventListener('input', () => unitUI()); }
     wire(i, f);
   });
+  // How far the selected keyframes are apart, in frames and in seconds: with more than two from the first to the last, each step in the hint
+  { const l = document.createElement('label'), o = document.createElement('output'); l.textContent = 'Length'; o.id = 'length'; l.id = 'lengthBox'; l.append(o); $('keyBox').append(l); }
+  function lengthUI(sel) {
+    const ts = [], o = $('length'); sel.forEach((ks, c) => { const keys = keysOf(c); keys.forEach(k => { if (C.isPicked(keys, k, ks)) ts.push(k.t); }); }); ts.sort((a, b) => a - b);
+    const at = ts.filter((t, i) => !i || t - ts[i - 1] > 5e-4), long = d => [shownNum(d / S.fd), 'F', shownNum(d), 's']; o.textContent = ''; $('lengthBox').title = 'Select two or more keyframes to see how far they are apart.';
+    if (ts.length < 2) { o.append('\u2013'); return; }
+    long(at[at.length - 1] - at[0]).forEach((x, i) => { if (i % 2) { const u = document.createElement('u'); u.textContent = '\u202f' + x; o.append(u); } else o.append(i ? '  ' + x : x); });
+    $('lengthBox').title = 'From the first to the last selected keyframe' + (at.length > 2 ? '. In between: ' + at.slice(1, 21).map((t, i) => shownNum((t - at[i]) / S.fd) + ' F').join(', ') + (at.length > 21 ? ', \u2026' : '') : '');
+  }
   function wire(i, f) {
     i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Ctrl: whole numbers only.' + (/Value/.test(f) ? ' With several curves, Ctrl also makes those going down change the opposite way of those going up.' : '') + ' Click to type, or use the arrow keys.';
     // Drag right to raise the number, left to lower it. A plain click types instead.
@@ -1367,7 +1357,7 @@
       el.disabled = !text || (f === 'keyValue' && spatial && sel.size === 1);
       el.value = text; el.dataset.was = text;
     });
-    unitUI(sel);
+    unitUI(sel); lengthUI(sel);
     const anyS = shown.some(c => c.kind === 's');
     $('note').textContent = !count() ? 'Select keyframes to see their numbers. Time is in frames.' : [...selection().keys()].every(c => c.kind === 't') ? 'Mask, path, colour and text keyframes: change their timing here, and the easing of all but text. The height is just the keyframe number.' : anyS ? 'Joined Position is shown as distance along its path, so only its timing and easing can be edited.' : count() + (count() === 1 ? ' keyframe' : ' keyframes') + ' selected. Time is in frames.';
     $('separate').hidden = !shown.some(c => c.kind === 's' && c.prop.lead);
@@ -1707,7 +1697,6 @@
     const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = opt.motion === false; }); $('motion').checked = opt.motion !== false; };
     $('motion').onchange = () => { opt.motion = $('motion').checked; use(); save(); dirty = true; cv.focus(); };
     ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
-  $('viewport').checked = !!opt.viewport; $('viewport').onchange = () => { opt.viewport = $('viewport').checked; save(); cv.focus(); };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fitHome(); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;

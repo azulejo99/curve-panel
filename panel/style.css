@@ -63,7 +63,7 @@ body.anchor,body.anchor *{cursor:none!important}
 #fields label{white-space:nowrap}#right #fields .pair{letter-spacing:-.2px}#fields #leftBox{background:linear-gradient(90deg,#54402c,#2a2826 75%)}#fields #rightBox{background:linear-gradient(270deg,#28504a,#262a29 75%);}#fields section{border-left:0;border-radius:3px}
 #right #leftBox{margin-right:10px}#right #rightBox{margin-left:10px}#right #keyBox{margin-left:5px;margin-right:5px}
 #fields section{transition:box-shadow .12s}#fields section.lit{box-shadow:0 0 0 1px var(--c),0 0 8px -1px var(--c)}
-#strip #fields{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr) minmax(0,1.32fr);gap:5px}#strip #fields input{font-size:12.5px}#strip #fields section{margin:0;padding:2px 8px;grid-template-columns:15px repeat(3,minmax(0,1fr));gap:0 7px;align-items:center}#strip #fields #keyBox{grid-template-columns:15px repeat(2,minmax(0,1fr))}#strip #fields #leftBox{grid-template-columns:22px repeat(3,minmax(0,1fr))}#strip #fields #rightBox{grid-template-columns:repeat(3,minmax(0,1fr)) 22px}#strip #fields h3{grid-row:1}#strip #fields #rightBox h3{grid-column:4}#strip #fields #rightBox label{grid-row:1}#strip #fields label{gap:0;font-size:10.5px;white-space:nowrap}
+#strip #fields{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.44fr) minmax(0,1.2fr);gap:5px}#strip #fields input{font-size:12.5px}#strip #fields section{margin:0;padding:2px 8px;grid-template-columns:15px repeat(3,minmax(0,1fr));gap:0 7px;align-items:center}#strip #fields #keyBox{grid-template-columns:15px minmax(0,1.15fr) minmax(0,.85fr) minmax(70px,.9fr)}#strip #fields #leftBox{grid-template-columns:22px repeat(3,minmax(0,1fr))}#strip #fields #rightBox{grid-template-columns:repeat(3,minmax(0,1fr)) 22px}#strip #fields h3{grid-row:1}#strip #fields #rightBox h3{grid-column:4}#strip #fields #rightBox label{grid-row:1}#strip #fields label{gap:0;font-size:10.5px;white-space:nowrap}
 :disabled{pointer-events:none}
 #tip .up{color:#8ccf96}#tip .down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}
 #pasteRel.on{--g:255,205,70}
@@ -72,3 +72,4 @@ body.anchor,body.anchor *{cursor:none!important}
 .pr u{flex:none;width:14px;margin-left:-6px;text-decoration:none;font-size:11px;color:#5c5c5c}
 #tip u{text-decoration:none;font-weight:400;color:#6b6b6b}
 .pr.slim .from{display:flex;min-width:64px}.pr .from i{font-style:normal;white-space:pre;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}.pr .from i+i{flex:none;text-overflow:clip;max-width:100%}
+#right #lengthBox{grid-column:2/-1}#length{display:block;height:20px;line-height:20px;font-size:13px;color:#ddd;white-space:pre;overflow:hidden}#strip #length{font-size:12.5px}#length u{text-decoration:none;color:#666}

@@ -390,19 +390,6 @@ $.global.CurvePanel = (function () {
             if (same) { try { p.setTemporalContinuousAtKey(k, true); } catch (e2) {} }
         }
     }
-    function dressKey(p, kind, s) { // everything but the value: tangents, easing, label
-        var d = s.set, k = p.nearestKeyIndex(s.t);
-        if (kind === "s") {
-            if (d && d.si) { s.si = d.si; s.so = d.so; if (d.fresh) { s.sa = false; s.sc = true; s.rov = false; } }
-            p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
-            p.setSpatialTangentsAtKey(k, s.si, s.so);
-            if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
-            if (s.sa) { p.setSpatialAutoBezierAtKey(k, true); }
-        }
-        if (d) { applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo)); }
-        else { try { applyEase(p, k, s.it, s.ot, s.ei, s.eo); } catch (e4) { if (kind !== "t") { throw e4; } } } // text only knows hold
-        if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
-    }
     function applyOp(c, op) {
         var p = findProp(c, op), kind = kindOf(p), sets = {}, moved = [], stay = [], kill = [], i, k, s, d;
         for (i = 0; i < op.set.length; i++) { sets[op.set[i].k] = op.set[i]; }
@@ -434,7 +421,17 @@ $.global.CurvePanel = (function () {
             fromSteps(p, eased);
         }
         for (i = 0; i < moved.length; i++) {
-            dressKey(p, kind, moved[i]);
+            s = moved[i]; d = s.set; k = p.nearestKeyIndex(s.t);
+            if (kind === "s") {
+                if (d && d.si) { s.si = d.si; s.so = d.so; if (d.fresh) { s.sa = false; s.sc = true; s.rov = false; } }
+                p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
+                p.setSpatialTangentsAtKey(k, s.si, s.so);
+                if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
+                if (s.sa) { p.setSpatialAutoBezierAtKey(k, true); }
+            }
+            if (d) { applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo)); }
+            else { try { applyEase(p, k, s.it, s.ot, s.ei, s.eo); } catch (e4) { if (kind !== "t") { throw e4; } } } // text only knows hold
+            if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
         }
         for (i = 0; i < stay.length; i++) {
             d = stay[i].set; k = p.nearestKeyIndex(stay[i].t);
@@ -448,87 +445,9 @@ $.global.CurvePanel = (function () {
         // Roving must come last: roving keys cannot be first or last
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
     }
-    /* Showing a drag in the viewport while it is going on. A new position goes right on top of the last one: in one step the keyframes are put back by hand and changed
-       again. When the drag ends those steps are undone and the final edit takes their place, so there is one step to undo. After Effects draws every Undo and takes about
-       28 ms for it, so nothing is undone while the mouse moves, and there are never more than STEPS of them. The panel spreads them over the drag; with all in use it
-       only sends a position when the mouse rests, and that one replaces the last step.
-       What the properties look like is compared around each Undo: when it is not exactly that step, it is put back and the live view ends. */
-    var STEPS = 12, lively = null; // { old: per property the keyframes at the start and how it looked after each step, n: steps, rev }
-    function look(c, o) {
-        var out = [], k, p = findProp(c, { layer: o.layer, path: o.path, name: o.name }), kind = kindOf(p), e; out.push("#" + p.numKeys);
-        for (k = 1; k <= p.numKeys; k++) {
-            out.push(p.keyTime(k).toFixed(4)); if (kind !== "t") { out.push(rounded(arr(p.keyValue(k)))); }
-            try { e = p.keyInTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); e = p.keyOutTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); } catch (x) {}
-        }
-        return out.join(" ");
-    }
-    function looks(c, old) { var i, o = []; for (i = 0; i < old.length; i++) { o.push(look(c, old[i])); } return o; }
-    function looksLike(old, now, step) { var i; for (i = 0; i < old.length; i++) { if (old[i].seen[step] !== now[i]) { return false; } } return true; }
-    function rounded(v) { var i, o = []; for (i = 0; i < v.length; i++) { o.push(v[i].toFixed(4)); } return o.join(","); }
-    function takeBack(c, to) { // to: the step to go back to, 0 is the start
-        var l = lively, j, now; if (!l) { return true; } lively = null;
-        if (!looksLike(l.old, looks(c, l.old), l.n)) { return false; }
-        while (l.n > (to || 0)) {
-            app.executeCommand(16); now = looks(c, l.old);
-            for (j = l.n - 1; j >= 0 && !looksLike(l.old, now, j); j--) {}
-            if (j < 0) { app.executeCommand(2035); return false; }
-            l.n = j;
-        }
-        if (to) { for (j = 0; j < l.old.length; j++) { l.old[j].seen.length = l.n + 1; } lively = l; }
-        return true;
-    }
-    // A property in the drag: every keyframe as it was at the start
-    function remember(c, op, steps) {
-        var p = findProp(c, op), kind = kindOf(p), keys = [], k, s, o = { layer: op.layer, path: op.path, name: op.name, kind: kind, keys: keys, seen: [] }, now;
-        for (k = 1; k <= p.numKeys; k++) { s = snapshot(p, k, kind); s.t = p.keyTime(k); s.touched = false; keys.push(s); }
-        now = look(c, o); for (k = 0; k <= steps; k++) { o.seen.push(now); } // it joins later sometimes, and has not changed until now
-        return o;
-    }
-    function touch(o, op) {
-        var j, n, names = ["set", "move", "del"], x;
-        for (n = 0; n < names.length; n++) { for (j = 0; j < op[names[n]].length; j++) { x = op[names[n]][j]; o.keys[(x.k === undefined ? x : x.k) - 1].touched = true; } }
-    }
-    function keyAt(p, t) { var k = p.numKeys ? p.nearestKeyIndex(t) : 0; return k && Math.abs(p.keyTime(k) - t) < 0.0001 ? k : 0; }
-    function putBack(c, old) {
-        var i, j, k, p, o, redo, found;
-        for (i = 0; i < old.length; i++) {
-            o = old[i]; p = findProp(c, { layer: o.layer, path: o.path, name: o.name }); redo = [];
-            for (j = 0; j < o.keys.length; j++) { if (o.keys[j].touched || !keyAt(p, o.keys[j].t)) { redo.push(o.keys[j]); } }
-            for (j = 0; j < redo.length; j++) { p.setValueAtTime(redo[j].t, redo[j].value); }
-            for (k = p.numKeys; k >= 1; k--) {
-                found = false; for (j = 0; j < o.keys.length; j++) { if (Math.abs(o.keys[j].t - p.keyTime(k)) < 0.0001) { found = true; break; } }
-                if (!found) { p.removeKey(k); }
-            }
-            for (j = 0; j < redo.length; j++) { redo[j].set = undefined; dressKey(p, o.kind, redo[j]); }
-            for (j = 0; j < redo.length; j++) { if (redo[j].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(redo[j].t), true); } catch (e) {} } }
-        }
-    }
-    function live(req) {
-        var c = getComp(), i, j, l, now, joins = [], o;
-        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
-        l = lively; if (!req.ops.length) { return takeBack(c) ? { on: false, n: 0, after: revision() } : { lost: true }; }
-        if (l && (l.rev === null || revision() !== l.rev) && !looksLike(l.old, looks(c, l.old), l.n)) { lively = null; return { lost: true }; }
-        if (l && l.n >= STEPS && !takeBack(c, STEPS - 1)) { return { lost: true }; }
-        if (!l) { l = { old: [], n: 0 }; }
-        for (i = 0; i < req.ops.length; i++) {
-            o = null; for (j = 0; j < l.old.length; j++) { if (l.old[j].layer === req.ops[i].layer && String(l.old[j].path) === String(req.ops[i].path)) { o = l.old[j]; } }
-            if (!o) { o = remember(c, req.ops[i], l.n); l.old.push(o); }
-            joins.push(o);
-        }
-        calib = []; angles = true; lively = null; app.beginUndoGroup("Curve Panel: " + req.label);
-        try {
-            if (l.n) { putBack(c, l.old); }
-            for (i = 0; i < req.ops.length; i++) { touch(joins[i], req.ops[i]); applyOp(c, req.ops[i]); }
-        } finally { app.endUndoGroup(); }
-        now = looks(c, l.old); l.n++; for (i = 0; i < l.old.length; i++) { l.old[i].seen.push(now[i]); }
-        l.rev = revision(); lively = l;
-        return { on: true, n: l.n, full: l.n >= STEPS, after: l.rev };
-    }
     function apply(req) {
         var c = getComp(), i, before = revision();
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
-        if (req.live && !takeBack(c)) { throw new Error("After Effects changed something else during the drag, so the last position shown was kept."); }
-        lively = null;
         for (i = 0; i < req.ops.length; i++) { findProp(c, req.ops[i]); } // check everything before changing anything
         calib = []; angles = true;
         app.beginUndoGroup("Curve Panel: " + req.label);
@@ -633,6 +552,6 @@ $.global.CurvePanel = (function () {
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
     return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
-             apply: guard(apply), live: guard(live), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
+             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
 }());
 "loaded";
