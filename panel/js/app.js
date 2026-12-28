@@ -417,7 +417,7 @@
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
-  const UNIT = { deg: '\u00b0', pct: '%', px: 'px', db: 'dB', s: 's' }, unitIn = c => { const u = UNIT[c.prop.unit] || ''; return u.length > 1 ? '\u202f' + u : u; }; // px and dB a little apart from the number
+  const UNIT = { deg: '\u00b0', pct: '%', px: 'px', db: 'dB', s: 's' }, unitIn = c => { const u = UNIT[c.prop.unit] || ''; return u && u !== UNIT.deg ? '\u202f' + u : u; }; // all but the degree sign a little apart from the number
   const FRAME = '\u202fF';
   const moved = (name, now, by, unit = '') => Object.assign([name, plain(now) + unit, signed(by)], { moved: true });
   function keyTip(d, dT, split) {
@@ -432,7 +432,7 @@
   function handleTip(d) {
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
     const g = x => C.readField(c, k, (o ? 'right' : 'left') + x, S.fd, S.start), row = (x, unit) => moved(x, f(x), +(f(x) - (+g(x) || 0)).toFixed(2), unit);
-    return [row('Value', unitIn(c)), row('Time', FRAME), row('Influence', '%')];
+    return [row('Value', unitIn(c)), row('Time', FRAME), row('Influence', '\u202f%')];
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
@@ -645,7 +645,7 @@
     if (!d.go && Math.abs(p.x - d.x) < 3) return; d.go = true; const n = d.n, was = d.from[n], up = t => Math.ceil((t + S.start) / S.fd - 1e-4) * S.fd - S.start, down = t => Math.floor((t + S.start) / S.fd + 1e-4) * S.fd - S.start;
     let t = Math.round((T(C.clamp(p.x, AXIS, W) + d.grab) + S.start) / S.fd) * S.fd - S.start; if (d.room[0] > -Infinity) t = Math.max(t, Math.min(was, up(d.room[0]))); if (d.room[1] < Infinity) t = Math.min(t, Math.max(was, down(d.room[1])));
     d.to = d.from.slice(); d.to[n] = t; const move = Math.round((t - was) / S.fd); preview = move ? C.retimeKeys(d.sel, d.from, d.to, S.fd, S.start) : null;
-    const part = i => plain(Math.round((d.to[i + 1] - d.to[i]) / (d.from[i + 1] - d.from[i]) * 100)) + '%'; d.tip = [moved('Line', (t + S.start) / S.fd, move)];
+    const part = i => plain(Math.round((d.to[i + 1] - d.to[i]) / (d.from[i + 1] - d.from[i]) * 100)) + '\u202f%'; d.tip = [moved('Line', (t + S.start) / S.fd, move)];
     if (n) d.tip.push(['Before it', part(n - 1)]); if (n < d.from.length - 1) d.tip.push(['After it', part(n)]);
   }
   function endRetime(d) {
@@ -824,7 +824,7 @@
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
         const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start, sx); d.flipX = fx < 0; d.flipY = r.sy < 0;
     preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; // where the side being pulled is now
-    const row = (name, f) => [name, plain(Math.round(f * 100)) + '%', f === -1 ? 'flipped' : ''];
+    const row = (name, f) => [name, plain(Math.round(f * 100)) + '\u202f%', f === -1 ? 'flipped' : ''];
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']); if (r.merged) d.tip.push(['Merges away', String(r.merged)]);
   }
   // The in and out points: small flags at the outer edge of both rulers. Dragging one moves it in After Effects too, on letting go, as one undo step.
@@ -1257,13 +1257,12 @@
     wire(i, f);
   });
   // How far the selected keyframes are apart, in frames and in seconds: with more than two from the first to the last, each step in the hint
-  { const l = document.createElement('label'), o = document.createElement('output'); l.textContent = 'Length'; o.id = 'length'; l.id = 'lengthBox'; l.append(o); $('keyBox').append(l); }
   function lengthUI(sel) {
     const ts = [], o = $('length'); sel.forEach((ks, c) => { const keys = keysOf(c); keys.forEach(k => { if (C.isPicked(keys, k, ks)) ts.push(k.t); }); }); ts.sort((a, b) => a - b);
-    const at = ts.filter((t, i) => !i || t - ts[i - 1] > 5e-4), long = d => [shownNum(d / S.fd), 'F', shownNum(d), 's']; o.textContent = ''; $('lengthBox').title = 'Select two or more keyframes to see how far they are apart.';
-    if (ts.length < 2) { o.append('\u2013'); return; }
-    long(at[at.length - 1] - at[0]).forEach((x, i) => { if (i % 2) { const u = document.createElement('u'); u.textContent = '\u202f' + x; o.append(u); } else o.append(i ? '  ' + x : x); });
-    $('lengthBox').title = 'From the first to the last selected keyframe' + (at.length > 2 ? '. In between: ' + at.slice(1, 21).map((t, i) => shownNum((t - at[i]) / S.fd) + ' F').join(', ') + (at.length > 21 ? ', \u2026' : '') : '');
+    const at = ts.filter((t, i) => !i || t - ts[i - 1] > 5e-4), long = d => [shownNum(d / S.fd), 'F', shownNum(d), 's']; o.textContent = ''; o.title = '';
+    if (ts.length < 2) return; const b = document.createElement('b'); b.textContent = 'Length  '; o.append(b);
+    long(at[at.length - 1] - at[0]).forEach((x, i) => { if (i % 2) { const u = document.createElement('u'); u.textContent = '\u202f' + x; o.append(u); } else o.append(i ? '  /  ' + x : x); });
+    o.title = 'From the first to the last selected keyframe' + (at.length > 2 ? '. In between: ' + at.slice(1, 21).map((t, i) => shownNum((t - at[i]) / S.fd) + ' F').join(', ') + (at.length > 21 ? ', \u2026' : '') : '');
   }
   function wire(i, f) {
     i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Ctrl: whole numbers only.' + (/Value/.test(f) ? ' With several curves, Ctrl also makes those going down change the opposite way of those going up.' : '') + ' Click to type, or use the arrow keys.';
@@ -1341,7 +1340,7 @@
     const el = $('f_keyValue'), box = $('unit'), all = [...new Set([...sel.keys()].map(c => c.prop.unit || ''))], u = all.length === 1 ? all[0] : '', sign = SIGNS[u];
     // Behind every other number: frames for times, percent for influences, and for the values of the handles what the parameter has
     document.querySelectorAll('#fields .after').forEach(b => {
-      const f = b.parentElement.querySelector('input'), v = f.value, what = /Time/.test(f.id) ? 'F' : /Influence/.test(f.id) ? '%' : UNIT[u]; b.textContent = ''; b.dataset.unit = /^[\u00b0%]$/.test(what) ? 'deg' : '';
+      const f = b.parentElement.querySelector('input'), v = f.value, what = /Time/.test(f.id) ? 'F' : /Influence/.test(f.id) ? '%' : UNIT[u]; b.textContent = ''; b.dataset.unit = what === '\u00b0' ? 'deg' : ''; // a space before all but the degree sign
       if (what && v && v !== 'mixed') { const i = document.createElement('i'); i.textContent = v; b.append(i, what); }
     });
     box.dataset.unit = u; box.title = sign ? sign[0] : ''; el.placeholder = sign ? '' : '\u2013'; box.textContent = '';
