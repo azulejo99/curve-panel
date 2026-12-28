@@ -419,7 +419,7 @@
           return { type: e.type, i: e.i, r: isFlat(g.dv) || e.type === 'H' ? 0 : e.s * g.dt / g.dv };
         };
         const key = c.prop.keys[k];
-        return { t: key.t, v: key.v ? key.v.slice() : null, si: key.si, so: key.so, i: side('i'), o: side('o') };
+        return { t: key.t, v: key.v ? key.v.slice() : null, si: key.si, so: key.so, i: side('i'), o: side('o'), look: key.ei && key.eo ? { it: key.it, ot: key.ot, ei: key.ei.map(e => e.slice()), eo: key.eo.map(e => e.slice()) } : null };
       }) });
     });
     return { items, layers: [...new Set(items.map(x => x.layer))], t0: Math.min(...items.map(x => x.keys[0].t)) };
@@ -514,11 +514,22 @@
     res.picked = chosen; return res;
   }
   // What to create on each layer when no keyframes are selected
-  function pasteNew(clip, layers) {
+  function pasteNew(clip, layers, eased) { // eased: with the easing they had
     return layers.map(layer => {
       const from = sourceFor(clip, layers, layer);
-      return { layer, items: clip.items.filter(x => x.layer === from && x.kind !== 't').map(x => ({ chain: x.chain, dims: x.kind === 's' ? null : x.dims, keys: x.keys.map(k => ({ dt: k.t - clip.t0, v: k.v, si: k.si || null, so: k.so || null })) })) };
+      return { layer, items: clip.items.filter(x => x.layer === from && x.kind !== 't').map(x => ({ chain: x.chain, dims: x.kind === 's' ? null : x.dims, keys: x.keys.map(k => ({ dt: k.t - clip.t0, v: k.v, si: k.si || null, so: k.so || null, look: eased && k.look || null })) })) };
     });
+  }
+
+  // The keyframes that were copied, if all of them are still there as they were: Map(curve -> numbers), else null
+  function stillThere(clip, curves) {
+    const sel = new Map();
+    for (const it of clip.items) {
+      const c = curves.find(c => c.layer === it.layer && c.kind === it.kind && propKey(c.prop) === it.key && c.dims.join() === it.dims.join()); if (!c) return null;
+      const ks = it.keys.map(q => c.prop.keys.findIndex(k => Math.abs(k.t - q.t) < 5e-4 && (!q.v || c.kind === 's' || c.dims.every(d => Math.abs(k.v[d] - q.v[d]) < 1e-6)) && (!q.look || k.it === q.look.it && k.ot === q.look.ot && JSON.stringify([k.ei, k.eo]) === JSON.stringify([q.look.ei, q.look.eo])) && (c.kind !== 's' || k.v.every((x, d) => Math.abs(x - q.v[d]) < 1e-6))));
+      if (ks.includes(-1)) return null; sel.set(c, ks);
+    }
+    return sel;
   }
 
   // ---------- flipping ----------
@@ -877,6 +888,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, unusedKeys, withoutKeys, makeOp, FIELDS };
+  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

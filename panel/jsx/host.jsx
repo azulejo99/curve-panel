@@ -465,6 +465,16 @@ $.global.CurvePanel = (function () {
         try { if (p.hasMin) { v = Math.max(p.minValue, v); } if (p.hasMax) { v = Math.min(p.maxValue, v); } } catch (e) {}
         return v;
     }
+    // Gives a new keyframe the easing the copied one had. dims: the dimensions it is for; the others keep theirs
+    function dress(p, k, look, dims) {
+        var a = p.keyInTemporalEase(k), b = p.keyOutTemporalEase(k), i = [], o = [], d, all = a.length === look.ei.length, T = { L: KeyframeInterpolationType.LINEAR, B: KeyframeInterpolationType.BEZIER, H: KeyframeInterpolationType.HOLD };
+        if (!all) { return; }
+        for (d = 0; d < a.length; d++) {
+            if (dims && a.length > 1 && !has(dims, d)) { i.push(a[d]); o.push(b[d]); continue; }
+            i.push(new KeyframeEase(look.ei[d][0], Math.max(0.1, Math.min(100, look.ei[d][1])))); o.push(new KeyframeEase(look.eo[d][0], Math.max(0.1, Math.min(100, look.eo[d][1]))));
+        }
+        p.setTemporalEaseAtKey(k, i, o); p.setInterpolationTypeAtKey(k, T[look.it] || T.L, T[look.ot] || T.L);
+    }
     function pasteItem(p, item, t0, relative) {
         var now = arr(p.valueAtTime(t0, true)), first = item.keys[0].v, plan = [], i, d, k, cur, src, L = KeyframeInterpolationType.LINEAR, times = [];
         for (i = 0; i < item.keys.length; i++) { // work everything out first: new keys would change what valueAtTime returns
@@ -482,6 +492,7 @@ $.global.CurvePanel = (function () {
             if (src.si && kindOf(p) === "s" && src.si.length === plan[i].length) {
                 p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false); p.setSpatialTangentsAtKey(k, src.si, src.so);
             }
+            if (src.look) { dress(p, k, src.look, item.dims); }
             times.push(p.keyTime(k));
         }
         return times;
@@ -490,7 +501,7 @@ $.global.CurvePanel = (function () {
     function paste(req) {
         var c = getComp(), i, j, L, p, made = [], missed = [];
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
-        app.beginUndoGroup("Curve Panel: Paste values");
+        app.beginUndoGroup("Curve Panel: " + (req.label || "Paste values"));
         try {
             for (i = 0; i < req.targets.length; i++) {
                 L = layerById(c, req.targets[i].layer);

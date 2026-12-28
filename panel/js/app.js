@@ -304,10 +304,10 @@
   const pause = ms => new Promise(r => setTimeout(r, ms)), animation = d => JSON.stringify([d.comp, d.data, d.work]);
   let line = Promise.resolve(), known = '', waiting = 0; // known: the animation as the panel last saw it
   function history(redo, button) { leave(); // button: After Effects cannot have seen a click, so no need to check
-    const name = redo ? 'REDO' : 'UNDO', idle = !waiting++, editing = busy || !!drag, pressed = known; Boot.note(name + (button ? ' button' : ' key'));
+    const name = redo ? 'REDO' : 'UNDO', idle = !waiting++, editing = busy || !!drag, pressed = known, shapes = () => new Map(shown.map(c => [c.id, c.prop.keys])), seenThen = shapes(); Boot.note(name + (button ? ' button' : ' key'));
     line = line.then(async () => {
       while (busy || drag || reading || timeBusy) await pause(15);
-      settling = true; const before = idle && !editing ? pressed : known;
+      settling = true; const before = idle && !editing ? pressed : known, old = idle && !editing ? seenThen : shapes();
       try {
         if (!S || !S.comp) return;
         let now = null;
@@ -316,6 +316,7 @@
         else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
         wanted = null; const was = ranges(), sig = viewSig, had = count(); await read(lock ? ids() : null); if (had && S.comp) retrace();
         if (sig === viewSig) reframe(was); refresh();
+        { const list = shown.filter(c => c.prop.keys.length && old.has(c.id) && old.get(c.id).length && JSON.stringify(old.get(c.id)) !== JSON.stringify(c.prop.keys)).map(c => ({ c, keys: old.get(c.id) })); if (list.length) sweep = { at: performance.now(), list }; }
         paint(); [60, 200, 500].forEach(ms => setTimeout(paint, ms));
         if (!typing()) { window.focus(); cv.focus(); }
       } catch (e) { Boot.note(name + ' failed: ' + e.message); Boot.say(e.message, true); }
@@ -427,18 +428,26 @@
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
-  /* After deleting keyframes the curve is at its new shape right away. Five copies show the way it came, from the old shape (very faint) to the new one (half as strong as the curve).
-     All of them fade from the first moment. */
-  let sweep = null; const SWEEP = 1000;
+  /* After deleting keyframes, and after undo and redo, the curve races to its new shape. On its way it leaves five copies behind: each one lights up at the moment the curve passes it, the later the stronger
+     (up to half as strong as the curve), and then fades out by itself. */
+  const plainly = () => opt.instant || opt.motion === false; // no animations: switched off in the settings, or in the tests
+  let sweep = null; const RACE = 150, FADING = 450, COPIES = 5;
+  const sweepAge = () => { if (sweep && (plainly() || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
+  function between(c, old, q) { // the path of a curve on its way: q 0 is the old shape, 1 the new one
+    const y = scaleOf(c), keys = keysOf(c); let far = 0; g.beginPath();
+    for (let x = AXIS; x <= W + 2; x += 2) { const t = T(x), a = y.y(C.loopedAt(c, old, t)), b = y.y(C.loopedAt(c, keys, t)); far = Math.max(far, Math.abs(b - a)); if (x === AXIS) g.moveTo(x, a + (b - a) * q); else g.lineTo(x, a + (b - a) * q); }
+    return far > .5;
+  }
+  const racing = c => { const age = sweepAge(); if (age < 0 || age >= RACE || !keysOf(c).length) return null; const o = sweep.list.find(x => x.c.id === c.id), f = age / RACE; return o && { old: o.keys, q: 1 - (1 - f) * (1 - f) }; };
   function drawSweep(trace) {
-    if (!sweep) return; const p = (performance.now() - sweep.at) / SWEEP; if (p >= 1 || opt.instant) { sweep = null; return; } dirty = true;
-    const COPIES = 5, strength = 1 - p;
+    const age = sweepAge(); if (age < 0) return; dirty = true;
     sweep.list.forEach(o => {
-      const c = shown.find(x => x.id === o.c.id) || o.c, keys = keysOf(c), y = scaleOf(c); g.fillStyle = g.strokeStyle = c.color;
-      if (!keys.length || c === o.c && !shown.includes(c)) { g.globalAlpha = .3 * strength; g.lineWidth = 1.2; trace(C.view(o.c, o.keys), y); g.lineWidth = 1; g.globalAlpha = 1; return; } // nothing left of it
-      const pts = []; for (let x = AXIS; x <= W + 3; x += 3) { const t = T(x); pts.push([x, y.y(C.loopedAt(c, o.keys, t)), y.y(C.loopedAt(c, keys, t))]); }
-      if (!pts.some(q => Math.abs(q[1] - q[2]) > .5)) return;
-      for (let i = 0; i < COPIES; i++) { const q = i / COPIES; g.globalAlpha = .5 * (i + 1) / COPIES * strength; g.beginPath(); pts.forEach((k, n) => { const v = k[1] + (k[2] - k[1]) * q; if (n) g.lineTo(k[0], v); else g.moveTo(k[0], v); }); g.stroke(); }
+      const c = shown.find(x => x.id === o.c.id) || o.c; g.strokeStyle = c.color;
+      if (!keysOf(c).length || c === o.c && !shown.includes(c)) { g.globalAlpha = .3 * Math.max(0, 1 - age / FADING); g.lineWidth = 1.2; trace(C.view(o.c, o.keys), scaleOf(c)); g.lineWidth = 1; g.globalAlpha = 1; return; } // nothing left of it
+      for (let i = 0; i < COPIES; i++) {
+        const q = i / COPIES, since = age - RACE * (1 - Math.sqrt(1 - q)), left = 1 - since / FADING; if (since < 0 || left <= 0) continue; // not passed yet, or gone already
+        g.globalAlpha = .5 * (i + 1) / COPIES * left; if (between(c, o.keys, q)) g.stroke();
+      }
       g.globalAlpha = 1;
     });
   }
@@ -516,7 +525,7 @@
     });
     // While something is being dragged, a faint dashed copy shows where each changed curve was. After letting go it fades away.
     if (drag && preview) haunt(); else if (ghost && (busy || settling || !ghost.at)) ghost.at = performance.now(); // the second starts when After Effects is done with the change
-    const left = !ghost ? 0 : drag && preview ? 1 : 1 - (performance.now() - ghost.at) / FADE; if (left <= 0 || (opt.instant && !drag)) ghost = null;
+    const left = !ghost ? 0 : drag && preview ? 1 : 1 - (performance.now() - ghost.at) / FADE; if (left <= 0 || (plainly() && !drag)) ghost = null;
     if (ghost) ghost.list.forEach(o => {
       const c = shown.find(x => x.id === o.id); if (!c) return; const w = C.view(c, o.keys), y = scaleOf(c);
       g.strokeStyle = c.color; g.globalAlpha = .45 * left; g.lineWidth = .8; g.setLineDash([3, 2]); trace(w, y); g.setLineDash([]);
@@ -526,15 +535,16 @@
     drawSweep(trace);
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
+      const way = racing(c); if (way) { g.strokeStyle = c.color; g.lineWidth = 1.6; between(c, way.old, way.q); g.stroke(); g.lineWidth = 1; return; }
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
       g.globalAlpha = 1; g.lineWidth = 1.6; trace(w, y); g.lineWidth = 1;
     });
     meets(sel); const part = partNow(); if (opt.instant) cv.dataset.part = part;
     shown.forEach(c => {
-      const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [];
+      const keys = keysOf(c), w = C.view(c, keys), y = scaleOf(c), idx = sel.get(c) || [], way = racing(c); // keyframes ride along on a racing curve
       keys.forEach((key, k) => {
-        const x = X(key.t), yy = y.y(w.val(k)), on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
-        if (on && !retiming && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
+        const x = X(key.t), end = y.y(w.val(k)), from = way && y.y(C.loopedAt(c, way.old, key.t)), yy = way ? from + (end - from) * way.q : end, on = C.isPicked(keys, key, idx) && idx.length > 0; if (x < AXIS - 400 || x > W + 400) return;
+        if (on && !way && !retiming && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
           const here = part === side; g.globalAlpha = part && part !== 'key' && !here ? .3 : 1;
           g.strokeStyle = here ? SIDE[side] : '#9a9a9a'; g.lineWidth = here ? 2 : 1; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke(); g.lineWidth = 1;
           if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 9, 0, 7); g.fill(); g.globalAlpha = 1; }
@@ -730,7 +740,7 @@
   // After a fast drag past one, or on moving on, it fades quickly.
   let lastFlat = null, flatAt = 0;
   function levelNow() { // the height the magnet holds the grabbed keyframe at, if it really got there
-    const d = drag; if (d && d.sx !== undefined && preview && !d.stagger && typeof d.level === 'number') return d.level; if (!d || d.type !== 'key' || !preview || d.level === null || d.level === undefined) return null; const c = d.h.curve, keys = keysOf(c), t = c.prop.keys[d.h.k].t + (d.dT || 0), i = keys.findIndex(k => Math.abs(k.t - t) < 1e-4);
+    const d = drag; if (d && d.sx !== undefined && preview && !d.stagger && typeof d.level === 'number') return d.level; if (!d || d.type !== 'key' || !preview || d.level === null || d.level === undefined) return null; const { c, k: hooked } = d.hook || { c: d.h.curve, k: d.h.k }, keys = keysOf(c), t = c.prop.keys[hooked].t + (d.dT || 0), i = keys.findIndex(k => Math.abs(k.t - t) < 1e-4);
     return i >= 0 && Math.abs(scaleOf(c).y(C.view(c, keys).val(i)) - d.level) < .6 ? d.level : null;
   }
   let met = new Map(), metFrom = null; const FLASH = 350;
@@ -887,11 +897,22 @@
     shown.forEach(c => { const g = going.get(c.uid); c.prop.keys.forEach((k, i) => { if (!g || !g.has(i)) out.push([c.uid, k.t, c, i]); }); });
     return out;
   }
-  // Snap: close to the height of another keyframe, the grabbed one lands exactly on it. Up and down only; the time stays free.
-  const NEAR = 10, heightOf = (c, i) => scaleOf(c).y(C.view(c, c.prop.keys).val(i)), levels = d => stays(d.sel).filter(([, , c]) => c.kind === 'n' && (!opt.stacked || c === d.h.curve)).map(([, , c, i]) => [c, i, heightOf(c, i)]);
+  /* Snap: close to the height of another keyframe, a dragged one lands exactly on it. Up and down only; the time stays free. The grabbed keyframe goes first, but any other
+     selected one can catch as well, and the heights where the dragged ones started count too, so a curve can snap to itself. */
+  const NEAR = 10, heightOf = (c, i) => scaleOf(c).y(C.view(c, c.prop.keys).val(i));
+  const levels = d => { const still = new Set(stays(d.sel).map(([, , c, i]) => c.id + ':' + i)), out = []; shown.forEach(c => { if (c.kind !== 'n' || (opt.stacked && !d.sel.has(c))) return; const w = C.view(c, c.prop.keys), s = scaleOf(c); c.prop.keys.forEach((_, i) => { if (still.has(c.id + ':' + i) || d.sel.has(c)) out.push([c, i, s.y(w.val(i)), !still.has(c.id + ':' + i)]); }); }); return out; };
   function snapped(d, dy) {
-    const from = heightOf(d.h.curve, d.h.k); let best = null; levels(d).forEach(([, , y]) => { const by = y - from; if (Math.abs(by - dy) <= NEAR && (best === null || Math.abs(by - dy) < Math.abs(best - dy))) best = by; });
-    d.level = best === null ? null : from + best; return best === null ? dy : best;
+    const all = levels(d), home = d.h.curve, per = scaleOf(home).per; let best = null, hook = null, at = null;
+    const look = (c, k, first) => { // how far the grabbed one has to go so that this one lands on a level
+      const from = heightOf(c, k), rate = per / scaleOf(c).per; // in Relative the same step in value is a different way on each curve
+      all.forEach(([o, i, y, moving]) => {
+        if ((o === c && i === k) || (opt.stacked && o !== c) || ((moving || !first) && Math.abs(y - from) < 1)) return; // where it started itself is no catch
+        const by = (y - from) / rate; if (Math.abs(y - from - dy * rate) <= NEAR && (best === null || Math.abs(by - dy) < Math.abs(best - dy))) { best = by; hook = { c, k }; at = y; }
+      });
+    };
+    look(home, d.h.k, true);
+    if (best === null && !opt.prop) { let n = 0; d.sel.forEach((ks, c) => { if (c.kind === 'n') ks.forEach(k => { if (n++ < 300 && !(c === home && k === d.h.k)) look(c, k, false); }); }); }
+    d.level = at; d.hook = hook; return best === null ? dy : best;
   }
   function dragKey(d, p, e) {
     p = hold(d, p);
@@ -947,7 +968,7 @@
   const ranges = () => opt.relative ? new Map(shown.map(c => [c.id, range(c)])) : null;
   function reframe(was) { const move = opt.autozoom && !ownView; if (move || was) glideTo(() => { if (move) fit(false); }, was); }
   function glideTo(set, was, ms) {
-    const from = V; glide = null; set(); dirty = true; if (opt.instant) return; // instant: for the tests
+    const from = V; glide = null; set(); dirty = true; if (plainly()) return;
     glide = { from, to: V, at: performance.now(), now: from, ranges: was, q: 0, ms: ms || 220 }; V = from;
   }
   function gliding() {
@@ -1060,7 +1081,7 @@
     if (k === 18) { e.preventDefault(); return; } // Alt alone would open the menu bar
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 65) { e.preventDefault(); return selectAll(); }
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return ready(copy); }
-    if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return Boot.say('Use Paste values or Paste easing.'); }
+    if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return ready(pasteKeys); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
     if (e.ctrlKey || e.altKey) return;
     if (k === 49 || k === 50) held[k - 48] = true;
@@ -1100,9 +1121,23 @@
       const r = C.pasteValues(clip, sel, opt.pasteRel);
       return r ? write(r, 'Paste values', null) : Boot.say('The selected keyframes belong to a different property. Deselect them to paste new keyframes.');
     }
-    if (!ids().length) return Boot.say('Select a layer to paste onto.');
+    return pasteOn(false);
+  }
+  // Ctrl+V: the copied keyframes again, with their values and easing, starting at the time line
+  function pasteKeys() {
+    if (busy || settling || drag) return; if (!clip) return Boot.say('Copy some keyframes first (Ctrl+C).');
+    const on = ids(), home = clip.layers, back = !on.length || home.every(x => on.includes(x)), own = !opt.pasteRel && back ? C.stillThere(clip, curves) : null; // back: to where they came from, even with more layers selected
+    if (own) {
+      const dT = S.t - clip.t0; if (Math.abs(dT) < S.fd / 10) return Boot.say('The copied keyframes are already at this time. Move the time line first.');
+      const r = C.duplicateKeys(own, [...own.keys()][0], dT, 0, true), n = clip.items.reduce((q, x) => q + x.keys.length, 0); Boot.say(n + (n === 1 ? ' keyframe' : ' keyframes') + ' pasted.'); return write(r, 'Paste keyframes', new Map([...own.keys()].map(c => [c.id, r.get(c.uid).filter(k => k.mark).map(k => k.t)])));
+    }
+    if (clip.items.every(x => x.kind === 't')) return Boot.say('Keyframes of masks, paths and colours can only be pasted on the layer they came from.');
+    return pasteOn(true, back && on.length ? home : on);
+  }
+  async function pasteOn(eased, on = ids()) { // as new keyframes at the time line, on the same parameters of the selected layers
+    if (!on.length) return Boot.say('Select a layer to paste onto.');
     busy = true; let r = null;
-    try { r = await Host.call('paste', { comp: S.comp, t: S.t, relative: opt.pasteRel, targets: C.pasteNew(clip, ids()) }); }
+    try { r = await Host.call('paste', { comp: S.comp, t: S.t, relative: opt.pasteRel, targets: C.pasteNew(clip, on, eased), label: eased ? 'Paste keyframes' : 'Paste values' }); }
     catch (e) { Boot.say(e.message, true); }
     busy = false; wanted = null; const was = ranges(), sig = viewSig; focus = new Set(); await read(ids()); if (!r) return;
     picked = new Map();
@@ -1583,6 +1618,7 @@
   $('live').onclick = () => {
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
+  $('motion').checked = opt.motion !== false; $('motion').onchange = () => { opt.motion = $('motion').checked; save(); dirty = true; };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
