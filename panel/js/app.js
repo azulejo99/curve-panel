@@ -205,17 +205,31 @@
   // Which keyframes were selected before and after each edit, so undo and redo can bring that back when keyframes changed their times
   const trail = new Map(), state = () => JSON.stringify([S.comp, S.data.slice().sort((a, b) => a.id - b.id)]), mark = () => { const k = state(); trail.delete(k); trail.set(k, new Map(picked)); if (trail.size > 30) trail.delete(trail.keys().next().value); };
   function retrace() { const p = trail.get(state()); if (p) picked = new Map([...p].filter(([id]) => curves.some(c => c.id === id))); }
+  const opsOf = edited => { const ops = []; edited.forEach((keys, uid) => {
+    const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), op = c && C.makeOp(c.layer, c.prop, keys); if (op) ops.push(op);
+  }); return ops; };
+  /* Live in the viewport: during a drag After Effects gets the newest position again and again, never more than one at a time and with a pause as long as the work itself.
+     Escape, or dragging back to the start, takes the last one back. The final edit replaces it, see write. */
+  const viewport = { on: false, sent: null, job: null, next: 0 };
+  function showLive() {
+    const v = viewport; if (v.job || busy || reading || polling) return;
+    if (!drag) { if (v.on) { busy = true; v.sent = null; v.job = send([]).finally(() => { v.job = null; busy = false; dirty = true; }); } return; }
+    if (!opt.viewport || preview === v.sent || (!preview && !v.on) || performance.now() < v.next) return;
+    v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.next = n + Math.max(30, n - at); });
+  }
+  async function send(ops) {
+    const v = viewport; if (!ops.length && !v.on) return; let r;
+    try { r = await Host.call('live', { comp: S.comp, ops, label: 'Change keyframes' }); } catch (e) { r = { lost: true, why: e.message }; }
+    if (!r.lost) { v.on = r.on; S.rev = r.after; return; }
+    v.on = false; opt.viewport = false; $('viewport').checked = false; save(); Boot.note('LIVE VIEW stopped' + (r.why ? ': ' + r.why : ''));
+    drag = null; nudge = null; preview = null; ghost = null; frozen = null; document.body.classList.remove('scrub'); Boot.say('Live in the viewport did not work here and is now off. You can switch it on again in the settings.', true); wanted = null; await read(ids()); refresh();
+  }
   async function write(edited, label, pickedAfter) {
-    fresh = false;
-    const ops = [];
-    edited.forEach((keys, uid) => {
-      const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), op = C.makeOp(c.layer, c.prop, keys);
-      if (op) ops.push(op);
-    });
+    fresh = false; const ops = opsOf(edited);
     if (!ops.length) { ghost = null; preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
+    try { if (viewport.job) await viewport.job; const live = viewport.on; viewport.on = false; viewport.sent = null; const r = await Host.call('apply', { comp: S.comp, ops, label, live }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
     try { await read(ids()); } finally { settling = false; } { const away = [...new Set(ops.map(o => o.layer))].filter(id => !ids().includes(id)); if (away.length) await learnValues(away); } preview = null; if (!failed && S.comp) mark();
@@ -1019,7 +1033,7 @@
     if (drag && drag.go && drag.mods) redrag(drag); // keeps up with the mouse
   }
   let movedAt = performance.now();
-  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
+  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); showLive(); if (!drag) document.body.classList.remove('anchor'); }
   function fieldDrag(d, ctrl) { // Ctrl: whole numbers only, one by one, and curves going the other way change the other way
     const x = ctrl || d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
     preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; dirty = true; fieldsUI();
@@ -1676,6 +1690,7 @@
     const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = !t.on; }); $('t_on').checked = t.on; };
     $('t_on').onchange = () => { t.on = $('t_on').checked; use(); save(); dirty = true; cv.focus(); };
     ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
+  $('viewport').checked = !!opt.viewport; $('viewport').onchange = () => { opt.viewport = $('viewport').checked; save(); cv.focus(); };
   $('motion').checked = opt.motion !== false; $('motion').onchange = () => { opt.motion = $('motion').checked; save(); dirty = true; };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fit(false); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {

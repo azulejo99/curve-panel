@@ -445,9 +445,40 @@ $.global.CurvePanel = (function () {
         // Roving must come last: roving keys cannot be first or last
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
     }
+    /* Showing a drag in the viewport while it is going on. Every new position first takes back the one before with After Effects' own Undo, so in the end there is one step to undo.
+       What the properties looked like is compared before and after each Undo: when it is not exactly that step, it is put back and the live view ends. */
+    var lively = null;
+    function looks(c, list) {
+        var out = [], i, k, p, kind, e;
+        for (i = 0; i < list.length; i++) {
+            p = findProp(c, { layer: list[i].layer, path: list[i].path, name: list[i].name }); kind = kindOf(p); out.push("#" + p.numKeys);
+            for (k = 1; k <= p.numKeys; k++) {
+                out.push(p.keyTime(k).toFixed(4)); if (kind !== "t") { out.push(rounded(arr(p.keyValue(k)))); }
+                try { e = p.keyInTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); e = p.keyOutTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); } catch (x) {}
+            }
+        }
+        return out.join(" ");
+    }
+    function rounded(v) { var i, o = []; for (i = 0; i < v.length; i++) { o.push(v[i].toFixed(4)); } return o.join(","); }
+    function takeBack(c) {
+        var l = lively; lively = null; if (!l) { return true; }
+        if (looks(c, l.list) !== l.now) { return false; }
+        app.executeCommand(16);
+        if (looks(c, l.list) === l.before) { return true; }
+        app.executeCommand(2035); return false;
+    }
+    function live(req) {
+        var c = getComp(), before;
+        if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        if (!takeBack(c)) { return { lost: true }; }
+        if (req.ops.length) { before = looks(c, req.ops); apply(req); lively = { list: req.ops, before: before, now: looks(c, req.ops) }; }
+        return { on: !!req.ops.length, after: revision() };
+    }
     function apply(req) {
         var c = getComp(), i, before = revision();
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
+        if (req.live && !takeBack(c)) { throw new Error("After Effects changed something else during the drag, so the last position shown was kept."); }
+        lively = null;
         for (i = 0; i < req.ops.length; i++) { findProp(c, req.ops[i]); } // check everything before changing anything
         calib = []; angles = true;
         app.beginUndoGroup("Curve Panel: " + req.label);
@@ -552,6 +583,6 @@ $.global.CurvePanel = (function () {
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
     return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
-             apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
+             apply: guard(apply), live: guard(live), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
 }());
 "loaded";
