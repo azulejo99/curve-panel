@@ -823,6 +823,15 @@
     const levels = [1, part, ...[1, 5, 10, 60, 600, 3600].map(s => s * fps)].filter(Boolean).map(z => ({ z, strength: clamp(Math.log(z * px / 6) / Math.log(48), 0, 1) })).filter(l => l.strength > .01).map(l => ({ lines: list(l.z), strength: l.strength }));
     return { levels, numbers: list(number) };
   }
+  /* The same for values: lines at 1, 5, 10, 50, 100 and so on, each level fading with the distance between its lines. px: pixels per unit.
+     The numbers go in steps of 1, 2, 5, 10; those that the next step up or down does not have fade out before it takes over. Returned as [value, opacity]. */
+  function valueGrid(v0, v1, px) {
+    const list = z => { const out = []; for (let n = Math.ceil(v0 / z - 1e-9); n * z <= v1; n++) out.push(+(n * z).toPrecision(12) || 0); return out; };
+    const levels = []; for (let e = Math.floor(Math.log10(12 / px)) - 1, stop = Math.log10((v1 - v0) || 1) + 1; e <= stop; e++) [1, 5].forEach(m => { const z = m * 10 ** e, strength = clamp(Math.log(z * px / 12) / Math.log(20), 0, 1); if (strength > .01) levels.push({ lines: list(z), strength }); });
+    const ROOM = 31, step = i => [1, 2, 5][((i % 3) + 3) % 3] * 10 ** Math.floor(i / 3); let i = Math.floor(Math.log10(ROOM / px)) * 3 - 1; while (step(i) * px < ROOM) i++;
+    const z = step(i), gap = z * px, high = ROOM * z / step(i - 1), on = (v, s) => Math.abs(v / s - Math.round(v / s)) < 1e-6;
+    return { levels, numbers: list(z).map(v => [v, Math.min(on(v, step(i + 1)) ? 1 : clamp((gap - ROOM) / 5, 0, 1), on(v, step(i - 1)) ? 1 : clamp((high - gap) / 8, 0, 1))]) };
+  }
   /* Filter for parameter names. Words may come in any order and may be cut short: "x pos" finds X Position.
      Commas mean "or": "rotation, scale" finds both. */
   const words = text => String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -902,6 +911,6 @@
   const NICK = { 'Position': 'Pos', 'Rotation': 'Rot', 'Orientation': 'Orient', 'Opacity': 'Opac', 'Anchor Point': 'Anchor', '(distance)': '(dist)' };
   function shortName(name) { return / > /.test(name) ? name : Object.keys(NICK).reduce((t, k) => t.replace(k, NICK[k]), String(name)); }
 
-  root.Core = { shortName, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
+  root.Core = { shortName, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

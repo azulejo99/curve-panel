@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, prop: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', grid: true, positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, prop: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -365,8 +365,7 @@
     }
     V = Object.assign(workTime(), { v0: lo, v1: hi }); ownView = true; dirty = true;
   }
-  opt.grid = opt.grid !== false; // there were three grids to choose from once
-  $('grid').onclick = () => { opt.grid = !opt.grid; save(); toggles(); dirty = true; cv.focus(); };
+  delete opt.grid; // there were grids to choose from once
   // Where auto zoom goes: to all keyframes, or with In and out switched on always to the time between those two points
   const inOut = () => opt.autozoom && !!opt.inout;
   function fitHome(whole) { if (inOut() && shown.some(c => c.prop.keys.length)) { fitWork(true); ownView = false; } else fit(false, whole); }
@@ -470,19 +469,21 @@
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const [t0, t1] = workNow(), a = C.clamp(X(t0), AXIS, W), b = C.clamp(X(t1), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
     inOut(RULER, H - RULER, '#151515', '#1c1c1c');
-    const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), lanes = opt.stacked ? shown.filter(c => c.prop.keys.length) : null, whole = opt.relative && !lanes ? 100 : 0, vs = nice(45 / valuePx);
+    const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), lanes = opt.stacked ? shown.filter(c => c.prop.keys.length) : null, whole = opt.relative && !lanes ? 100 : 0;
     const q = C.timeGrid(1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
-    g.lineWidth = 1; g.strokeStyle = '#262626'; g.beginPath();
-    if (!lanes) for (let i = Math.ceil(V.v0 / vs - 1e-9); i * vs <= V.v1; i++) { const y = yAt(i * vs); if (opt.grid) { g.moveTo(AXIS, y); g.lineTo(W, y); } labels.push([i * vs, y]); }
-    g.stroke();
+    const shade = k => { const c = Math.round(29 + 28 * k); return 'rgb(' + c + ',' + c + ',' + c + ')'; }; // from barely lighter than the background to clearly there
+    g.lineWidth = 1; g.globalCompositeOperation = 'lighten'; if (!lanes) { // where lines cross, the clearer one stays whole
+      const v = C.valueGrid(V.v0, V.v1, valuePx); v.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(n => { const y = yAt(n); g.moveTo(AXIS, y); g.lineTo(W, y); }); g.stroke(); });
+      v.numbers.forEach(([n, alpha]) => labels.push([n, yAt(n), undefined, alpha]));
+    }
     if (whole && !labels.some(l => Math.abs(l[0] - 100) < 1e-6)) { // zoomed far out: 100 % keeps its number and its neighbours make room
       const y = yAt(100); for (let i = labels.length - 1; i >= 0; i--) if (labels[i][0] && Math.abs(labels[i][1] - y) < 13) labels.splice(i, 1);
       if (!labels.some(l => Math.abs(l[1] - y) < 11)) labels.push([100, y]);
     }
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
-    // from barely lighter than the background to clearly there; wider levels go over finer ones
-    if (opt.grid) q.levels.forEach(l => { const c = Math.round(29 + 28 * l.strength); g.strokeStyle = 'rgb(' + c + ',' + c + ',' + c + ')'; g.beginPath(); l.lines.forEach(f => { const x = lineAt(f); g.moveTo(x, RULER); g.lineTo(x, H); }); g.stroke(); });
-    q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
+    // wider levels go over finer ones
+    q.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(f => { const x = lineAt(f); g.moveTo(x, RULER); g.lineTo(x, H); }); g.stroke(); });
+    g.globalCompositeOperation = 'source-over'; q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
     if (lanes) { // the strips: a lighter band each, the real lowest and highest value beside it, and a line at zero
       g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, H - RULER); g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
       lanes.forEach(c => {
@@ -568,7 +569,7 @@
     inOut(0, RULER, '#1e1e1e', '#292929'); inOut(H, BASE, '#1e1e1e', '#292929');
     // Close to the top and bottom the numbers fade a little.
     const tall = H - RULER, calm = (y, zone) => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
-    labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y, Math.min(95, tall * .24)); g.globalAlpha = .3 + .7 * k; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
+    labels.forEach(([v, y, , alpha = 1]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y, Math.min(95, tall * .24)); g.globalAlpha = (.3 + .7 * k) * alpha; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
     ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f), e = C.clamp(Math.min(x - AXIS, W - x) / Math.min(95, (W - AXIS) * .24), 0, 1); g.globalAlpha = .3 + .7 * e * e * (3 - 2 * e); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); }); g.globalAlpha = 1;
     g.restore();
@@ -1440,6 +1441,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   };
   // The part of a layer's name that stays readable when it is too long for its place: the last word or number, or else the last letters
   function nameEnd(name) { const m = /[\s_.\-]*[^\s_.\-]{1,7}[\])]?$/.exec(name), end = m ? m[0] : ''; return end && end.length < name.length && /^[\s_.\-]/.test(end) ? end : name.slice(-5); }
+  function clipped(el, name) { const end = nameEnd(name), head = document.createElement('i'), tail = document.createElement('i'); head.textContent = name.slice(0, name.length - end.length); tail.textContent = end; el.append(head, tail); }
   const pen = document.createElement('canvas').getContext('2d'); let widest = 0; // of the short names, so that the layer names beside them start in one line
   function textWidth(t) { pen.font = '11.5px "Segoe UI",sans-serif'; return pen.measureText(t).width; }
   function layersUI() {
@@ -1455,7 +1457,8 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
         if (!open && !slim || !mine && !found) return;
-        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = slim ? C.shortName(label) : label; t.title = label; if (slim && / > /.test(label)) t.className = 'long'; else if (slim) { t.className = 'short'; widest = Math.max(widest, textWidth(t.textContent)); } q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.title = L.name; const end = nameEnd(L.name), head = document.createElement('i'), tail = document.createElement('i'); head.textContent = L.name.slice(0, L.name.length - end.length); tail.textContent = end; o.append(head, tail); q.append(o); } f.appendChild(q); return q; };
+        const mark = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); // the layer's own colour, along its row and all of its parameters
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.style.borderLeftColor = mark; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.title = label; if (slim) { t.className = 'short'; clipped(t, C.shortName(label)); widest = Math.max(widest, textWidth(t.textContent)); } else t.textContent = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; const o = document.createElement('span'); o.className = 'from'; o.title = L.name; clipped(o, L.name); q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
         const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c), unitMark(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
@@ -1472,7 +1475,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
         });
       });
     }
-    box.appendChild(f); box.style.setProperty('--short', Math.ceil(C.clamp(widest, 20, 92)) + 1 + 'px'); box.scrollTop = top; { const any = anyOpen(); if (any || !box.querySelector('.tw:not(:empty)')) $('fold').classList.remove('shut'); else $('fold').classList.add('shut'); }
+    box.appendChild(f); box.style.setProperty('--short', 'min(' + (Math.ceil(Math.max(widest, 20)) + 2) + 'px,max(56px,calc(100% - 144px)))'); box.scrollTop = top; { const any = anyOpen(); if (any || !box.querySelector('.tw:not(:empty)')) $('fold').classList.remove('shut'); else $('fold').classList.add('shut'); }
     if (live && live.isConnected) { live.focus({ preventScroll: true }); live.setSelectionRange(...caret); } moving = false;
     if (live && !live.isConnected) { dropNudge(); cv.focus(); }
     boxes.forEach((i, id) => { if (!i.isConnected && !curveOf(id)) boxes.delete(id); }); rowsUI();
@@ -1527,11 +1530,11 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   }
   // Selecting a layer in the list selects all of its parameters, with their keyframes, just like clicking each of them
   const chooseLayers = list => choose(list, list.length ? { rows: [], whole: list, far: [] } : null);
-  // Ctrl+A: every layer when the mouse is over the list, otherwise every keyframe in view
+  // Ctrl+A: everything listed when the mouse is over the list, otherwise every keyframe in view
   let overList = false; $('left').addEventListener('mouseenter', () => { overList = true; }); $('left').addEventListener('mouseleave', () => { overList = false; });
   function selectAll() {
     if (busy || settling || drag || !S || !S.comp) return; // a routine check running right now is no reason to ignore it
-    if (overList) { const all = [...list.querySelectorAll('.ly')].map(r => +r.dataset.id); return all.length && chooseLayers(all); }
+    if (overList) { const all = [...list.querySelectorAll('.ly')].map(r => +r.dataset.id); if (all.length) return chooseLayers(all); const rows = [...list.querySelectorAll('.pr[data-curve],.pr[data-name]')]; return rows.length && reach(rows, false); } // no layer rows: all the parameters listed
     picked = new Map(shown.filter(c => c.prop.keys.length).map(c => [c.id, allKeys(c.id)])); byList = true; refresh();
   }
   const allKeys = id => curves.find(x => x.id === id).prop.keys.map(k => k.t);
@@ -1695,7 +1698,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; ['grid', 'prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.

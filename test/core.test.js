@@ -292,6 +292,13 @@ test('time grid: levels fade with the zoom', () => {
   let n = 0; for (let px = 100, last = null; px > .0005; px *= .97) { const q = C.timeGrid(24, 0, 1000 / px, px), k = q.levels; k.forEach(l => { n = Math.max(n, l.lines.length); }); A.ok(k.length && k[k.length - 1].strength > .3, px); A.ok(q.numbers.length <= 30 && q.numbers.length >= 1, px + ' ' + q.numbers.length); if (last) k.slice().reverse().forEach((l, i) => { const o = last.slice().reverse()[i]; if (o && l.strength < 1) A.ok(Math.abs(o.strength - l.strength) < .02, px); }); last = k; if (last.length < k.length) last = null; }
   A.ok(n < 170, n); A.deepEqual(C.timeGrid(24, 0, 24, 12).numbers, [0, 4, 8, 12, 16, 20, 24]);
 });
+test('value grid: lines and numbers fade with the zoom', () => {
+  const q = C.valueGrid(0, 100, 4); A.deepEqual(q.numbers.map(x => x[0]).filter((_, i) => i < 3), [0, 10, 20]); A.ok(q.levels.some(l => l.lines.length === 11)); A.ok(q.levels.every((l, i, a) => !i || l.strength >= a[i - 1].strength));
+  // no line and no number ever comes or goes at more than a trace
+  const at = px => { const g = C.valueGrid(-60, 60, px), lines = new Map(), nums = new Map(g.numbers.map(([v, a]) => [v, a])); g.levels.forEach(l => l.lines.forEach(v => lines.set(v, l.strength))); return [lines, nums]; };
+  for (let px = 400, last = null; px > .8; px *= .995) { const now = at(px); if (last) [.03, .15].forEach((most, i) => { for (const v of new Set([...now[i].keys(), ...last[i].keys()])) A.ok(Math.abs((now[i].get(v) || 0) - (last[i].get(v) || 0)) < most, (i ? 'number ' : 'line ') + v + ' at ' + px); }); last = now; }
+  for (const px of [1e-7, 1e6]) { const g = C.valueGrid(-200 / px, 200 / px, px); A.ok(g.numbers.length >= 3 && g.numbers.length < 15 && g.levels.every(l => l.lines.length < 60), px); }
+});
 test('short names for the parameters', () => {
   for (const [a, b] of [['X Position', 'X Pos'], ['Position (distance)', 'Pos (dist)'], ['Z Rotation', 'Z Rot'], ['Rotation', 'Rot'], ['Scale', 'Scale'], ['X Scale', 'X Scale'], ['Opacity', 'Opac'], ['X Anchor Point', 'X Anchor'], ['Gaussian Blur > Blurriness', 'Gaussian Blur > Blurriness'], ['Mask 2 > Mask Opacity', 'Mask 2 > Mask Opacity'], ['Slider Control > Slider', 'Slider Control > Slider']]) A.equal(C.shortName(a), b);
 });
