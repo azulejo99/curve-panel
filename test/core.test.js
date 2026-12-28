@@ -283,12 +283,17 @@ test('continuous smooth also flows through the first and last keyframe', () => {
   for (const v of [[0, 100, 110], [0, 10, 200], [0, -90, -91, -300]]) { const c = mk(v.map((x, i) => key(i, i, x))), q = C.setType(new Map([[c, v.map((_, i) => i)]]), 'flow').get(c.uid), z = v.length - 1, up = Math.sign(v[1]), d0 = v[1] - v[0], d1 = v[z] - v[z - 1]; A.ok(o(q, 0) / d0 >= .5 && i_(q, z) / d1 >= .5); let last = v[0]; for (let t = 0; t <= z; t += .01) { const x = C.valueAt(c, q, t); A.ok((x - last) * up >= -1e-6, v + ' at ' + t); last = x; } }
   k = flow([key(0, 0, 0, 0, 30, 'H'), key(1, 1, 10), key(2, 2, 60)], [1, 2]); near(o(k, 1), 50); near(i_(k, 2), 50); A.equal(k[0].ot, 'H');
 });
-test('time grid: every frame, sixth of a second or second', () => {
-  const f = (l, fps, a, b, px = 50) => C.timeGrid(l, fps, a, b, px).lines.map(x => x[0]);
-  A.deepEqual(f('frame', 24, 0, 5), [0, 1, 2, 3, 4, 5]); A.deepEqual(f('sixth', 24, 0, 24), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f('sixth', 30, 0, 30), [0, 5, 10, 15, 20, 25, 30]); A.deepEqual(f('sixth', 60, 0, 30), [0, 10, 20, 30]); A.deepEqual(f('second', 24, -30, 50), [-24, 0, 24, 48]);
-  A.deepEqual(f('sixth', 25, 0, 50), [0, 4, 8, 13, 17, 21, 25, 29, 33, 38, 42, 46, 50]); A.deepEqual(f('sixth', 24000 / 1001, 0, 12), [0, 4, 8, 12]); A.deepEqual(f('sixth', 24, 2.5, 9), [4, 8]); A.deepEqual(f('sixth', 4, 0, 4), [0, 4]);
-  A.deepEqual(f('frame', 24, 0, 24, 2), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f('frame', 24, 0, 48, .5), [0, 24, 48]); A.deepEqual(f('second', 24, 0, 96, .1), [0, 48, 96]); A.ok(f('frame', 24, 0, 1e6, .0005).length < 2000);
-  const q = C.timeGrid('frame', 24, 0, 24, 12); A.deepEqual(q.lines.filter(x => x[1] === 2).map(x => x[0]), [0, 24]); A.deepEqual(q.lines.filter(x => x[1] === 1).map(x => x[0]), [4, 8, 12, 16, 20]); A.deepEqual(q.numbers, [0, 4, 8, 12, 16, 20, 24]);
+test('time grid: levels fade with the zoom', () => {
+  const f = (fps, a, b, px, i) => C.timeGrid(fps, a, b, px).levels[i].lines, near = (a, b) => A.ok(Math.abs(a - b) < .03, a + ' ' + b);
+  A.deepEqual(f(24, 0, 5, 50, 0), [0, 1, 2, 3, 4, 5]); A.deepEqual(f(24, 0, 24, 50, 1), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f(60, 0, 30, 50, 1), [0, 10, 20, 30]); A.deepEqual(f(24, -30, 50, 50, 2), [-24, 0, 24, 48]);
+  A.deepEqual(f(25, 0, 50, 50, 1), [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]); A.deepEqual(f(30, 0, 12, 50, 1), [0, 5, 10]); A.deepEqual(f(24000 / 1001, 0, 12, 50, 1), [0, 4, 8, 12]); A.deepEqual(f(4, 0, 4, 50, 1), [0, 2, 4]); A.deepEqual(f(23, 0, 46, 50, 1), [0, 23, 46]);
+  const s = px => C.timeGrid(24, 0, 1000, px).levels.map(l => l.strength); near(s(12)[0], .18); near(s(12)[1], .54); near(s(12)[2], 1);
+  // zooming out: never a jump, never too many lines
+  let n = 0; for (let px = 100, last = null; px > .0005; px *= .97) { const q = C.timeGrid(24, 0, 1000 / px, px), k = q.levels; k.forEach(l => { n = Math.max(n, l.lines.length); }); A.ok(k.length && k[k.length - 1].strength > .3, px); A.ok(q.numbers.length <= 30 && q.numbers.length >= 1, px + ' ' + q.numbers.length); if (last) k.slice().reverse().forEach((l, i) => { const o = last.slice().reverse()[i]; if (o && l.strength < 1) A.ok(Math.abs(o.strength - l.strength) < .02, px); }); last = k; if (last.length < k.length) last = null; }
+  A.ok(n < 170, n); A.deepEqual(C.timeGrid(24, 0, 24, 12).numbers, [0, 4, 8, 12, 16, 20, 24]);
+});
+test('short names for the parameters', () => {
+  for (const [a, b] of [['X Position', 'X Pos'], ['Position (distance)', 'Pos (dist)'], ['Z Rotation', 'Z Rot'], ['Rotation', 'Rot'], ['Scale', 'Scale'], ['X Scale', 'X Scale'], ['Opacity', 'Opac'], ['X Anchor Point', 'X Anchor'], ['Gaussian Blur > Blurriness', 'Gaussian Blur > Blurriness'], ['Mask 2 > Mask Opacity', 'Mask 2 > Mask Opacity'], ['Slider Control > Slider', 'Slider Control > Slider']]) A.equal(C.shortName(a), b);
 });
 test('filter finds parameters by word, in any order, with commas for more', () => {
   const m = (f, ...n) => n.filter(x => C.nameMatches(x, f)), all = ['X Position', 'Y Position', 'Scale', 'Rotation', 'X Rotation', 'Opacity', 'Mask 1 > Mask Path', 'Gaussian Blur > Exposure'];

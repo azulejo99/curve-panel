@@ -812,17 +812,16 @@
     }));
     return done ? keys : null;
   }
-  /* Time grid. level: 'frame', 'sixth' (of a second) or 'second'; f0..f1: frames in view; px: pixels per frame.
-     Lines always sit on whole frames, and restart at every second. A grid too dense to see moves on to the next wider one.
-     Returns lines as [frame, weight] with weight 0 frame, 1 sixth, 2 second, and the frames that get a number in the ruler. */
-  function timeGrid(level, fps, f0, f1, px) {
+  /* Time grid that lives with the zoom. f0..f1: frames in view; px: pixels per frame. Its levels lie on top of each other: frames, about a sixth of a second, seconds, 5 and 10 seconds, minutes and so on.
+     Each one has a strength from 0 to 1 that only depends on how far apart its lines are on the screen, so zooming in fades finer lines in and zooming out fades them away.
+     The one inside a second divides it evenly: 4 frames at 24, 5 at 25 and 30, 10 at 60. Returns the levels, finest first, as { lines, strength }, and the frames that get a number in the ruler. */
+  function timeGrid(fps, f0, f1, px) {
     fps = Math.max(1, Math.round(fps));
-    const steps = [0, 1, 3, 6, 12, 30, 60, 90, 180, 360, 1800, 3600, 21600].filter(m => !m || m >= 6 || m * fps / 6 >= 1); // in sixths of a second; 0 is every frame
-    const span = m => m ? m * fps / 6 : 1, list = m => { const out = [], z = span(m); for (let n = Math.ceil((f0 - 1) / z); ; n++) { const f = m ? Math.round(n * z) : n; if (f > f1) return out; if (f >= f0) out.push(f); } };
-    const pick = (from, room) => steps.find(m => m >= from && span(m) * px >= room && m !== 3) ?? steps[steps.length - 1];
-    const step = pick({ frame: 0, sixth: 1, second: 6 }[level], 4), sixths = new Set(list(1));
-    const number = steps.find(m => m >= step && span(m) * px >= 42) ?? steps[steps.length - 1];
-    return { lines: list(step).map(f => [f, f % fps === 0 ? 2 : sixths.has(f) ? 1 : 0]), numbers: list(number) };
+    let part = 0; for (let d = 2; d < fps; d++) if (fps % d === 0 && (!part || Math.abs(d - fps / 6) < Math.abs(part - fps / 6))) part = d;
+    const list = z => { const out = []; for (let n = Math.ceil(f0 / z - 1e-9); n * z <= f1; n++) out.push(n * z || 0); return out; };
+    const steps = [1, part, part && fps / 2 % part === 0 ? fps / 2 : 0, ...[1, 2, 5, 10, 15, 30, 60, 300, 600, 3600].map(s => s * fps)].filter(Boolean), number = steps.find(z => z * px >= 36) ?? steps[steps.length - 1];
+    const levels = [1, part, ...[1, 5, 10, 60, 600, 3600].map(s => s * fps)].filter(Boolean).map(z => ({ z, strength: clamp(Math.log(z * px / 6) / Math.log(48), 0, 1) })).filter(l => l.strength > .01).map(l => ({ lines: list(l.z), strength: l.strength }));
+    return { levels, numbers: list(number) };
   }
   /* Filter for parameter names. Words may come in any order and may be cut short: "x pos" finds X Position.
      Commas mean "or": "rotation, scale" finds both. */
@@ -899,6 +898,10 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
+  // The names of the transform parameters cut short for narrow rows. Those of effects, masks and shapes, "Effect > Parameter", stay as they are.
+  const NICK = { 'Position': 'Pos', 'Rotation': 'Rot', 'Orientation': 'Orient', 'Opacity': 'Opac', 'Anchor Point': 'Anchor', '(distance)': '(dist)' };
+  function shortName(name) { return / > /.test(name) ? name : Object.keys(NICK).reduce((t, k) => t.replace(k, NICK[k]), String(name)); }
+
+  root.Core = { shortName, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

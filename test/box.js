@@ -16,7 +16,10 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   let k0, n0;
   if (!await pg.locator('.ly').nth(0).evaluate(e => e.classList.contains('on'))) await pg.locator('.ly').nth(0).click(); await wait();
   A.equal((await look()).n, 0); await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await wait();
-  let q = await look(); k0 = await K(); n0 = await undos(); A.equal(q.n, 8); near(q.ring[0], (q.x0 + q.x1) / 2, 2); near(q.ring[1], (q.y0 + q.y1) / 2, 2); await shot('box'); ok('box, eight grips, anchor in the middle');
+  let q = await look(); k0 = await K(); n0 = await undos(); A.equal(q.n, 8); near(q.ring[0], (q.x0 + q.x1) / 2, 2); near(q.ring[1], (q.y0 + q.y1) / 2, 2); await shot('box'); { // the blue area and its edge are drawn before the curves, the anchor after them
+    const order = await pg.evaluate(async () => { const P = CanvasRenderingContext2D.prototype, f = P.fillRect, c = P.bezierCurveTo, a = P.arc, l = P.stroke, seen = []; P.fillRect = function () { if (/74, 163, 255, 0\.07/.test(this.fillStyle)) seen.push('box'); return f.apply(this, arguments); }; P.stroke = function () { if (this.lineWidth > 1.5 && this.lineWidth < 1.7) seen.push('curve'); if (this.strokeStyle === '#ffd34d') seen.push('anchor'); return l.apply(this, arguments); }; dispatchEvent(new Event('resize')); await new Promise(r => setTimeout(r, 200)); P.fillRect = f; P.stroke = l; return seen; });
+    A.ok(order.indexOf('box') >= 0 && order.indexOf('box') < order.indexOf('curve') && order.indexOf('anchor') > order.indexOf('curve') && order.slice(order.indexOf('curve'), order.indexOf('anchor')).every(x => x === 'curve'), order.join()); }
+  ok('box, eight grips, anchor in the middle');
   const mx = (q.x0 + q.x1) / 2, my = (q.y0 + q.y1) / 2, h = q.y1 - q.y0 - 22, w = q.x1 - q.x0 - 22, vs = k => k.map(x => x.v), lo = Math.min(...vs(k0)), hi = Math.max(...vs(k0)), mid = (lo + hi) / 2;
   await go(mx, q.y0); A.equal(await cur(), 'ns-resize'); await go(q.x1, my); A.equal(await cur(), 'ew-resize'); await go(q.x0, q.y0); A.equal(await cur(), 'nwse-resize'); await go(q.ring[0] + 9, q.ring[1]); A.equal(await cur(), 'pointer'); await go(...q.ring); A.equal(await cur(), '', 'the keyframe under it wins');
   // half the height: from the bottom, and around the anchor with Ctrl

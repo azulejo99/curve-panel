@@ -73,3 +73,5 @@ body.anchor,body.anchor *{cursor:none!important}
 #tip u{text-decoration:none;font-weight:400;color:#6b6b6b}
 .pr.slim .from{display:flex;min-width:64px}.pr .from i{font-style:normal;white-space:pre;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}.pr .from i+i{flex:none;text-overflow:clip;max-width:100%}
 #length{margin:-7px 2px 12px;color:#ddd;white-space:pre-wrap}#length:empty{display:none}#length b{font-weight:400;color:#999}#length u{text-decoration:none;color:#666}
+.pr.slim .short{flex:none;width:var(--short,60px)}
+.pr.slim .long{min-width:var(--short,60px)}

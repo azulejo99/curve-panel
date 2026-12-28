@@ -3,7 +3,7 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
-  const opt = Object.assign({ relative: false, prop: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', grid: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
+  const opt = Object.assign({ relative: false, prop: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', grid: true, positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
   let S = null;               // latest read from After Effects
@@ -365,8 +365,8 @@
     }
     V = Object.assign(workTime(), { v0: lo, v1: hi }); ownView = true; dirty = true;
   }
-  const GRIDS = { gridFrame: 'frame', gridSixth: 'sixth', gridSecond: 'second' };
-  Object.keys(GRIDS).forEach(id => { $(id).onclick = () => { opt.grid = opt.grid === GRIDS[id] ? '' : GRIDS[id]; save(); toggles(); dirty = true; cv.focus(); }; });
+  opt.grid = opt.grid !== false; // there were three grids to choose from once
+  $('grid').onclick = () => { opt.grid = !opt.grid; save(); toggles(); dirty = true; cv.focus(); };
   // Where auto zoom goes: to all keyframes, or with In and out switched on always to the time between those two points
   const inOut = () => opt.autozoom && !!opt.inout;
   function fitHome(whole) { if (inOut() && shown.some(c => c.prop.keys.length)) { fitWork(true); ownView = false; } else fit(false, whole); }
@@ -470,22 +470,19 @@
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const [t0, t1] = workNow(), a = C.clamp(X(t0), AXIS, W), b = C.clamp(X(t1), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
     inOut(RULER, H - RULER, '#151515', '#1c1c1c');
-    const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), lanes = opt.stacked ? shown.filter(c => c.prop.keys.length) : null, whole = opt.relative && !lanes ? 100 : 0, fr = Math.max(1, nice(70 / framePx)), vs = nice(45 / valuePx);
-    const q = opt.grid && C.timeGrid(opt.grid, 1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
+    const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), lanes = opt.stacked ? shown.filter(c => c.prop.keys.length) : null, whole = opt.relative && !lanes ? 100 : 0, vs = nice(45 / valuePx);
+    const q = C.timeGrid(1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
     g.lineWidth = 1; g.strokeStyle = '#262626'; g.beginPath();
-    if (!lanes) for (let i = Math.ceil(V.v0 / vs - 1e-9); i * vs <= V.v1; i++) { const y = yAt(i * vs); g.moveTo(AXIS, y); g.lineTo(W, y); labels.push([i * vs, y]); }
+    if (!lanes) for (let i = Math.ceil(V.v0 / vs - 1e-9); i * vs <= V.v1; i++) { const y = yAt(i * vs); if (opt.grid) { g.moveTo(AXIS, y); g.lineTo(W, y); } labels.push([i * vs, y]); }
     g.stroke();
     if (whole && !labels.some(l => Math.abs(l[0] - 100) < 1e-6)) { // zoomed far out: 100 % keeps its number and its neighbours make room
       const y = yAt(100); for (let i = labels.length - 1; i >= 0; i--) if (labels[i][0] && Math.abs(labels[i][1] - y) < 13) labels.splice(i, 1);
       if (!labels.some(l => Math.abs(l[1] - y) < 11)) labels.push([100, y]);
     }
-    g.strokeStyle = '#262626'; g.beginPath();
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
-    if (opt.grid) {
-      ['#202020', '#2b2b2b', '#393939'].forEach((colour, weight) => { g.strokeStyle = colour; g.beginPath(); q.lines.forEach(l => { if (l[1] === weight) { const x = lineAt(l[0]); g.moveTo(x, RULER); g.lineTo(x, H); } }); if (weight < 2) g.stroke(); });
-      q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
-    } else for (let f = Math.ceil((V.t0 + off) / fd / fr - 1e-6) * fr; f * fd - off <= V.t1; f += fr) { const x = Math.round(X(f * fd - off)) + .5; g.moveTo(x, RULER); g.lineTo(x, H); ticks.push([f, x]); }
-    g.stroke();
+    // from barely lighter than the background to clearly there; wider levels go over finer ones
+    if (opt.grid) q.levels.forEach(l => { const c = Math.round(29 + 28 * l.strength); g.strokeStyle = 'rgb(' + c + ',' + c + ',' + c + ')'; g.beginPath(); l.lines.forEach(f => { const x = lineAt(f); g.moveTo(x, RULER); g.lineTo(x, H); }); g.stroke(); });
+    q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
     if (lanes) { // the strips: a lighter band each, the real lowest and highest value beside it, and a line at zero
       g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, H - RULER); g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
       lanes.forEach(c => {
@@ -504,6 +501,7 @@
     }
     if (!lanes) { const y = yAt(0); if (y > RULER && y < H) { g.fillStyle = ZERO; g.fillRect(AXIS, Math.round(y - .5), W - AXIS, 1); } } // positive above, negative below
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
+    if (drag && drag.stagger) drawLean(); else { drawFrame(true); if (opt.instant) cv.dataset.lean = ''; } // the transform box lies on the grid, behind the curves; only its anchor is on top
     const sel = selection();
     const trace = (w, y) => { // the path of a curve, from its first to its last keyframe
       const last = w.n - 1; g.beginPath(); g.moveTo(X(w.keys[0].t), y.y(w.val(0)));
@@ -562,7 +560,7 @@
         g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
       });
     });
-    drawRetime(); if (drag && drag.stagger) drawLean(); else { drawFrame(); if (opt.instant) cv.dataset.lean = ''; }
+    drawRetime(); if (!(drag && drag.stagger)) drawFrame(false);
     if (drag && drag.type === 'box') { g.fillStyle = 'rgba(74,163,255,.15)'; g.strokeStyle = BLUE; g.fillRect(drag.x, drag.y, mouse.x - drag.x, mouse.y - drag.y); g.strokeRect(drag.x + .5, drag.y + .5, mouse.x - drag.x, mouse.y - drag.y); }
     g.restore();
     // Numbers all around: time at the top and bottom, values on the left and right
@@ -748,12 +746,14 @@
     g.beginPath(); c.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = 'rgba(74,163,255,.07)'; g.fill(); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.stroke(); g.lineWidth = 1;
     g.fillStyle = BLUE; G.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }); if (opt.instant) cv.dataset.lean = JSON.stringify(c); // read by the tests
   }
-  function drawFrame() {
+  function drawFrame(under) {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
-    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
+    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
+    if (under) {
     const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
-    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); });
+    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); }); return;
+    }
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
     if (on) { g.beginPath(); g.arc(q.px, q.py, 2.6, 0, 7); g.fillStyle = '#ffd34d'; g.fill(); } // sitting exactly on a keyframe or on a point of the box
@@ -805,7 +805,8 @@
   }
   function dragStagger(d, dx) { // the side being pulled goes furthest, the other one stays
     const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.far = far; d.flipX = d.flipY = false;
-    preview = step ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), step * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN };
+    preview = step ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), step * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN }; d.catch = (o.n - 1) * S.fd;
+    const by = X(far * S.fd) - X(0); d.now = { x: [d.q.x0 + Math.min(0, by), d.q.x1 + Math.max(0, by)], y: [d.q.y0, d.q.y1].sort((a, b) => a - b) }; // the slanted box from its leftmost to its rightmost corner
     const f = n => (n < 0 ? '\u2212' : '+') + Math.abs(n) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(step), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
   }
   function dragGrip(d, p, e) {
@@ -823,7 +824,7 @@
     d.level = null; if (sy) { fy = snap(fy, ey); if (opt.snap && Math.abs(fy) < Math.min(14 / Math.abs(ey), .25)) { fy = 0; if (!opt.stacked) d.level = ay; } } // with the magnet, squeezed flat: all on one value
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
         const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start, sx); d.flipX = fx < 0; d.flipY = r.sy < 0;
-    preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; // where the side being pulled is now
+    preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; d.now = { x: [q.x0, q.x1].map(x => ax + (x - ax) * r.sx).sort((a, b) => a - b), y: [q.y0, q.y1].map(y => ay + (y - ay) * r.sy).sort((a, b) => a - b) }; // where the side being pulled is now
     const row = (name, f) => [name, plain(Math.round(f * 100)) + '\u202f%', f === -1 ? 'flipped' : ''];
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']); if (r.merged) d.tip.push(['Merges away', String(r.merged)]);
   }
@@ -987,9 +988,26 @@
     const far = ['t0', 't1'].some(k => Math.abs(to[k] - V[k]) > (V.t1 - V.t0) * 5e-4) || ['v0', 'v1'].some(k => Math.abs(to[k] - V[k]) > (V.v1 - V.v0) * 5e-4); if (!far) return;
     d.home = v; const e = plainly() ? 1 : 1 - Math.exp(-dt / .08), n = {}; Object.keys(to).forEach(k => { n[k] = V[k] + (to[k] - V[k]) * e; }); V = n; dirty = true;
   }
+  /* Staggering, and with Ctrl or Shift, the transform box also grows at sides the mouse is not at. Those that were in the picture stay in it: the view opens up for them.
+     The side at the mouse is left to follow, which only moves when the mouse goes past the edge. */
+  function spill(d, dt) {
+    if (!d.now) return false; const v = d.begin = d.begin || V, M = 28, e = plainly() ? 1 : 1 - Math.exp(-dt / .035), n = Object.assign({}, V); let any = false;
+    const one = (lo, hi, a, b, was, now, px, at, mouse, up) => { if (V[hi] - V[lo] > 6 * (v[hi] - v[lo])) return; // wide enough. up: the picture coordinate grows against the value
+      const len = b - a, per = (V[hi] - V[lo]) / len, room = x => (x - v[lo]) / (v[hi] - v[lo]) * len, r = was.map(room).sort((x, y) => x - y), held = side => Math.abs(at - now[side]) < 1 && Math.abs(at - C.clamp(mouse, a + 14, b - 14)) < 24;
+      [0, 1].forEach(side => {
+        const free = up ? (side ? r[0] : len - r[1]) : side ? len - r[1] : r[0]; if (free < 0 || held(side) || Math.abs(now[side] - px[side]) < 1) return; // out of the picture from the start, in the hand, or not moving
+        const out = side ? now[1] + Math.min(M, free) - b : a + Math.min(M, free) - now[0]; if (out < .5) return;
+        any = true; if (up ? !side : side) n[hi] += out * per * e; else n[lo] -= out * per * e;
+      });
+    };
+    one('t0', 't1', AXIS, W, d.box.t.slice(0, 2), d.now.x, [d.q.x0, d.q.x1].sort((x, y) => x - y), d.at.x, mouse.x, false);
+    if (!opt.stacked) one('v0', 'v1', RULER, H, d.box.v.slice(0, 2), d.now.y, [d.q.y0, d.q.y1].sort((x, y) => x - y), d.at.y, mouse.y, true);
+    if (any) { d.home = d.home || V; V = n; redrag(d); dirty = true; fieldsUI(); } return any;
+  }
   function follow(dt) {
     const d = drag, flag = d && d.type === 'work' && d.go; if (d && (d.type === 'nudge' || d.type === 'field' && d.go)) return followField(d, dt); if (!flag && (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods)) return;
-    const slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12; let kx, ky;
+    if (d.type === 'grip') { spill(d, dt); if (!preview) return; }
+    const slack = (d.stagger ? d.catch : S.fd) / (V.t1 - V.t0) * (W - AXIS) / 2 + 12; let kx, ky;
     if (flag) kx = X(d.now[d.side]); else if (d.type === 'grip') { kx = d.at.x; ky = d.at.y; }
     else {
       const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && d.type === 'key' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
@@ -1256,12 +1274,15 @@
     if (f !== 'keyValue') { const u = document.createElement('span'); u.className = 'unit after'; l.append(u); i.addEventListener('input', () => unitUI()); }
     wire(i, f);
   });
-  // How far the selected keyframes are apart, in frames and in seconds: with more than two from the first to the last, each step in the hint
+  // How far the selected keyframes are apart, in the two ways After Effects writes time, 00025 and 0:00:01:00: with more than two from the first to the last, each step in the hint
+  const pad = (n, w) => String(n).padStart(w, '0');
+  function longFrames(d) { const [n, part] = shownNum(d / S.fd).split('.'); return pad(n, 5) + (part ? '.' + part : ''); }
+  function timecode(d) { const base = Math.max(1, Math.round(1 / S.fd)), f = Math.floor(d / S.fd + .01), s = Math.floor(f / base); return Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60, 2) + ':' + pad(s % 60, 2) + ':' + pad(f % base, base > 100 ? 3 : 2); }
   function lengthUI(sel) {
     const ts = [], o = $('length'); sel.forEach((ks, c) => { const keys = keysOf(c); keys.forEach(k => { if (C.isPicked(keys, k, ks)) ts.push(k.t); }); }); ts.sort((a, b) => a - b);
-    const at = ts.filter((t, i) => !i || t - ts[i - 1] > 5e-4), long = d => [shownNum(d / S.fd), 'F', shownNum(d), 's']; o.textContent = ''; o.title = '';
+    const at = ts.filter((t, i) => !i || t - ts[i - 1] > 5e-4); o.textContent = ''; o.title = '';
     if (ts.length < 2) return; const b = document.createElement('b'); b.textContent = 'Length  '; o.append(b);
-    long(at[at.length - 1] - at[0]).forEach((x, i) => { if (i % 2) { const u = document.createElement('u'); u.textContent = '\u202f' + x; o.append(u); } else o.append(i ? '  /  ' + x : x); });
+const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textContent = '\u202fF'; o.append(longFrames(all), u, '  /  ' + timecode(all));
     o.title = 'From the first to the last selected keyframe' + (at.length > 2 ? '. In between: ' + at.slice(1, 21).map((t, i) => shownNum((t - at[i]) / S.fd) + ' F').join(', ') + (at.length > 21 ? ', \u2026' : '') : '');
   }
   function wire(i, f) {
@@ -1419,7 +1440,10 @@
   };
   // The part of a layer's name that stays readable when it is too long for its place: the last word or number, or else the last letters
   function nameEnd(name) { const m = /[\s_.\-]*[^\s_.\-]{1,7}[\])]?$/.exec(name), end = m ? m[0] : ''; return end && end.length < name.length && /^[\s_.\-]/.test(end) ? end : name.slice(-5); }
+  const pen = document.createElement('canvas').getContext('2d'); let widest = 0; // of the short names, so that the layer names beside them start in one line
+  function textWidth(t) { pen.font = '11.5px "Segoe UI",sans-serif'; return pen.measureText(t).width; }
   function layersUI() {
+    widest = 0;
     const live = document.activeElement && document.activeElement.curve ? document.activeElement : null, caret = live && [live.selectionStart, live.selectionEnd]; moving = true;
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
     if (S && S.comp) {
@@ -1429,9 +1453,9 @@
         if (lock ? !held : !localStorage.every && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
         if (!open && !slim || !mine && !found) return;
-        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.title = L.name; const end = nameEnd(L.name), head = document.createElement('i'), tail = document.createElement('i'); head.textContent = L.name.slice(0, L.name.length - end.length); tail.textContent = end; o.append(head, tail); q.append(o); } f.appendChild(q); return q; };
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = slim ? C.shortName(label) : label; t.title = label; if (slim && / > /.test(label)) t.className = 'long'; else if (slim) { t.className = 'short'; widest = Math.max(widest, textWidth(t.textContent)); } q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.title = L.name; const end = nameEnd(L.name), head = document.createElement('i'), tail = document.createElement('i'); head.textContent = L.name.slice(0, L.name.length - end.length); tail.textContent = end; o.append(head, tail); q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
         const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c), unitMark(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
@@ -1448,7 +1472,7 @@
         });
       });
     }
-    box.appendChild(f); box.scrollTop = top; { const any = anyOpen(); if (any || !box.querySelector('.tw:not(:empty)')) $('fold').classList.remove('shut'); else $('fold').classList.add('shut'); }
+    box.appendChild(f); box.style.setProperty('--short', Math.ceil(C.clamp(widest, 20, 92)) + 1 + 'px'); box.scrollTop = top; { const any = anyOpen(); if (any || !box.querySelector('.tw:not(:empty)')) $('fold').classList.remove('shut'); else $('fold').classList.add('shut'); }
     if (live && live.isConnected) { live.focus({ preventScroll: true }); live.setSelectionRange(...caret); } moving = false;
     if (live && !live.isConnected) { dropNudge(); cv.focus(); }
     boxes.forEach((i, id) => { if (!i.isConnected && !curveOf(id)) boxes.delete(id); }); rowsUI();
@@ -1671,7 +1695,7 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; ['grid', 'prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
