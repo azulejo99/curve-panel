@@ -66,3 +66,4 @@ body.anchor,body.anchor *{cursor:none!important}
 #strip #fields{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr) minmax(0,1.32fr);gap:5px}#strip #fields input{font-size:12.5px}#strip #fields section{margin:0;padding:2px 8px;grid-template-columns:15px repeat(3,minmax(0,1fr));gap:0 7px;align-items:center}#strip #fields #keyBox{grid-template-columns:15px repeat(2,minmax(0,1fr))}#strip #fields #rightBox{grid-template-columns:repeat(3,minmax(0,1fr)) 15px}#strip #fields h3{grid-row:1}#strip #fields #rightBox h3{grid-column:4}#strip #fields #rightBox label{grid-row:1}#strip #fields label{gap:0;font-size:10.5px;white-space:nowrap}
 :disabled{pointer-events:none}
 #tip .up{color:#8ccf96}#tip .down{color:#ec8c8c}#tip.fade{opacity:0;transition:opacity .4s}
+#pasteRel.on{--g:255,205,70}
