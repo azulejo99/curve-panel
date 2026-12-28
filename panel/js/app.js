@@ -428,6 +428,13 @@
   /* After deleting keyframes the curve is at its new shape right away. The way it came fills with its colour: strongest at the new curve, fading out towards the old one.
      The far end catches up with the curve while all of it disappears. */
   let sweep = null; const SWEEP = 700;
+  function drawPop() { // where a deleted keyframe was, a few dots pop out a little and are gone
+    const f = (performance.now() - sweep.at) / 380; if (f >= 1) return; const out = 4 + 9 * (1 - (1 - f) * (1 - f));
+    sweep.dots.forEach((o, n) => {
+      const c = shown.find(x => x.id === o.c.id) || o.c, x = X(o.t), y = scaleOf(c).y(o.v); if (x < AXIS || x > W) return; g.fillStyle = c.color; g.globalAlpha = .75 * (1 - f);
+      for (let i = 0; i < 6; i++) { const a = (i + .5 * (n % 2)) * Math.PI / 3, r = out * (i % 2 ? .8 : 1); g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 1.5 - .7 * f, 0, 7); g.fill(); }
+    }); g.globalAlpha = 1;
+  }
   function drawSweep(trace) {
     if (!sweep) return; const p = (performance.now() - sweep.at) / SWEEP; if (p >= 1 || opt.instant) { sweep = null; return; } dirty = true;
     const BANDS = sweep.list.length > 12 ? 7 : 16, strength = (1 - p) * (1 - p), from = p * .9; // starts fading at once
@@ -524,7 +531,7 @@
       w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1; g.lineWidth = 1;
     });
     if (ghost && !drag) dirty = true; // keep drawing until it is gone
-    drawSweep(trace);
+    drawSweep(trace); if (sweep) drawPop();
     shown.forEach(c => {
       const w = C.view(c, keysOf(c)), y = scaleOf(c), last = w.n - 1; if (last < 0) return;
       g.strokeStyle = c.color; if (lanes) { const [top, low] = strip(c); g.save(); g.beginPath(); g.rect(AXIS, top, W - AXIS, low - top); g.clip(); beyond(c, w, y); g.restore(); g.globalAlpha = 1; } else beyond(c, w, y); // a loop that climbs stays out of the other strips
@@ -731,7 +738,7 @@
   // After a fast drag past one, or on moving on, it fades quickly.
   let lastFlat = null, flatAt = 0;
   function levelNow() { // the height the magnet holds the grabbed keyframe at, if it really got there
-    const d = drag; if (!d || d.type !== 'key' || !preview || d.level === null || d.level === undefined) return null; const c = d.h.curve, keys = keysOf(c), t = c.prop.keys[d.h.k].t + (d.dT || 0), i = keys.findIndex(k => Math.abs(k.t - t) < 1e-4);
+    const d = drag; if (d && d.sx !== undefined && preview && !d.stagger && typeof d.level === 'number') return d.level; if (!d || d.type !== 'key' || !preview || d.level === null || d.level === undefined) return null; const c = d.h.curve, keys = keysOf(c), t = c.prop.keys[d.h.k].t + (d.dT || 0), i = keys.findIndex(k => Math.abs(k.t - t) < 1e-4);
     return i >= 0 && Math.abs(scaleOf(c).y(C.view(c, keys).val(i)) - d.level) < .6 ? d.level : null;
   }
   let met = new Map(), metFrom = null; const FLASH = 350;
@@ -751,7 +758,7 @@
       const x = X(c.prop.keys[m.k].t); lines.set(x, Math.max(left, lines.get(x) || 0)); rings.push([x, scaleOf(c).y(C.view(c, c.prop.keys).val(m.k)), m.since, .5 * left]); if (!m.on) dirty = true;
     });
     const flat = levelNow(); if (flat !== lastFlat) { lastFlat = flat; flatAt = now; }
-    if (flat !== null) { const y = Math.round(flat) + .5; g.globalAlpha = .35; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(AXIS, y); g.lineTo(W, y); g.stroke(); g.globalAlpha = 1; levels(drag).forEach(([c, i, y2]) => { if (Math.abs(y2 - flat) < .6) rings.push([X(c.prop.keys[i].t), y2, flatAt, .5]); }); }
+    if (flat !== null) { const y = Math.round(flat) + .5; g.globalAlpha = .35; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(AXIS, y); g.lineTo(W, y); g.stroke(); g.globalAlpha = 1; if (drag.type === 'key') levels(drag).forEach(([c, i, y2]) => { if (Math.abs(y2 - flat) < .6) rings.push([X(c.prop.keys[i].t), y2, flatAt, .5]); }); }
     if (opt.instant) cv.dataset.flat = flat === null ? '' : flat;
     lines.forEach((left, x) => { x = Math.round(x) + .5; g.globalAlpha = .22 * left; g.strokeStyle = '#ffd34d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.globalAlpha = 1; });
     rings.forEach(r => ring(...r)); if (opt.instant) cv.dataset.met = JSON.stringify(rings.map(r => r.slice(0, 2))); // read by the tests
@@ -784,7 +791,7 @@
     if (e.shiftKey && sx && sy) fx = fy = 1 + (dx * ex + dy * ey) / (ex * ex + ey * ey);
     const snap = (f, len) => near(f, -1, Math.min(14 / Math.abs(len), .35)) ? -1 : f; // catches at the exact mirror image
     if (sx) { fx = snap(fx, ex); if (Math.abs(fx) < Math.min(12 / Math.abs(ex), .25)) fx = 0; } // and where the two sides meet: everything on one frame
-    if (sy) fy = snap(fy, ey);
+    d.level = null; if (sy) { fy = snap(fy, ey); if (opt.snap && Math.abs(fy) < Math.min(14 / Math.abs(ey), .25)) { fy = 0; if (!opt.stacked) d.level = ay; } } // with the magnet, squeezed flat: all on one value
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
         const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start, sx); d.flipX = fx < 0; d.flipY = r.sy < 0;
     preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; // where the side being pulled is now
@@ -1068,7 +1075,7 @@
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
-    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
+    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); const dots = []; selection().forEach((ks, c) => ks.forEach(k => dots.push({ c, t: c.prop.keys[k].t, v: C.view(c, c.prop.keys).val(k) }))); sweep = { at: performance.now(), dots: dots.slice(0, 150), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });

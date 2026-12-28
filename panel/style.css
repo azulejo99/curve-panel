@@ -15,10 +15,10 @@ main{flex:1;display:flex;min-height:0}aside{background:#222;display:flex;flex-di
 #mid{flex:1;display:flex;flex-direction:column;min-width:0}#strip:empty{display:none}#strip{flex:none;background:#1c1c1c;padding:3px 5px;border-bottom:1px solid #111}#graph{flex:1;position:relative;min-width:0;min-height:0;overflow:hidden}#cv{position:absolute;inset:0;width:100%;height:100%;outline:none}
 #empty{position:absolute;left:0;right:0;top:45%;text-align:center;color:#8a8a8a;pointer-events:none}
 .ly,.pr{display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:default}
-.ly{height:22px;padding:0 8px 0 4px;margin-top:2px;font-size:11.5px;background:#2f2f2f;color:#ddd;font-weight:600;border-left:5px solid #666}.pr{height:20px;padding:0 8px 0 34px;font-size:11.5px;background:#191919;color:#bbb}
+.ly{height:22px;padding:0 8px 0 4px;margin-top:2px;font-size:11.5px;background:#232323;color:#ddd;font-weight:600;border-left:5px solid #666}.pr{height:20px;padding:0 8px 0 34px;font-size:11.5px;background:#191919;color:#bbb}
 .ly span,.pr span{overflow:hidden;text-overflow:ellipsis}.ly .n{color:#9a9a9a;font-weight:400;min-width:16px;text-align:right;flex:none}.ly.on .n{color:#c3d3e4}
-.ly:hover{background:#3a3a3a}.pr:hover{background:#242424}.ly.on{background:#35567a;color:#fff}.pr.on{background:#2a3b4e;color:#fff}.pr.off{color:#777}.pr.dim{color:#6a6a6a;font-style:italic}
-.sw{width:11px;height:11px;border-radius:50%;flex:none;border:2px solid currentColor;background:currentColor;margin-right:2px}.pr.off .sw,.pr.dim .sw{background:none}
+.ly:hover{background:#2e2e2e}.pr:hover{background:#242424}.ly.on{background:#35567a;color:#fff}.pr.on{background:#2a3b4e;color:#fff}.pr.off{color:#777}.pr.dim{color:#6a6a6a;font-style:italic}
+.sw{width:11px;height:11px;border-radius:50%;flex:none;border:2px solid currentColor;background:currentColor;margin-right:2px}.pr.off .sw,.pr.dim .sw{background:none;border-width:1px}
 #fields section{--c:#cfcfcf;display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;padding:7px 8px 9px;margin-bottom:8px;background:#2a2a2a;border-left:3px solid var(--c);border-radius:3px}
 #fields #leftBox{--c:#f4ab63;background:#302a23}#fields #rightBox{--c:#58d3bd;background:#222e2c}
 #fields h3{grid-column:1/-1;margin:0;font-size:12px;font-weight:600;color:var(--c)}
