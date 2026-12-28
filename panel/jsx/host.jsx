@@ -191,7 +191,7 @@ $.global.CurvePanel = (function () {
         if (v === PropertyValueType.TEXT_DOCUMENT) { return "text"; }
         if (UNITS.hasOwnProperty(p.matchName)) { return UNITS[p.matchName]; }
         try { u = String(p.unitsText || "").toLowerCase(); } catch (e) {}
-        return /deg|grad|\u00b0/.test(u) ? "deg" : /percent|por ?cent|pourcent|prozent|%/.test(u) ? "pct" : /pixel|p\u00edxe/.test(u) ? "px" : /^db|decib/.test(u) ? "db" : /^sec|^seg/.test(u) ? "s" : "";
+        return /deg|grad|\u00b0/.test(u) ? "deg" : /percent|por ?cent|pourcent|prozent|%/.test(u) ? "pct" : /pixel|p\u00edxe/.test(u) ? "px" : /^db|decib/.test(u) ? "db" : /^sec|^seg/.test(u) ? "s" : v === PropertyValueType.TwoD_SPATIAL || v === PropertyValueType.ThreeD_SPATIAL ? "px" : "";
     }
     function readProp(p, path, layer) {
         var kind = kindOf(p), keys = [], k, o, lo = null, hi = null, lead = false, dims = 1, label = p.name;

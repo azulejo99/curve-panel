@@ -1267,12 +1267,12 @@
   const shownNum = x => num(Math.abs(x) < 5e-3 ? 0 : x, 2).replace('-', '\u2212');
   const RANK = f => /Value/.test(f) ? 0 : /Time/.test(f) ? 1 : 2; // value, time, influence
   C.FIELDS.slice().sort((a, b) => RANK(a) - RANK(b)).forEach(f => {
-    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence %'; l.className = /Influence/.test(f) ? 'pair' : /(left|right)Value/.test(f) ? 'alone' : ''; // below each other: value on a line of its own, time and influence, the sideways part, together
+    const l = document.createElement('label'), i = document.createElement('input'); l.textContent = /Time/.test(f) ? 'Time' : /Value/.test(f) ? 'Value' : 'Influence'; l.className = /Influence/.test(f) ? 'pair' : /(left|right)Value/.test(f) ? 'alone' : ''; // below each other: value on a line of its own, time and influence, the sideways part, together
     l.addEventListener('click', e => { if (e.target !== i) e.preventDefault(); }); // a drag that ends on the word above must not count as a click in the box
     i.id = 'f_' + f; i.placeholder = '\u2013'; i.setAttribute('aria-label', NAMES[f]); l.appendChild(i); $(f.replace(/Time|Value|Influence/, '') + 'Box').appendChild(l);
     l.addEventListener('mouseenter', () => { overField = f; dirty = true; }); l.addEventListener('mouseleave', () => { overField = ''; dirty = true; });
     if (f === 'keyValue') { const u = document.createElement('span'); u.id = 'unit'; u.className = 'unit'; l.append(u); i.addEventListener('input', () => unitUI()); }
-    if (/Time/.test(f)) { const u = document.createElement('span'); u.className = 'unit frame'; l.append(u); i.addEventListener('input', () => unitUI()); }
+    if (f !== 'keyValue') { const u = document.createElement('span'); u.className = 'unit after'; l.append(u); i.addEventListener('input', () => unitUI()); }
     wire(i, f);
   });
   function wire(i, f) {
@@ -1348,8 +1348,12 @@
   // Right after the value: what it stands for. Keyframes without a number show what they are instead.
   const SIGNS = { path: ['Path', 'M3 12.5C3 6 7 3.5 13 3.5M1.5 11h3v3h-3zM11.5 2h3v3h-3z'], colour: ['Colour', 'M8 2C5 6 3.8 7.8 3.8 10a4.2 4.2 0 0 0 8.4 0C12.2 7.8 11 6 8 2z'], text: ['Text', 'M3 5V3h10v2M8 3v10.5M6 13.5h4'] };
   function unitUI(sel = selection()) {
-    document.querySelectorAll('#fields .frame').forEach(b => { const v = b.parentElement.querySelector('input').value; b.textContent = ''; if (v && v !== 'mixed') { const i = document.createElement('i'); i.textContent = v; b.append(i, 'F'); } }); // time is in frames
     const el = $('f_keyValue'), box = $('unit'), all = [...new Set([...sel.keys()].map(c => c.prop.unit || ''))], u = all.length === 1 ? all[0] : '', sign = SIGNS[u];
+    // Behind every other number: frames for times, percent for influences, and for the values of the handles what the parameter has
+    document.querySelectorAll('#fields .after').forEach(b => {
+      const f = b.parentElement.querySelector('input'), v = f.value, what = /Time/.test(f.id) ? 'F' : /Influence/.test(f.id) ? '%' : UNIT[u]; b.textContent = ''; b.dataset.unit = /^[\u00b0%]$/.test(what) ? 'deg' : '';
+      if (what && v && v !== 'mixed') { const i = document.createElement('i'); i.textContent = v; b.append(i, what); }
+    });
     box.dataset.unit = u; box.title = sign ? sign[0] : ''; el.placeholder = sign ? '' : '\u2013'; box.textContent = '';
     if (sign) box.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="' + sign[1] + '"/></svg>';
     else if (UNIT[u] && el.value && el.value !== 'mixed') { const i = document.createElement('i'); i.textContent = el.value; box.append(i, UNIT[u]); }
@@ -1424,6 +1428,8 @@
     cv.focus(); if (!S || !S.comp || opt.flat) return; const at = C.hasTerms(filter) ? shut : closed;
     if (anyOpen()) S.layers.forEach(L => at.add(L.id)); else at.clear(); layersUI();
   };
+  // The part of a layer's name that stays readable when it is too long for its place: the last word or number, or else the last letters
+  function nameEnd(name) { const m = /[\s_.\-]*[^\s_.\-]{1,7}[\])]?$/.exec(name), end = m ? m[0] : ''; return end && end.length < name.length && /^[\s_.\-]/.test(end) ? end : name.slice(-5); }
   function layersUI() {
     const live = document.activeElement && document.activeElement.curve ? document.activeElement : null, caret = live && [live.selectionStart, live.selectionEnd]; moving = true;
     const box = $('layers'), top = box.scrollTop, f = document.createDocumentFragment(); box.textContent = '';
@@ -1436,7 +1442,7 @@
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
         if (!open && !slim || !mine && !found) return;
-        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.textContent = o.title = L.name; q.append(o); } f.appendChild(q); return q; };
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.title = L.name; const end = nameEnd(L.name), head = document.createElement('i'), tail = document.createElement('i'); head.textContent = L.name.slice(0, L.name.length - end.length); tail.textContent = end; o.append(head, tail); q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
         const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c), unitMark(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer

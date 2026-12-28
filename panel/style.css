@@ -71,3 +71,4 @@ body.anchor,body.anchor *{cursor:none!important}
 #fields label{position:relative}.unit{position:absolute;left:2px;bottom:0;height:20px;line-height:20px;font-size:13px;color:#666;pointer-events:none;white-space:pre}#strip .unit{font-size:12.5px}#fields .unit i{font-style:normal;visibility:hidden}#fields .unit:not([data-unit=deg]) i{margin-right:3px}#unit svg{width:14px;height:14px;margin-top:3px;fill:none;stroke:#858585;stroke-width:1.5}
 .pr u{flex:none;width:14px;margin-left:-6px;text-decoration:none;font-size:11px;color:#5c5c5c}
 #tip u{text-decoration:none;font-weight:400;color:#6b6b6b}
+.pr.slim .from{display:flex;min-width:64px}.pr .from i{font-style:normal;white-space:pre;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}.pr .from i+i{flex:none;text-overflow:clip;max-width:100%}
