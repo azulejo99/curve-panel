@@ -431,7 +431,7 @@
   /* After deleting keyframes, and after undo and redo, the curve races to its new shape. On its way it leaves five copies behind: each one lights up at the moment the curve passes it, the later the stronger
      (up to half as strong as the curve), and then fades out by itself. */
   const plainly = () => opt.instant || opt.motion === false; // no animations: switched off in the settings, or in the tests
-  let sweep = null; const RACE = 150, FADING = 450, COPIES = 5;
+  let sweep = null; const RACE = 100, FADING = 300, COPIES = 5;
   const sweepAge = () => { if (sweep && (plainly() || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
   function between(c, old, q) { // the path of a curve on its way: q 0 is the old shape, 1 the new one
     const y = scaleOf(c), keys = keysOf(c); let far = 0; g.beginPath();
