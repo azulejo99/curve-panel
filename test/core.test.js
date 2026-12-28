@@ -287,10 +287,12 @@ test('time grid: levels fade with the zoom', () => {
   const f = (fps, a, b, px, i) => C.timeGrid(fps, a, b, px).levels[i].lines, near = (a, b) => A.ok(Math.abs(a - b) < .03, a + ' ' + b);
   A.deepEqual(f(24, 0, 5, 50, 0), [0, 1, 2, 3, 4, 5]); A.deepEqual(f(24, 0, 24, 50, 1), [0, 4, 8, 12, 16, 20, 24]); A.deepEqual(f(60, 0, 30, 50, 1), [0, 10, 20, 30]); A.deepEqual(f(24, -30, 50, 50, 2), [-24, 0, 24, 48]);
   A.deepEqual(f(25, 0, 50, 50, 1), [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]); A.deepEqual(f(30, 0, 12, 50, 1), [0, 5, 10]); A.deepEqual(f(24000 / 1001, 0, 12, 50, 1), [0, 4, 8, 12]); A.deepEqual(f(4, 0, 4, 50, 1), [0, 2, 4]); A.deepEqual(f(23, 0, 46, 50, 1), [0, 23, 46]);
-  const s = px => C.timeGrid(24, 0, 1000, px).levels.map(l => l.strength); near(s(12)[0], .18); near(s(12)[1], .54); near(s(12)[2], 1);
+  const s = px => C.timeGrid(24, 0, 1000, px).levels.map(l => l.strength); near(s(12)[0], .46); near(s(12)[1], 1); near(s(24)[0], .23);
   // zooming out: never a jump, never too many lines
   let n = 0; for (let px = 100, last = null; px > .0005; px *= .97) { const q = C.timeGrid(24, 0, 1000 / px, px), k = q.levels; k.forEach(l => { n = Math.max(n, l.lines.length); }); A.ok(k.length && k[k.length - 1].strength > .3, px); A.ok(q.numbers.length <= 30 && q.numbers.length >= 1, px + ' ' + q.numbers.length); if (last) k.slice().reverse().forEach((l, i) => { const o = last.slice().reverse()[i]; if (o && l.strength < 1) A.ok(Math.abs(o.strength - l.strength) < .02, px); }); last = k; if (last.length < k.length) last = null; }
-  A.ok(n < 170, n); A.deepEqual(C.timeGrid(24, 0, 24, 12).numbers, [0, 4, 8, 12, 16, 20, 24]);
+  A.ok(n < 170, n); A.deepEqual(C.timeGrid(24, 0, 24, 12).numbers.map(x => x[0]), [0, 4, 8, 12, 16, 20, 24]);
+  // numbers fade in and out as well
+  for (const fps of [24, 25, 30, 60]) for (let px = 60, last = null; px > .002; px *= .997) { const now = new Map(C.timeGrid(fps, 0, 1000 / px, px).numbers); if (last) for (const f of new Set([...now.keys(), ...last.keys()])) if (f < 900 / px) A.ok(Math.abs((now.get(f) || 0) - (last.get(f) || 0)) < .15, fps + ' frame ' + f + ' at ' + px); last = now; }
 });
 test('value grid: lines and numbers fade with the zoom', () => {
   const q = C.valueGrid(0, 100, 4); A.deepEqual(q.numbers.map(x => x[0]).filter((_, i) => i < 3), [0, 10, 20]); A.ok(q.levels.some(l => l.lines.length === 11)); A.ok(q.levels.every((l, i, a) => !i || l.strength >= a[i - 1].strength));
@@ -298,9 +300,6 @@ test('value grid: lines and numbers fade with the zoom', () => {
   const at = px => { const g = C.valueGrid(-60, 60, px), lines = new Map(), nums = new Map(g.numbers.map(([v, a]) => [v, a])); g.levels.forEach(l => l.lines.forEach(v => lines.set(v, l.strength))); return [lines, nums]; };
   for (let px = 400, last = null; px > .8; px *= .995) { const now = at(px); if (last) [.03, .15].forEach((most, i) => { for (const v of new Set([...now[i].keys(), ...last[i].keys()])) A.ok(Math.abs((now[i].get(v) || 0) - (last[i].get(v) || 0)) < most, (i ? 'number ' : 'line ') + v + ' at ' + px); }); last = now; }
   for (const px of [1e-7, 1e6]) { const g = C.valueGrid(-200 / px, 200 / px, px); A.ok(g.numbers.length >= 3 && g.numbers.length < 15 && g.levels.every(l => l.lines.length < 60), px); }
-});
-test('short names for the parameters', () => {
-  for (const [a, b] of [['X Position', 'X Pos'], ['Position (distance)', 'Pos (dist)'], ['Z Rotation', 'Z Rot'], ['Rotation', 'Rot'], ['Scale', 'Scale'], ['X Scale', 'X Scale'], ['Opacity', 'Opac'], ['X Anchor Point', 'X Anchor'], ['Gaussian Blur > Blurriness', 'Gaussian Blur > Blurriness'], ['Mask 2 > Mask Opacity', 'Mask 2 > Mask Opacity'], ['Slider Control > Slider', 'Slider Control > Slider']]) A.equal(C.shortName(a), b);
 });
 test('filter finds parameters by word, in any order, with commas for more', () => {
   const m = (f, ...n) => n.filter(x => C.nameMatches(x, f)), all = ['X Position', 'Y Position', 'Scale', 'Rotation', 'X Rotation', 'Opacity', 'Mask 1 > Mask Path', 'Gaussian Blur > Exposure'];

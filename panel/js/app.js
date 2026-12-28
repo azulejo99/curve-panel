@@ -412,7 +412,8 @@
     // [name, what] or [name, where it is now, how much it changed]: the change is green or red
     el.textContent = ''; rows.forEach(r => { const q = document.createElement('div'), turn = x => /[1-9]/.test(x) ? x[0] === '+' ? 'up' : x[0] === '\u2212' ? 'down' : '' : ''; r.forEach((x, i) => { const n = document.createElement(i === 1 ? 'b' : 'i'); n.textContent = x; const m = i && /^(.*\d)(\u202f?(?:\u00b0|%|px|dB|s|F))$/.exec(x); if (m) { const u = document.createElement('u'); u.textContent = m[2]; n.textContent = m[1]; n.append(u); } if (i === (r.length === 3 && r.moved ? 2 : 1) && turn(x)) n.className = turn(x); q.append(n); }); el.append(q); });
     // It waits in the top right corner, and in the bottom right one when the drag comes close to it
-    const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), near = y => mx > x - 24 && my > y - 24 && my < y + h + 24;
+    const w = el.offsetWidth, h = el.offsetHeight, x = W - w - 10, top = RULER + 10, low = H - h - 10, mx = C.clamp(mouse.x, AXIS, W), my = C.clamp(mouse.y, RULER, H), away = drag.type === 'field' || drag.type === 'nudge', near = y => !away && mx > x - 24 && my > y - 24 && my < y + h + 24;
+    if (away) drag.low = false; // the mouse is not over the graph
     if (near(drag.low ? low : top) && !near(drag.low ? top : low)) drag.low = !drag.low;
     el.style.transform = 'translate(' + x + 'px,' + (drag.low ? low : top) + 'px)';
   }
@@ -427,6 +428,14 @@
     rows.push(moved('Time', Math.round((key.t + dT + S.start) / S.fd), n, FRAME));
     if (many > 1) rows.push(['Moving', many + ' keyframes']);
     return rows;
+  }
+  function fieldTip(sel, field, by) { // a number changed in the top bar or in the list; by: how much was asked for, null when a new number was typed
+    const name = /Value/.test(field) ? 'Value' : /Time/.test(field) ? 'Time' : 'Influence', all = [], units = new Set();
+    sel.forEach((ks, c) => { const now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) || c.prop.keys }) }); units.add(name === 'Value' ? unitIn(c) : name === 'Time' ? FRAME : '\u202f%');
+      ks.forEach(k => { const a = C.readField(c, k, field, S.fd, S.start), b = field === 'keyTime' && by !== null ? a + by : C.readField(now, k, field, S.fd, S.start); if (a !== null && b !== null) all.push([b, +(b - a).toFixed(2)]); }); });
+    if (!all.length) return null; const unit = units.size === 1 ? [...units][0] : ''; if (all.length === 1) return [moved(name, all[0][0], all[0][1], unit)];
+    const d = all.map(x => x[1]), same = d.every(x => Math.abs(x - d[0]) < .011), mirrored = d.every(x => Math.abs(Math.abs(x) - Math.abs(d[0])) < .011);
+    return [same ? [name, signed(d[0]) + unit] : mirrored ? [name, '\u00B1' + Math.abs(d[0]) + unit] : by !== null ? [name, signed(by) + unit] : [name, plain(all[0][0]) + unit], ['Changing', all.length + (/^key/.test(field) ? ' keyframes' : ' handles')]];
   }
   function handleTip(d) {
     const c = d.h.curve, k = d.h.k, o = d.h.side === 'o', now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys: preview.get(c.uid) }) }), f = x => C.readField(now, k, (o ? 'right' : 'left') + x, S.fd, S.start);
@@ -483,7 +492,7 @@
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
     // wider levels go over finer ones
     q.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(f => { const x = lineAt(f); g.moveTo(x, RULER); g.lineTo(x, H); }); g.stroke(); });
-    g.globalCompositeOperation = 'source-over'; q.numbers.forEach(f => ticks.push([f, lineAt(f)]));
+    g.globalCompositeOperation = 'source-over'; q.numbers.forEach(([f, alpha]) => ticks.push([f, lineAt(f), alpha]));
     if (lanes) { // the strips: a lighter band each, the real lowest and highest value beside it, and a line at zero
       g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, H - RULER); g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
       lanes.forEach(c => {
@@ -571,7 +580,7 @@
     const tall = H - RULER, calm = (y, zone) => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
     labels.forEach(([v, y, , alpha = 1]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y, Math.min(95, tall * .24)); g.globalAlpha = (.3 + .7 * k) * alpha; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
-    ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f), e = C.clamp(Math.min(x - AXIS, W - x) / Math.min(95, (W - AXIS) * .24), 0, 1); g.globalAlpha = .3 + .7 * e * e * (3 - 2 * e); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); }); g.globalAlpha = 1;
+    ticks.forEach(([f, x, alpha]) => { if (x < AXIS) return; const s = Math.round(f), e = C.clamp(Math.min(x - AXIS, W - x) / Math.min(95, (W - AXIS) * .24), 0, 1); g.globalAlpha = (.3 + .7 * e * e * (3 - 2 * e)) * alpha; g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); }); g.globalAlpha = 1;
     g.restore();
     workNow().forEach((t, i) => { const x = Math.round(X(t)), way = i ? -1 : 1, on = drag ? drag.type === 'work' && drag.side === i : edge === i; if (x < AXIS || x > W) return; g.fillStyle = on ? '#fff' : '#b4b4b4'; [[0, 9], [H + BASE - 9, 9]].forEach(([y, h]) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 7 * way, y); g.lineTo(x + 7 * way, y + h - 4); g.lineTo(x, y + h); g.fill(); }); });
     const cx = Math.round(X(S.t)) + .5;
@@ -1049,7 +1058,7 @@
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
   function fieldDrag(d, ctrl) { // Ctrl: whole numbers only, one by one, and curves going the other way change the other way
     const x = ctrl || d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
-    preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; dirty = true; fieldsUI();
+    preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; d.tip = preview && fieldTip(d.sel, d.field, x); dirty = true; fieldsUI();
   }
   window.addEventListener('mousemove', e => {
     if (!drag || drag.type === 'nudge' || drag.type === 'list') return;
@@ -1324,13 +1333,13 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
       n.sel = target(n.el); if (!n.sel.size) { nudge = null; return; } drag = { type: 'nudge', sel: n.sel, field: n.f }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
-    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start);
+    preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start); drag.tip = preview && fieldTip(n.sel, n.f, n.typed && !n.typed.rel ? null : x);
     n.el.value = boxText(n.el, n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
   }
   async function endNudge() {
     const n = nudge; if (!n) return; clearTimeout(n.timer);
     if (!n.sel) { n.timer = setTimeout(endNudge, 25); return; }
-    if (preview) haunt(); nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
+    if (preview) { haunt(); tipUI(); stay(); } nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
     if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = n.el.curve ? rowText(n.el.curve) : boxText(n.el, n.f, selection()); n.el.select(); }
   }
   function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { const home = drag && drag.home; if (home) glideTo(() => { V = home; }); ghost = null; drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
@@ -1441,7 +1450,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   };
   // The part of a layer's name that stays readable when it is too long for its place: the last word or number, or else the last letters
   function nameEnd(name) { const m = /[\s_.\-]*[^\s_.\-]{1,7}[\])]?$/.exec(name), end = m ? m[0] : ''; return end && end.length < name.length && /^[\s_.\-]/.test(end) ? end : name.slice(-5); }
-  function clipped(el, name) { const end = nameEnd(name), head = document.createElement('i'), tail = document.createElement('i'); head.textContent = name.slice(0, name.length - end.length); tail.textContent = end; el.append(head, tail); }
+  function clipped(el, name, end = nameEnd(name)) { const head = document.createElement('i'), tail = document.createElement('i'); head.textContent = name.slice(0, name.length - end.length); tail.textContent = end; el.append(head, tail); }
   const pen = document.createElement('canvas').getContext('2d'); let widest = 0; // of the short names, so that the layer names beside them start in one line
   function textWidth(t) { pen.font = '11.5px "Segoe UI",sans-serif'; return pen.measureText(t).width; }
   function layersUI() {
@@ -1458,7 +1467,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; r.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
         if (!open && !slim || !mine && !found) return;
         const mark = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); // the layer's own colour, along its row and all of its parameters
-        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.style.borderLeftColor = mark; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.title = label; if (slim) { t.className = 'short'; clipped(t, C.shortName(label)); widest = Math.max(widest, textWidth(t.textContent)); } else t.textContent = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; const o = document.createElement('span'); o.className = 'from'; o.title = L.name; clipped(o, L.name); q.append(o); } f.appendChild(q); return q; };
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.style.borderLeftColor = mark; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.title = label; if (slim) { t.className = 'short'; clipped(t, label, / > /.test(label) ? undefined : ''); widest = Math.max(widest, textWidth(t.textContent)); } else t.textContent = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; const o = document.createElement('span'); o.className = 'from'; o.title = L.name; clipped(o, L.name); q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
         const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c), unitMark(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
