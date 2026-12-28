@@ -1441,13 +1441,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   const PIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2h5M6.5 2v4.5L4 9.5h8L9.5 6.5V2M8 9.5V14"/></svg>';
   function pinSign(key, on, some) { const b = document.createElement('b'); b.className = 'pin' + (on ? ' on' : some ? ' some' : ''); b.dataset.pin = key; b.innerHTML = PIN; b.title = on ? 'Pinned: always in the graph. Click to let go.' : 'Pin: keep this in the graph, whatever is selected in After Effects'; return b; }
-  const anyOpen = () => [...$('layers').querySelectorAll('.tw')].some(x => x.textContent === '\u25BE');
-  // Closes every arrow in the list; with all of them closed already, it opens them again. The curves in the graph stay.
   $('flat').onclick = () => { opt.flat = !opt.flat; save(); toggles(); layersUI(); learnNames(); learnValues(); cv.focus(); };
-  $('fold').onclick = () => {
-    cv.focus(); if (!S || !S.comp || opt.flat) return; const at = C.hasTerms(filter) ? shut : closed;
-    if (anyOpen()) S.layers.forEach(L => at.add(L.id)); else at.clear(); layersUI();
-  };
   // The part of a layer's name that stays readable when it is too long for its place: the last word or number, or else the last letters
   function nameEnd(name) { const m = /[\s_.\-]*[^\s_.\-]{1,7}[\])]?$/.exec(name), end = m ? m[0] : ''; return end && end.length < name.length && /^[\s_.\-]/.test(end) ? end : name.slice(-5); }
   function clipped(el, name, end = nameEnd(name)) { const head = document.createElement('i'), tail = document.createElement('i'); head.textContent = name.slice(0, name.length - end.length); tail.textContent = end; el.append(head, tail); }
@@ -1484,7 +1478,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
         });
       });
     }
-    box.appendChild(f); box.style.setProperty('--short', 'min(' + (Math.ceil(Math.max(widest, 20)) + 2) + 'px,max(56px,calc(100% - 144px)))'); box.scrollTop = top; { const any = anyOpen(); if (any || !box.querySelector('.tw:not(:empty)')) $('fold').classList.remove('shut'); else $('fold').classList.add('shut'); }
+    box.appendChild(f); box.style.setProperty('--short', 'min(' + (Math.ceil(Math.max(widest, 20)) + 2) + 'px,max(56px,calc(100% - 144px)))'); box.scrollTop = top;
     if (live && live.isConnected) { live.focus({ preventScroll: true }); live.setSelectionRange(...caret); } moving = false;
     if (live && !live.isConnected) { dropNudge(); cv.focus(); }
     boxes.forEach((i, id) => { if (!i.isConnected && !curveOf(id)) boxes.delete(id); }); rowsUI();
@@ -1709,7 +1703,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
