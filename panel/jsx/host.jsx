@@ -448,48 +448,45 @@ $.global.CurvePanel = (function () {
         // Roving must come last: roving keys cannot be first or last
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
     }
-    /* Showing a drag in the viewport while it is going on. After Effects draws the old picture whenever something is undone, so a new position goes right on top
-       of the last one: in one and the same step the keyframes are put back by hand and changed again. Those steps are undone when the drag ends, and the final
-       edit takes their place, so there is one step to undo. That also happens after every STEPS positions, to leave room for older steps in After Effects' own list.
-       What the properties looked like is compared before and after each Undo: when it is not exactly that step, it is put back and the live view ends. */
-    var STEPS = 12;
-    var lively = null;
-    function looks(c, list) {
-        var out = [], i, k, p, kind, e;
-        for (i = 0; i < list.length; i++) {
-            p = findProp(c, { layer: list[i].layer, path: list[i].path, name: list[i].name }); kind = kindOf(p); out.push("#" + p.numKeys);
-            for (k = 1; k <= p.numKeys; k++) {
-                out.push(p.keyTime(k).toFixed(4)); if (kind !== "t") { out.push(rounded(arr(p.keyValue(k)))); }
-                try { e = p.keyInTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); e = p.keyOutTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); } catch (x) {}
-            }
+    /* Showing a drag in the viewport while it is going on. After Effects draws the old picture whenever something is undone, so during a drag nothing is:
+       a new position goes right on top of the last one, in one step the keyframes are put back by hand and changed again. When the drag ends those steps are undone and
+       the final edit takes their place, so there is one step to undo. They come out of After Effects' own list of 32 steps or more, so there are STEPS of them at most;
+       after that each position replaces the last step. What the properties look like is compared around each Undo: when it is not exactly that step, it is put back
+       and the live view ends. */
+    var STEPS = 20, lively = null; // { old: per property the keyframes at the start and how it looked after each step, n: steps, rev }
+    function look(c, o) {
+        var out = [], k, p = findProp(c, { layer: o.layer, path: o.path, name: o.name }), kind = kindOf(p), e; out.push("#" + p.numKeys);
+        for (k = 1; k <= p.numKeys; k++) {
+            out.push(p.keyTime(k).toFixed(4)); if (kind !== "t") { out.push(rounded(arr(p.keyValue(k)))); }
+            try { e = p.keyInTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); e = p.keyOutTemporalEase(k)[0]; out.push(e.speed.toFixed(3) + "/" + e.influence.toFixed(3)); } catch (x) {}
         }
         return out.join(" ");
     }
+    function looks(c, old) { var i, o = []; for (i = 0; i < old.length; i++) { o.push(look(c, old[i])); } return o; }
+    function looksLike(old, now, step) { var i; for (i = 0; i < old.length; i++) { if (old[i].seen[step] !== now[i]) { return false; } } return true; }
     function rounded(v) { var i, o = []; for (i = 0; i < v.length; i++) { o.push(v[i].toFixed(4)); } return o.join(","); }
-    function takeBack(c) {
-        var l = lively, i, j, now; lively = null; if (!l) { return true; }
-        i = l.seen.length - 1; if (looks(c, l.list) !== l.seen[i]) { return false; }
-        while (i > 0) {
-            app.executeCommand(16); now = looks(c, l.list);
-            for (j = i - 1; j >= 0 && l.seen[j] !== now; j--) {}
+    function takeBack(c, to) { // to: the step to go back to, 0 is the start
+        var l = lively, j, now; if (!l) { return true; } lively = null;
+        if (!looksLike(l.old, looks(c, l.old), l.n)) { return false; }
+        while (l.n > (to || 0)) {
+            app.executeCommand(16); now = looks(c, l.old);
+            for (j = l.n - 1; j >= 0 && !looksLike(l.old, now, j); j--) {}
             if (j < 0) { app.executeCommand(2035); return false; }
-            i = j;
+            l.n = j;
         }
+        if (to) { for (j = 0; j < l.old.length; j++) { l.old[j].seen.length = l.n + 1; } lively = l; }
         return true;
     }
-    // Every keyframe of the properties in the drag, as it was at the start
-    function remember(c, ops) {
-        var out = [], i, k, p, kind, keys, s;
-        for (i = 0; i < ops.length; i++) {
-            p = findProp(c, ops[i]); kind = kindOf(p); keys = [];
-            for (k = 1; k <= p.numKeys; k++) { s = snapshot(p, k, kind); s.t = p.keyTime(k); s.touched = false; keys.push(s); }
-            out.push({ layer: ops[i].layer, path: ops[i].path, name: ops[i].name, kind: kind, keys: keys });
-        }
-        return out;
+    // A property in the drag: every keyframe as it was at the start
+    function remember(c, op, steps) {
+        var p = findProp(c, op), kind = kindOf(p), keys = [], k, s, o = { layer: op.layer, path: op.path, name: op.name, kind: kind, keys: keys, seen: [] }, now;
+        for (k = 1; k <= p.numKeys; k++) { s = snapshot(p, k, kind); s.t = p.keyTime(k); s.touched = false; keys.push(s); }
+        now = look(c, o); for (k = 0; k <= steps; k++) { o.seen.push(now); } // it joins later sometimes, and has not changed until now
+        return o;
     }
-    function touch(old, ops) {
-        var i, j, n, names = ["set", "move", "del"], x;
-        for (i = 0; i < ops.length; i++) { for (n = 0; n < names.length; n++) { for (j = 0; j < ops[i][names[n]].length; j++) { x = ops[i][names[n]][j]; old[i].keys[(x.k === undefined ? x : x.k) - 1].touched = true; } } }
+    function touch(o, op) {
+        var j, n, names = ["set", "move", "del"], x;
+        for (n = 0; n < names.length; n++) { for (j = 0; j < op[names[n]].length; j++) { x = op[names[n]][j]; o.keys[(x.k === undefined ? x : x.k) - 1].touched = true; } }
     }
     function keyAt(p, t) { var k = p.numKeys ? p.nearestKeyIndex(t) : 0; return k && Math.abs(p.keyTime(k) - t) < 0.0001 ? k : 0; }
     function putBack(c, old) {
@@ -506,29 +503,26 @@ $.global.CurvePanel = (function () {
             for (j = 0; j < redo.length; j++) { if (redo[j].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(redo[j].t), true); } catch (e) {} } }
         }
     }
-    function sameList(a, b) {
-        var i; if (a.length !== b.length) { return false; }
-        for (i = 0; i < a.length; i++) { if (a[i].layer !== b[i].layer || String(a[i].path) !== String(b[i].path)) { return false; } }
-        return true;
-    }
     function live(req) {
-        var c = getComp(), i, l, before, was;
+        var c = getComp(), i, j, l, now, joins = [], o;
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
-        if (lively && looks(c, lively.list) !== lively.seen[lively.seen.length - 1]) { lively = null; return { lost: true }; }
-        if (!req.ops.length || (lively && (lively.seen.length > STEPS || !sameList(lively.list, req.ops)))) { if (!takeBack(c)) { return { lost: true }; } }
-        if (req.ops.length) {
-            l = lively; was = revision();
-            if (!l) { before = looks(c, req.ops); l = { list: remember(c, req.ops), seen: [before] }; }
-            calib = []; angles = true; app.beginUndoGroup("Curve Panel: " + req.label);
-            try {
-                if (lively) { putBack(c, l.list); }
-                touch(l.list, req.ops);
-                for (i = 0; i < req.ops.length; i++) { applyOp(c, req.ops[i]); }
-            } finally { app.endUndoGroup(); }
-            if (was === null || revision() !== was) { l.seen.push(looks(c, l.list)); }
-            lively = l;
+        l = lively; if (!req.ops.length) { return takeBack(c) ? { on: false, n: 0, after: revision() } : { lost: true }; }
+        if (l && (l.rev === null || revision() !== l.rev) && !looksLike(l.old, looks(c, l.old), l.n)) { lively = null; return { lost: true }; }
+        if (l && l.n >= STEPS && !takeBack(c, STEPS - 1)) { return { lost: true }; }
+        if (!l) { l = { old: [], n: 0 }; }
+        for (i = 0; i < req.ops.length; i++) {
+            o = null; for (j = 0; j < l.old.length; j++) { if (l.old[j].layer === req.ops[i].layer && String(l.old[j].path) === String(req.ops[i].path)) { o = l.old[j]; } }
+            if (!o) { o = remember(c, req.ops[i], l.n); l.old.push(o); }
+            joins.push(o);
         }
-        return { on: !!req.ops.length, after: revision() };
+        calib = []; angles = true; lively = null; app.beginUndoGroup("Curve Panel: " + req.label);
+        try {
+            if (l.n) { putBack(c, l.old); }
+            for (i = 0; i < req.ops.length; i++) { touch(joins[i], req.ops[i]); applyOp(c, req.ops[i]); }
+        } finally { app.endUndoGroup(); }
+        now = looks(c, l.old); l.n++; for (i = 0; i < l.old.length; i++) { l.old[i].seen.push(now[i]); }
+        l.rev = revision(); lively = l;
+        return { on: true, n: l.n, full: l.n >= STEPS, after: l.rev };
     }
     function apply(req) {
         var c = getComp(), i, before = revision();

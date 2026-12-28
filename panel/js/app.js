@@ -210,17 +210,18 @@
   }); return ops; };
   /* Live in the viewport: during a drag After Effects gets the newest position again and again, never more than one at a time and with a pause as long as the work itself.
      Escape, or dragging back to the start, takes the last one back. The final edit replaces it, see write. */
-  const viewport = { on: false, sent: null, job: null, next: 0 };
+  const viewport = { on: false, sent: null, job: null, next: 0, full: false, last: null, since: 0 };
   function showLive() {
     const v = viewport; if (v.job || busy || reading || polling) return;
     if (!drag) { if (v.on) { busy = true; v.sent = null; v.job = send([]).finally(() => { v.job = null; busy = false; dirty = true; }); } return; }
     if (!opt.viewport || preview === v.sent || (!preview && !v.on) || performance.now() < v.next) return;
-    v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.next = n + Math.max(30, n - at); });
+    if (v.last !== preview) { v.last = preview; v.since = performance.now(); } if (v.full && performance.now() - v.since < 100) return; // a very long drag: from now on whenever the mouse rests
+    v.sent = preview; const at = performance.now(); v.job = send(preview ? opsOf(preview) : []).finally(() => { v.job = null; const n = performance.now(); v.took = n - at; v.next = n + Math.max(30, v.took); });
   }
   async function send(ops) {
     const v = viewport; if (!ops.length && !v.on) return; let r;
     try { r = await Host.call('live', { comp: S.comp, ops, label: 'Change keyframes' }); } catch (e) { r = { lost: true, why: e.message }; }
-    if (!r.lost) { v.on = r.on; S.rev = r.after; return; }
+    if (!r.lost) { v.on = r.on; v.full = !!r.full; v.steps = r.n; S.rev = r.after; return; }
     v.on = false; opt.viewport = false; $('viewport').checked = false; save(); Boot.note('LIVE VIEW stopped' + (r.why ? ': ' + r.why : ''));
     drag = null; nudge = null; preview = null; ghost = null; frozen = null; document.body.classList.remove('scrub'); Boot.say('Live in the viewport did not work here and is now off. You can switch it on again in the settings.', true); wanted = null; await read(ids()); refresh();
   }
@@ -229,7 +230,7 @@
     if (!ops.length) { ghost = null; preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { if (viewport.job) await viewport.job; const live = viewport.on; viewport.on = false; viewport.sent = null; const r = await Host.call('apply', { comp: S.comp, ops, label, live }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
+    try { if (viewport.job) await viewport.job; const live = viewport.on, steps = viewport.steps, began = performance.now(); viewport.on = viewport.full = false; viewport.sent = null; const r = await Host.call('apply', { comp: S.comp, ops, label, live }); if (live) Boot.note('LIVE VIEW ' + steps + ' positions, ' + Math.round(viewport.took || 0) + ' ms each, end ' + Math.round(performance.now() - began) + ' ms'); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
     try { await read(ids()); } finally { settling = false; } { const away = [...new Set(ops.map(o => o.layer))].filter(id => !ids().includes(id)); if (away.length) await learnValues(away); } preview = null; if (!failed && S.comp) mark();
@@ -999,9 +1000,9 @@
     d.home = v; const e = plainly() ? 1 : 1 - Math.exp(-dt / .08), n = {}; Object.keys(to).forEach(k => { n[k] = V[k] + (to[k] - V[k]) * e; }); V = n; dirty = true;
   }
   function follow(dt) {
-    const d = drag; if (d && (d.type === 'nudge' || d.type === 'field' && d.go)) return followField(d, dt); if (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods) return;
+    const d = drag, flag = d && d.type === 'work' && d.go; if (d && (d.type === 'nudge' || d.type === 'field' && d.go)) return followField(d, dt); if (!flag && (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods)) return;
     const slack = S.fd / (V.t1 - V.t0) * (W - AXIS) / 2 + 12; let kx, ky;
-    if (d.type === 'grip') { kx = d.at.x; ky = d.at.y; }
+    if (flag) kx = X(d.now[d.side]); else if (d.type === 'grip') { kx = d.at.x; ky = d.at.y; }
     else {
       const c = d.h.curve, key = c.prop.keys[d.h.k], to = c.kind === 'n' && !d.mods.altKey && d.type === 'key' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - d.dT) < 1e-4 && (!k.dup || k.mark));
       kx = X(key.t + (d.dT || 0)); ky = d.sc.y(to ? to.v[c.dims[0]] : C.view(c, c.prop.keys).val(d.h.k));
@@ -1014,14 +1015,14 @@
       return Math.sign(over) * u * (.3 + .7 * u) * 1.1; // screens per second
     };
     const ease = 1 - Math.exp(-dt / .13), v = d.vel = d.vel || { x: 0, y: 0 };
-    v.x += (push(mouse.x, d.px, kx, AXIS, W, slack) - v.x) * ease; v.y += (push(mouse.y, d.py, ky, RULER, H, 14) - v.y) * ease;
+    v.x += (push(mouse.x, flag ? d.x : d.px, kx, AXIS, W, slack) - v.x) * ease; v.y += flag ? 0 : (push(mouse.y, d.py, ky, RULER, H, 14) - v.y) * ease;
     if (Math.abs(v.x) < .002) v.x = 0; if (Math.abs(v.y) < .002) v.y = 0; if (!v.x && !v.y) return;
     const home = d.home = d.home || V, side = (a, b, a0, b0, speed) => { // speed > 0 moves towards b
       const span = b - a, full = b0 - a0, step = speed * dt * span, lag = step * (1 - .5 * C.clamp((1.8 * full - span) / (.4 * full), 0, 1));
       return speed > 0 ? [a + lag, b + step] : [a + step, b + lag];
     };
     const t = side(V.t0, V.t1, home.t0, home.t1, v.x), l = side(V.v0, V.v1, home.v0, home.v1, -v.y);
-    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; redrag(d); dirty = true; fieldsUI();
+    V = { t0: t[0], t1: t[1], v0: l[0], v1: l[1] }; if (flag) { dragWork(d, mouse.x); tipUI(); } else redrag(d); dirty = true; fieldsUI();
   }
   // After an edit the view travels quickly to where it belongs instead of jumping. In Relative the curves change scale as well, along the same way.
   const ranges = () => opt.relative ? new Map(shown.map(c => [c.id, range(c)])) : null;
@@ -1071,7 +1072,7 @@
   window.addEventListener('mouseup', async () => {
     const d = drag; if (!d || d.type === 'nudge' || d.type === 'list') return; if (preview) haunt(); if (preview || (d.type === 'work' && d.go)) { tipUI(); stay(); } drag = null; followed = !!d.home && !!preview;
     if (d.inside && !d.go) d.type = 'box'; // just a click
-    if (d.home && !preview) reframe();
+    if (d.home && !preview && !(d.type === 'work' && drag !== d && d.go && String(d.now) !== String(S.work))) reframe(); // a moved in or out point stays in sight
     if (d.type === 'retime') return endRetime(d);
     if (d.type === 'work') { refresh(); if (d.go && String(d.now) !== String(S.work)) setWork(d.now); return; }
     if (d.type === 'grip' && preview) { if (d.flipX) pivot.x = 1 - pivot.x; if (d.flipY) pivot.y = 1 - pivot.y; return write(preview, d.stagger ? 'Stagger keyframes' : d.flipX || d.flipY ? 'Flip keyframes' : 'Scale keyframes', timesAfter(preview)); }
@@ -1329,6 +1330,7 @@
   function unitMark(c) { const u = document.createElement('u'); u.textContent = UNIT[c.prop.unit] || ''; return u; }
   function rowsUI() {
     if (!S || !S.comp) return;
+    $('layers').querySelectorAll('.pr[data-curve]').forEach(q => { const c = curveOf(q.dataset.curve); q.classList.toggle('ring', !focus.has(q.dataset.curve) && !(c && selIdx(c).length)); });
     boxes.forEach((i, id) => {
       if (!i.isConnected) return; const c = curveOf(id); if (!c) return;
       i.classList.toggle('set', selIdx(c).length > 0 || keyNow(c) >= 0); if (document.activeElement === i) return;
