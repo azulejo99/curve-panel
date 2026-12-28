@@ -109,7 +109,7 @@
   let called = {}, learning = false;
   const namesOf = props => props.flatMap(p => { const cs = p.kind === 'n' && !p.keys ? [] : C.buildCurves(0, Object.assign({ path: [0], keys: [] }, p)); return cs.length ? cs.map(c => ({ name: c.name, look: c })) : [{ name: p.label, fixed: p.kind === 'x', look: { kind: p.kind, dims: [0], prop: { chain: p.chain, dims: 1 } } }]; }); // fixed: not editable here
   async function learnNames() {
-    const lacking = () => S && S.comp ? S.layers.filter(L => !called[L.id] && (C.hasTerms(filter) || seen.has(L.id))) : [];
+    const lacking = () => S && S.comp ? S.layers.filter(L => !called[L.id] && (C.hasTerms(filter) || seen.has(L.id) || (opt.flat && hasKeys[L.id] !== false))) : [];
     if (learning || !lacking().length) return; learning = true;
     try {
       for (;;) {
@@ -129,7 +129,7 @@
   async function learnValues(now, again) { // now: layers just changed from here, read at once; again: a routine check of the ones read longest ago
     if (!S || !S.comp || (fetching && !now)) return;
     const mine = new Set(S.data.map(L => L.id)), finding = C.hasTerms(filter), shutNow = finding ? shut : closed;
-    const need = now || S.layers.map(L => L.id).filter(id => !mine.has(id) && (finding || seen.has(id)) && called[id] && !shutNow.has(id) && (again || !kept.has(id) || kept.get(id).rev !== S.rev)).sort((a, b) => again ? (kept.has(a) ? kept.get(a).at : 0) - (kept.has(b) ? kept.get(b).at : 0) : 0).slice(0, again ? 3 : 5);
+    const need = now || S.layers.map(L => L.id).filter(id => !mine.has(id) && (finding || opt.flat || seen.has(id)) && called[id] && (opt.flat || !shutNow.has(id)) && (again || !kept.has(id) || kept.get(id).rev !== S.rev)).sort((a, b) => again ? (kept.has(a) ? kept.get(a).at : 0) - (kept.has(b) ? kept.get(b).at : 0) : 0).slice(0, again ? 3 : 5);
     if (!need.length) return; fetching = true;
     try {
       const rev = S.rev, r = await Host.call('read', { ids: need }); if (!S || r.comp !== S.comp || (!now && (drag || busy || settling))) return;
@@ -562,7 +562,7 @@
     const tall = H - RULER, calm = (y, zone) => { const k = C.clamp(Math.min(y - RULER, H - y) / zone, 0, 1); return lanes ? 1 : k * k * (3 - 2 * k); };
     labels.forEach(([v, y]) => { if (y <= RULER + 6 || y > H) return; const s = num(v, lanes ? 2 : 4) + (whole ? '%' : ''), k = calm(y, Math.min(95, tall * .24)); g.globalAlpha = .3 + .7 * k; g.fillStyle = SIGN(v); g.textAlign = 'right'; g.fillText(s, AXIS - 6, y); g.textAlign = 'left'; g.fillText(s, W + 6, y); }); g.globalAlpha = 1; g.font = '11px "Segoe UI",sans-serif';
     g.save(); g.beginPath(); g.rect(AXIS, 0, W - AXIS, high); g.clip(); g.fillStyle = '#999'; g.textAlign = 'left';
-    ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); });
+    ticks.forEach(([f, x]) => { if (x < AXIS) return; const s = Math.round(f), e = C.clamp(Math.min(x - AXIS, W - x) / Math.min(95, (W - AXIS) * .24), 0, 1); g.globalAlpha = .3 + .7 * e * e * (3 - 2 * e); g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); }); g.globalAlpha = 1;
     g.restore();
     workNow().forEach((t, i) => { const x = Math.round(X(t)), way = i ? -1 : 1, on = drag ? drag.type === 'work' && drag.side === i : edge === i; if (x < AXIS || x > W) return; g.fillStyle = on ? '#fff' : '#b4b4b4'; [[0, 9], [H + BASE - 9, 9]].forEach(([y, h]) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 7 * way, y); g.lineTo(x + 7 * way, y + h - 4); g.lineTo(x, y + h); g.fill(); }); });
     const cx = Math.round(X(S.t)) + .5;
@@ -1308,8 +1308,9 @@
   function pinSign(key, on, some) { const b = document.createElement('b'); b.className = 'pin' + (on ? ' on' : some ? ' some' : ''); b.dataset.pin = key; b.innerHTML = PIN; b.title = on ? 'Pinned: always in the graph. Click to let go.' : 'Pin: keep this in the graph, whatever is selected in After Effects'; return b; }
   const anyOpen = () => [...$('layers').querySelectorAll('.tw')].some(x => x.textContent === '\u25BE');
   // Closes every arrow in the list; with all of them closed already, it opens them again. The curves in the graph stay.
+  $('flat').onclick = () => { opt.flat = !opt.flat; save(); toggles(); layersUI(); learnNames(); learnValues(); cv.focus(); };
   $('fold').onclick = () => {
-    cv.focus(); if (!S || !S.comp) return; const at = C.hasTerms(filter) ? shut : closed;
+    cv.focus(); if (!S || !S.comp || opt.flat) return; const at = C.hasTerms(filter) ? shut : closed;
     if (anyOpen()) S.layers.forEach(L => at.add(L.id)); else at.clear(); layersUI();
   };
   function layersUI() {
@@ -1322,11 +1323,11 @@
         if (lock ? !held : !localStorage.every && !on.has(L.id) && !held && hasKeys[L.id] === false) return;
         if (C.hasTerms(filter) && called[L.id] && !called[L.id].some(n => C.nameMatches(n.name, filter))) return; // nothing in this layer has that name
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
-        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.live && !!livePick; if (!slim) f.appendChild(r); // Live with single parameters selected: no rows for the layers, just their names next to the parameters
-        if (!open && !slim) return;
-        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); f.appendChild(q); return q; };
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
+        if (!open && !slim || !mine && !found) return;
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.textContent = o.title = L.name; q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
-        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; if (slim) { q.classList.add('slim'); const t = document.createElement('span'); t.className = 'from'; t.textContent = t.title = L.name; q.append(t); } loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
+        const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
           const times = {}; let place = 0; return found.forEach(n => {
             const nth = times[n.name] = (times[n.name] || 0) + 1, i = n.fixed ? 0 : place++; if (!C.nameMatches(n.name, filter)) return; if (n.fixed) return fixed(n.name);
@@ -1561,7 +1562,7 @@
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); $('fold').disabled = !!opt.flat; Object.keys(GRIDS).forEach(id => $(id).classList.toggle('on', opt.grid === GRIDS[id])); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
   ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') frameAll(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
