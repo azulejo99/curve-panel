@@ -390,6 +390,19 @@ $.global.CurvePanel = (function () {
             if (same) { try { p.setTemporalContinuousAtKey(k, true); } catch (e2) {} }
         }
     }
+    function dressKey(p, kind, s) { // everything but the value: tangents, easing, label
+        var d = s.set, k = p.nearestKeyIndex(s.t);
+        if (kind === "s") {
+            if (d && d.si) { s.si = d.si; s.so = d.so; if (d.fresh) { s.sa = false; s.sc = true; s.rov = false; } }
+            p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
+            p.setSpatialTangentsAtKey(k, s.si, s.so);
+            if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
+            if (s.sa) { p.setSpatialAutoBezierAtKey(k, true); }
+        }
+        if (d) { applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo)); }
+        else { try { applyEase(p, k, s.it, s.ot, s.ei, s.eo); } catch (e4) { if (kind !== "t") { throw e4; } } } // text only knows hold
+        if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
+    }
     function applyOp(c, op) {
         var p = findProp(c, op), kind = kindOf(p), sets = {}, moved = [], stay = [], kill = [], i, k, s, d;
         for (i = 0; i < op.set.length; i++) { sets[op.set[i].k] = op.set[i]; }
@@ -421,17 +434,7 @@ $.global.CurvePanel = (function () {
             fromSteps(p, eased);
         }
         for (i = 0; i < moved.length; i++) {
-            s = moved[i]; d = s.set; k = p.nearestKeyIndex(s.t);
-            if (kind === "s") {
-                if (d && d.si) { s.si = d.si; s.so = d.so; if (d.fresh) { s.sa = false; s.sc = true; s.rov = false; } }
-                p.setSpatialAutoBezierAtKey(k, false); p.setSpatialContinuousAtKey(k, false);
-                p.setSpatialTangentsAtKey(k, s.si, s.so);
-                if (s.sc) { p.setSpatialContinuousAtKey(k, true); }
-                if (s.sa) { p.setSpatialAutoBezierAtKey(k, true); }
-            }
-            if (d) { applyEase(p, k, codeToType(d.it), codeToType(d.ot), toEase(d.ei), toEase(d.eo)); }
-            else { try { applyEase(p, k, s.it, s.ot, s.ei, s.eo); } catch (e4) { if (kind !== "t") { throw e4; } } } // text only knows hold
-            if (s.label !== undefined) { try { p.setLabelAtKey(k, s.label); } catch (e) {} }
+            dressKey(p, kind, moved[i]);
         }
         for (i = 0; i < stay.length; i++) {
             d = stay[i].set; k = p.nearestKeyIndex(stay[i].t);
@@ -445,8 +448,11 @@ $.global.CurvePanel = (function () {
         // Roving must come last: roving keys cannot be first or last
         for (i = 0; i < moved.length; i++) { if (moved[i].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(moved[i].t), true); } catch (e3) {} } }
     }
-    /* Showing a drag in the viewport while it is going on. Every new position first takes back the one before with After Effects' own Undo, so in the end there is one step to undo.
+    /* Showing a drag in the viewport while it is going on. After Effects draws the old picture whenever something is undone, so a new position goes right on top
+       of the last one: in one and the same step the keyframes are put back by hand and changed again. Those steps are undone when the drag ends, and the final
+       edit takes their place, so there is one step to undo. That also happens after every STEPS positions, to leave room for older steps in After Effects' own list.
        What the properties looked like is compared before and after each Undo: when it is not exactly that step, it is put back and the live view ends. */
+    var STEPS = 12;
     var lively = null;
     function looks(c, list) {
         var out = [], i, k, p, kind, e;
@@ -461,17 +467,67 @@ $.global.CurvePanel = (function () {
     }
     function rounded(v) { var i, o = []; for (i = 0; i < v.length; i++) { o.push(v[i].toFixed(4)); } return o.join(","); }
     function takeBack(c) {
-        var l = lively; lively = null; if (!l) { return true; }
-        if (looks(c, l.list) !== l.now) { return false; }
-        app.executeCommand(16);
-        if (looks(c, l.list) === l.before) { return true; }
-        app.executeCommand(2035); return false;
+        var l = lively, i, j, now; lively = null; if (!l) { return true; }
+        i = l.seen.length - 1; if (looks(c, l.list) !== l.seen[i]) { return false; }
+        while (i > 0) {
+            app.executeCommand(16); now = looks(c, l.list);
+            for (j = i - 1; j >= 0 && l.seen[j] !== now; j--) {}
+            if (j < 0) { app.executeCommand(2035); return false; }
+            i = j;
+        }
+        return true;
+    }
+    // Every keyframe of the properties in the drag, as it was at the start
+    function remember(c, ops) {
+        var out = [], i, k, p, kind, keys, s;
+        for (i = 0; i < ops.length; i++) {
+            p = findProp(c, ops[i]); kind = kindOf(p); keys = [];
+            for (k = 1; k <= p.numKeys; k++) { s = snapshot(p, k, kind); s.t = p.keyTime(k); s.touched = false; keys.push(s); }
+            out.push({ layer: ops[i].layer, path: ops[i].path, name: ops[i].name, kind: kind, keys: keys });
+        }
+        return out;
+    }
+    function touch(old, ops) {
+        var i, j, n, names = ["set", "move", "del"], x;
+        for (i = 0; i < ops.length; i++) { for (n = 0; n < names.length; n++) { for (j = 0; j < ops[i][names[n]].length; j++) { x = ops[i][names[n]][j]; old[i].keys[(x.k === undefined ? x : x.k) - 1].touched = true; } } }
+    }
+    function keyAt(p, t) { var k = p.numKeys ? p.nearestKeyIndex(t) : 0; return k && Math.abs(p.keyTime(k) - t) < 0.0001 ? k : 0; }
+    function putBack(c, old) {
+        var i, j, k, p, o, redo, found;
+        for (i = 0; i < old.length; i++) {
+            o = old[i]; p = findProp(c, { layer: o.layer, path: o.path, name: o.name }); redo = [];
+            for (j = 0; j < o.keys.length; j++) { if (o.keys[j].touched || !keyAt(p, o.keys[j].t)) { redo.push(o.keys[j]); } }
+            for (j = 0; j < redo.length; j++) { p.setValueAtTime(redo[j].t, redo[j].value); }
+            for (k = p.numKeys; k >= 1; k--) {
+                found = false; for (j = 0; j < o.keys.length; j++) { if (Math.abs(o.keys[j].t - p.keyTime(k)) < 0.0001) { found = true; break; } }
+                if (!found) { p.removeKey(k); }
+            }
+            for (j = 0; j < redo.length; j++) { redo[j].set = undefined; dressKey(p, o.kind, redo[j]); }
+            for (j = 0; j < redo.length; j++) { if (redo[j].rov) { try { p.setRovingAtKey(p.nearestKeyIndex(redo[j].t), true); } catch (e) {} } }
+        }
+    }
+    function sameList(a, b) {
+        var i; if (a.length !== b.length) { return false; }
+        for (i = 0; i < a.length; i++) { if (a[i].layer !== b[i].layer || String(a[i].path) !== String(b[i].path)) { return false; } }
+        return true;
     }
     function live(req) {
-        var c = getComp(), before;
+        var c = getComp(), i, l, before, was;
         if (!c || c.id !== req.comp) { throw new Error("The open composition changed. Please try again."); }
-        if (!takeBack(c)) { return { lost: true }; }
-        if (req.ops.length) { before = looks(c, req.ops); apply(req); lively = { list: req.ops, before: before, now: looks(c, req.ops) }; }
+        if (lively && looks(c, lively.list) !== lively.seen[lively.seen.length - 1]) { lively = null; return { lost: true }; }
+        if (!req.ops.length || (lively && (lively.seen.length > STEPS || !sameList(lively.list, req.ops)))) { if (!takeBack(c)) { return { lost: true }; } }
+        if (req.ops.length) {
+            l = lively; was = revision();
+            if (!l) { before = looks(c, req.ops); l = { list: remember(c, req.ops), seen: [before] }; }
+            calib = []; angles = true; app.beginUndoGroup("Curve Panel: " + req.label);
+            try {
+                if (lively) { putBack(c, l.list); }
+                touch(l.list, req.ops);
+                for (i = 0; i < req.ops.length; i++) { applyOp(c, req.ops[i]); }
+            } finally { app.endUndoGroup(); }
+            if (was === null || revision() !== was) { l.seen.push(looks(c, l.list)); }
+            lively = l;
+        }
         return { on: !!req.ops.length, after: revision() };
     }
     function apply(req) {
