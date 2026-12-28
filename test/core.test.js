@@ -370,3 +370,20 @@ test('the transform box squeezes keyframes of different curves onto one frame, a
   for (const [at, ev, dv] of [[1, 30, 20], [2, 10, 10]]) { r = run(0, at, M); A.equal(r.merged, 3); for (const u of ['a', 'c', 'd', 'e']) { const l = r.keys.get(u); A.equal(l.length, 1, u); near(l[0].t, at); } A.equal(r.keys.get('e')[0].v[0], ev); A.equal(r.keys.get('d')[0].v[0], dv); near(r.keys.get('e')[0].ei[0][0], 20); near(r.keys.get('e')[0].eo[0][0], 20); }
   const F = 1001 / 30000, g = one('g', 17 * F), h = one('h', 40 * F, [key(1, 41 * F, 5), key(2, 60 * F, 5)]); r = C.scaleKeys(new Map([[g, [0]], [h, [0, 1]]]), 0, 1, 41 * F, () => 0, F, 0); near(r.keys.get('g')[0].t, 41 * F); A.deepEqual(r.keys.get('h').map(k => Math.round(k.t / F)), [41, 60]);
 });
+
+test('unused keyframes: only those that change nothing', () => {
+  const K = (o, t, v, i, u) => ({ o, t, v: [v], ei: i || [[0, 33]], eo: u || i || [[0, 33]], it: 'B', ot: 'B', ac: false }), L = (o, t, v) => Object.assign(K(o, t, v), { it: 'L', ot: 'L' }), H = (o, t, v) => Object.assign(K(o, t, v), { it: 'H', ot: 'H' });
+  const run = (keys, more = {}) => C.unusedKeys(C.buildCurves(1, Object.assign({ path: [1], label: 'A', kind: 'n', dims: keys[0].v.length, keys }, more)), .04);
+  A.deepEqual(run([K(0, 0, 0), K(1, 1, 50), K(2, 2, 50), K(3, 3, 50), K(4, 4, 0)]), [2]); // the middle of a level stretch
+  A.deepEqual(run([K(0, 0, 5), K(1, 1, 5), K(2, 2, 9), K(3, 3, 9)]), [0, 3]); // level before the first and after the last move
+  A.deepEqual(run([K(0, 0, 5), K(1, 1, 5), K(2, 2, 5)]), [0, 1]); // nothing moves at all: one stays
+  A.deepEqual(run([L(0, 0, 0), L(1, 1, 10), L(2, 2, 20), L(3, 3, 25)]), [1]); // on a straight line
+  A.deepEqual(run([K(0, 0, 0), K(1, 1, 10), K(2, 2, 20)]), []); // eases in the middle, so it counts
+  A.deepEqual(run([K(0, 0, 0), K(1, 1, 5, [[8, 33]]), K(2, 2, 5, [[-8, 33]]), K(3, 3, 0)]), []); // a bump between equal values
+  A.deepEqual(run([H(0, 0, 1), H(1, 1, 1), H(2, 2, 4)]), [0]);
+  A.deepEqual(run([K(0, 0, 5), K(1, 1, 5), K(2, 2, 9), K(3, 3, 9)], { loop: ['', 'cycle'] }), []); // a loop needs its ends
+  A.deepEqual(run([K(0, 0, 5)]), []);
+  const two = [[0, 0], [5, 0], [5, 0], [5, 9]].map((v, i) => ({ o: i, t: i, v, ei: [[0, 33], [0, 33]], eo: [[0, 33], [0, 33]], it: 'B', ot: 'B' })); A.deepEqual(run(two), []); // y still needs the third, x the second
+  const path = l => l.map((v, i) => ({ o: i, t: i, v, ei: [[0, 33]], eo: [[0, 33]], it: 'B', ot: 'B', si: [0, 0], so: [0, 0] })); A.deepEqual(run(path([[0, 0], [9, 0], [9, 0], [9, 0], [9, 9]]), { kind: 's' }), [2]); A.deepEqual(run(path([[0, 0], [5, 5], [9, 9]]), { kind: 's' }), []);
+  A.equal(C.withoutKeys({ keys: [K(0, 0, 0), K(1, 1, 50), K(2, 2, 50)] }, [1]).map(k => k.o).join(), '0,2');
+});

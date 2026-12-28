@@ -53,6 +53,8 @@
   }
   const spread = n => n < COLORS.length ? COLORS[n] : 'hsl(' + Math.round((n * 137.5 + 20) % 360) + ',62%,' + (n % 2 ? 62 : 74) + '%)'; // never runs out
   const layerColour = i => spread(i - 1);
+  // After Effects' own label colours, by number, as they come out of the box; scripts cannot read changed ones reliably
+  const LABELS = ['#666666', '#b53838', '#e4d84c', '#a9cbc7', '#e5bcc9', '#a9a9ca', '#e7c19e', '#b3c7b3', '#677de0', '#4aa44c', '#8e2c9a', '#e8920d', '#7f452a', '#f46dd6', '#3da2a5', '#a89677', '#3f7a3f'];
   function paramColour(c) {
     const axis = axisOf(c), chain = c.prop.chain, id = chain[chain.length - 1][0]; return axis >= 0 ? COLORS[axis] : plainColour(id);
   }
@@ -1230,7 +1232,8 @@
   let moving = false; const boxes = new Map();
   function rowText(id) {
     const c = curveOf(id); if (!c) return '';
-    const ks = selIdx(c); return ks.length ? fieldText('keyValue', new Map([[c, ks]])) : shownNum(C.loopedAt(c, keysOf(c), S.t));
+    const now = keysOf(c).length ? keysOf(c) : c.prop.keys, ks = keysOf(c).length ? selIdx(c) : []; if (!now.length) return ''; // the last one was just deleted: the value stays
+    return ks.length ? fieldText('keyValue', new Map([[c, ks]])) : shownNum(C.loopedAt(c, now, S.t));
   }
   function rowBox(c) {
     let i = boxes.get(c.id); if (!i) { i = document.createElement('input'); i.curve = c.id; i.className = 'val'; wire(i, 'keyValue'); boxes.set(c.id, i); }
@@ -1325,7 +1328,7 @@
         const r = document.createElement('div'); r.className = 'ly' + (on.has(L.id) ? ' on' : ''); r.dataset.id = L.id;
         const n = document.createElement('span'); n.className = 'n'; n.textContent = L.i; const tw = document.createElement('b'), mine = (on.has(L.id) || lock) && S.data.find(x => x.id === L.id), found = !mine && (finding || held || opt.flat || seen.has(L.id)) && called[L.id], open = (mine || found) && !(finding ? shut : closed).has(L.id); tw.className = 'tw'; tw.textContent = (mine && !mine.props.length) || (found && !found.length) ? '' : open ? '\u25BE' : '\u25B8'; tw.title = open ? 'Hide the parameters' : 'Show the parameters'; const s = document.createElement('span'); s.textContent = L.name; s.title = L.name; if (opt.colour === 'layer') r.style.borderLeftColor = layerColour(L.i); r.append(tw, n, s, pinSign('L' + L.id, pins.has('L' + L.id), held)); const slim = opt.flat || (opt.live && !!livePick); let begun = false; if (!slim) f.appendChild(r); // Without layer rows, or Live with single parameters selected: no rows for the layers, just their names next to the parameters
         if (!open && !slim || !mine && !found) return;
-        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.textContent = o.title = L.name; q.append(o); } f.appendChild(q); return q; };
+        const line = (label, cls, colour) => { const q = document.createElement('div'); q.className = 'pr' + cls; q.dataset.layer = L.id; const w = document.createElement('i'); w.className = 'sw'; w.style.color = colour; const t = document.createElement('span'); t.textContent = label; t.title = label; q.append(w, t); if (slim) { q.classList.add('slim'); if (!begun) q.classList.add('first'); begun = true; q.style.borderLeftColor = opt.colour === 'layer' ? layerColour(L.i) : LABELS[L.label] || layerColour(L.i); const o = document.createElement('span'); o.className = 'from'; o.textContent = o.title = L.name; q.append(o); } f.appendChild(q); return q; };
         const fixed = label => line(label + ' (not editable here)', ' dim', '#555');
         const own = c => { const q = line(c.name, focus.has(c.id) ? ' on' : shown.includes(c) || !focus.size ? '' : ' off', c.color); q.dataset.curve = c.id; loopMark(c, q); if (c.kind === 'n') q.append(rowBox(c)); q.append(pinSign(c.id, isPinned(c))); };
         if (found) { // layers that are not selected: parameters known by name only, a click selects their layer
@@ -1506,6 +1509,15 @@
     const joined = C.broken(sel), r = joined ? C.joinTangents(sel) : C.breakTangents(sel); if (!r) return Boot.say('This keyframe does not have a handle on both sides.');
     Boot.say(joined ? 'Joined: the two handles move together again.' : 'Broken: the two handles now move on their own. Click again to join them.'); write(r, joined ? 'Join tangents' : 'Break tangents', null);
   };
+  // Tidying up, on every curve in the graph
+  function tidy(find, label, none, done) {
+    cv.focus(); if (busy || settling || drag) return; if (!shown.length) return Boot.say('Select the layers or parameters to tidy up first.');
+    const out = new Map(), dots = []; let n = 0;
+    shown.forEach(c => { if (out.has(c.uid) || !c.prop.keys.length) return; const all = curves.filter(x => x.uid === c.uid), gone = find(all.length ? all : [c]); if (!gone.length) return; out.set(c.uid, C.withoutKeys(c.prop, gone)); n += gone.length; shown.filter(x => x.uid === c.uid).forEach(x => gone.forEach(k => dots.push({ c: x, t: x.prop.keys[k].t, v: C.view(x, x.prop.keys).val(k) }))); });
+    if (!n) return Boot.say(none); sweep = { at: performance.now(), dots: dots.slice(0, 150), list: [] }; Boot.say(done(n)); write(out, label, new Map());
+  }
+  $('unused').onclick = () => tidy(l => C.unusedKeys(l, S.fd), 'Delete unused keyframes', 'No unused keyframes in the graph.', n => n === 1 ? 'Deleted 1 unused keyframe. The curves stay the same.' : 'Deleted ' + n + ' unused keyframes. The curves stay the same.');
+  $('single').onclick = () => tidy(l => l[0].prop.keys.length === 1 ? [0] : [], 'Delete single keyframes', 'No parameter in the graph has only one keyframe.', n => n === 1 ? '1 parameter had only one keyframe. It is gone, the value stays.' : n + ' parameters had only one keyframe. Those are gone, the values stay.');
   $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
     const r = C.middle(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add one between them, or a keyframe that has others on both sides.');

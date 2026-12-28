@@ -306,7 +306,7 @@ $.global.CurvePanel = (function () {
         try { proj = app.project.file ? String(app.project.file.fsName) : ""; } catch (e0) { proj = ""; }
         out = { live: [], proj: proj, comp: c.id, name: c.name, fd: c.frameDuration, dur: c.duration, start: c.displayStartTime,
                 t: c.time, rev: revision(), sel: selectedIds(c), n: c.numLayers, work: workArea(c), layers: [], data: [] };
-        for (i = 1; i <= c.numLayers; i++) { L = c.layer(i); out.layers.push({ id: L.id, i: i, name: L.name, locked: L.locked }); }
+        for (i = 1; i <= c.numLayers; i++) { L = c.layer(i); out.layers.push({ id: L.id, i: i, name: L.name, locked: L.locked, label: L.label }); }
         for (i = 0; i < ids.length; i++) {
             L = layerById(c, ids[i]);
             if (L) { props = []; walk(L, [], L, props, false); out.data.push({ id: ids[i], props: props }); if (i < live) { out.live.push(ids[i]); } }

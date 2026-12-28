@@ -819,6 +819,30 @@
     });
   }
 
+  /* Keyframes that change nothing: without them the curve is the same at every moment, like one in the middle of a level stretch or of a straight line.
+     list: all curves of one property. Returns their numbers. One keyframe always stays, and with a loop the first and last stay too, since they set its length. */
+  function unusedKeys(list, fd) {
+    const c0 = list[0], keys = c0.prop.keys, n = keys.length, gone = [], loops = (c0.prop.loop || []).some(Boolean); if (c0.kind === 't' || n < 2) return gone;
+    const same = (c, a, b, left, right) => { // is the curve from keyframe a to b what it would be with only left and right there
+      const was = keys.slice(a, b + 1), now = left === right ? [keys[left]] : [keys[left], keys[right]], w = view(c, was), vs = was.map((_, i) => w.val(i)), size = Math.max(...vs) - Math.min(...vs);
+      if (c.kind === 's') return was.every((k, i) => k.v.every((x, d) => Math.abs(x - was[0].v[d]) < 1e-6) && Math.abs(vs[i] - vs[0]) < 1e-6); // on a path only standing still counts
+      const tol = Math.min(1e-3, Math.max(1e-6, size * 1e-4)), t0 = was[0].t, t1 = was[was.length - 1].t, steps = Math.min(400, Math.max(8, Math.round((t1 - t0) / fd) * 2)), ts = was.map(k => k.t);
+      for (let i = 0; i <= steps; i++) ts.push(t0 + (t1 - t0) * i / steps);
+      return ts.every(t => Math.abs(valueAt(c, was, t) - valueAt(c, now, t)) <= tol);
+    };
+    let kept = -1;
+    for (let k = 0; k < n; k++) {
+      const first = kept < 0, last = k === n - 1; let drop = false;
+      if (first && last || (first || last) && loops) drop = false;
+      else if (first) drop = list.every(c => same(c, k, k + 1, k + 1, k + 1));
+      else if (last) drop = list.every(c => same(c, kept, k, kept, kept));
+      else drop = list.every(c => same(c, kept, k + 1, kept, k + 1));
+      if (drop) gone.push(k); else kept = k;
+    }
+    return gone;
+  }
+  function withoutKeys(prop, gone) { const set = new Set(gone); return cloneKeys(prop.keys).filter((_, i) => !set.has(i)); } // leaves the handles of the others alone
+
   // Smallest set of changes that turns the old keys into the new ones. Keys carry .o, their original index.
   function makeOp(layer, prop, keys) {
     const op = { layer, path: prop.path, name: prop.name, n: prop.keys.length, set: [], move: [], add: [], del: [] };
@@ -853,6 +877,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, makeOp, FIELDS };
+  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
