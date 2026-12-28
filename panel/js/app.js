@@ -384,7 +384,7 @@
   function fitHome(whole) { if (inOut() && shown.some(c => c.prop.keys.length)) { fitWork(true); ownView = false; } else fit(false, whole); }
   function goHome() { ownView = false; glideTo(() => fitHome(true), null, QUICK); }
   function frameAll() { ownView = false; glideTo(() => { fit(false, true); ownView = inOut(); }, null, QUICK); } // H always shows everything
-  $('zoomWork').onclick = () => { opt.inout = !inOut(); if (opt.inout) opt.autozoom = true; save(); toggles(); goHome(); cv.focus(); };
+  $('zoomWork').onclick = () => { if (opt.autozoom) { opt.inout = !opt.inout; save(); toggles(); goHome(); } else glideTo(() => fitWork(true), null, QUICK); cv.focus(); }; // without auto zoom: just once
   function zoom(x, y, fx, fy) {
     const t = T(x), v = V.v0 + (H - y) / (H - RULER) * (V.v1 - V.v0);
     fx = C.clamp((V.t1 - V.t0) * fx, .01, 1e5) / (V.t1 - V.t0); fy = C.clamp((V.v1 - V.v0) * fy, 1e-5, 1e8) / (V.v1 - V.v0);
@@ -451,7 +451,7 @@
      (up to half as strong as the curve), and then fades out by itself. */
   const plainly = () => opt.instant || opt.motion === false; // no animations: switched off in the settings, or in the tests
   let sweep = null; let COPIES = 5, RACE = 50, FADING = 300, GLOW = .5; // milliseconds for the curve, milliseconds for a line to fade, how strong the strongest line is
-  const sweepAge = () => { if (sweep && (plainly() || !opt.tune.on || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
+  const sweepAge = () => { if (sweep && (plainly() || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
   function between(c, old, q) { // the path of a curve on its way: q 0 is the old shape, 1 the new one
     const y = scaleOf(c), keys = keysOf(c); let far = 0; g.beginPath();
     for (let x = AXIS; x <= W + 2; x += 2) { const t = T(x), a = y.y(C.loopedAt(c, old, t)), b = y.y(C.loopedAt(c, keys, t)); far = Math.max(far, Math.abs(b - a)); if (x === AXIS) g.moveTo(x, a + (b - a) * q); else g.lineTo(x, a + (b - a) * q); }
@@ -1691,12 +1691,12 @@
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
   // The speed and strength of the animation after deleting, undo and redo
-  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5, on: true }, opt.tune), ALL = ['race', 'fade', 'glow', 'lines'];
-    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = !t.on; }); $('t_on').checked = t.on; };
-    $('t_on').onchange = () => { t.on = $('t_on').checked; use(); save(); dirty = true; cv.focus(); };
+  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5 }, opt.tune), ALL = ['race', 'fade', 'glow', 'lines'];
+    if (t.on === false) opt.motion = false; delete t.on; // there were two switches once
+    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = opt.motion === false; }); $('motion').checked = opt.motion !== false; };
+    $('motion').onchange = () => { opt.motion = $('motion').checked; use(); save(); dirty = true; cv.focus(); };
     ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
   $('viewport').checked = !!opt.viewport; $('viewport').onchange = () => { opt.viewport = $('viewport').checked; save(); cv.focus(); };
-  $('motion').checked = opt.motion !== false; $('motion').onchange = () => { opt.motion = $('motion').checked; save(); dirty = true; };
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fitHome(); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
