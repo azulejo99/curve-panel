@@ -329,14 +329,6 @@ $.global.CurvePanel = (function () {
         for (i = 0; i < req.ids.length; i++) { L = layerById(c, req.ids[i]); f = []; if (L) { walk(L, [], L, f, "names"); } out.push(f); }
         return out;
     }
-    // One frame of playing. req.was: the frame shown before; if the time is somewhere else now, someone moved it by hand and playing stops there
-    function step(req) {
-        var c = getComp();
-        if (!c || c.id !== req.comp) { return { go: false }; }
-        if (req.was !== null && Math.abs(c.time - req.was) > c.frameDuration / 2) { return { go: false, t: c.time }; }
-        c.time = req.t;
-        return { go: true };
-    }
     function setTime(req) { var c = getComp(); if (c && Math.abs(c.time - req.t) > 0.000001) { c.time = req.t; } return true; }
     // 16 and 2035 are After Effects' own menu command numbers for Undo and Redo
     function history(req) { var before = revision(); app.executeCommand(req.redo ? 2035 : 16); return { before: before, after: revision() }; }
@@ -537,7 +529,7 @@ $.global.CurvePanel = (function () {
     }
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
-    return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), step: guard(step), history: guard(history), select: guard(select),
+    return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
              apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
 }());
 "loaded";
