@@ -1197,6 +1197,8 @@
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
+    else if (k === 70 && e.shiftKey) { e.preventDefault(); if (S && S.comp && S.work && !drag) sendTime(S.work[0]); } // to the in point
+    else if ((k === 70 || k === 71) && !e.shiftKey) { e.preventDefault(); if (S && S.comp && !drag) { const at = (S.t + S.start) / S.fd, f = k === 70 ? Math.ceil(at - .01) - 1 : Math.floor(at + .01) + 1; sendTime(C.clamp(f * S.fd - S.start, 0, S.dur - S.fd)); } } // as in Cinema 4D: F one frame back, G one forward
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; remember(r); write(r, 'Delete keyframes', new Map()); } }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (nudge) { dropNudge(); layersUI(); } else if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
