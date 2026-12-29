@@ -3,6 +3,9 @@
   const C = window.Core, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
   const COLORS = ['#ff6b6b', '#5fd068', '#5aa9ff', '#ffc24b', '#c98bff', '#3fd6c6', '#ff8fc7', '#b7d84b', '#ff965a', '#9aa7ff'];
   const RULER = 24, AXIS = 52, BASE = 20, BLUE = '#4aa3ff';
+  // Hover descriptions: small boxes of a few short lines instead of one long line
+  const brief = t => { let l = ''; const all = []; t.replace(/\n/g, ' ').split(' ').forEach(w => { if (l && (l + ' ' + w).length > 30) { all.push(l); l = w; } else l = l ? l + ' ' + w : w; }); return all.concat(l).join('\n'); };
+  document.querySelectorAll('[title]').forEach(e => { e.title = brief(e.title); });
   const opt = Object.assign({ relative: false, prop: false, autozoom: true, side: true, pasteRel: false, margin: 15, colour: '', positive: false, stacked: false, transform: true, snap: false }, JSON.parse(localStorage.opt || '{}'));
   const save = () => { localStorage.opt = JSON.stringify(opt); };
 
@@ -1150,7 +1153,7 @@
   // Until something is typed, clicking or sweeping in a box keeps the whole old number highlighted, so typing always replaces it
   function keepAll(el) { el.addEventListener('mousedown', e => { if (!e.button && document.activeElement === el && el.value === el.dataset.was) { e.preventDefault(); el.select(); } }); }
   keepAll($('pop'));
-  $('pop').title = 'Type a value, or use the arrow keys. Alt: tiny steps. Shift: big steps.';
+  $('pop').title = brief('Type, or use the arrow keys. Alt: tiny steps. Shift: big steps.');
   $('pop').addEventListener('keydown', e => {
     const el = $('pop'); e.stopPropagation();
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return arrow('keyValue', el, arrowStep(e, 'keyValue')); }
@@ -1252,10 +1255,10 @@
   $('flipT').onclick = () => { cv.focus(); flip(true); };
   // A button with choices: a click does what was chosen last, holding it (or a right-click) shows all of them; let go on a line, or click it, to choose
   function holdMenu(b, title, ways, now, click, choose) {
-    let timer = 0, held = false; const tip = b.title, label = () => { b.title = tip + '. Now: ' + ways.find(w => w[0] === now())[1].toLowerCase() + '. Hold for more.'; };
+    let timer = 0, held = false; const tip = b.title, label = () => { b.title = brief(tip + '. Hold for more.'); };
     const open = () => {
       held = true; closeMenu(); const m = $('menu'), h = document.createElement('h4'), col = document.createElement('div'), r = b.getBoundingClientRect(); h.textContent = title; m.textContent = '';
-      ways.forEach(([way, text, about]) => { const o = document.createElement('button'); o.textContent = text; o.title = about || ''; o.dataset.way = way; if (now() === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); choose(way); label(); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
+      ways.forEach(([way, text, about]) => { const o = document.createElement('button'); o.textContent = text; o.title = brief(about || ''); o.dataset.way = way; if (now() === way) o.className = 'on'; const go = e => { if (e.button) return; closeMenu(); cv.focus(); choose(way); label(); }; o.onmouseup = go; o.onclick = e => { if (!e.detail) go(e); }; col.append(o); }); // detail 0: chosen with the keyboard
       m.append(h, col); m.hidden = false; m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = r.bottom + 3 + 'px';
     };
     b.addEventListener('mousedown', e => { if (e.button) return; held = false; clearTimeout(timer); timer = setTimeout(open, 300); });
@@ -1306,10 +1309,10 @@
     const at = ts.filter((t, i) => !i || t - ts[i - 1] > 5e-4); o.textContent = ''; o.title = '';
     if (ts.length < 2) return; const b = document.createElement('b'); b.textContent = 'Length  '; o.append(b);
 const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textContent = '\u202fF'; o.append(longFrames(all), u, '  /  ' + timecode(all));
-    o.title = 'From the first to the last selected keyframe' + (at.length > 2 ? '. In between: ' + at.slice(1, 21).map((t, i) => shownNum((t - at[i]) / S.fd) + ' F').join(', ') + (at.length > 21 ? ', \u2026' : '') : '');
+    o.title = brief('Length of the selection' + (at.length > 2 ? '. In between: ' + at.slice(1, 21).map((t, i) => shownNum((t - at[i]) / S.fd) + ' F').join(', ') + (at.length > 21 ? ', \u2026' : '') : ''));
   }
   function wire(i, f) {
-    i.title = 'Drag right or left to change. Alt: tiny steps. Shift: big steps. Ctrl: whole numbers only.' + (/Value/.test(f) ? ' With several curves, Ctrl also makes those going down change the opposite way of those going up.' : '') + ' Click to type, or use the arrow keys.';
+    i.title = brief('Drag, or click to type. Alt: tiny steps. Shift: big steps. Ctrl: whole numbers' + (/Value/.test(f) ? ', and mirrors curves going down.' : '.'));
     // Drag right to raise the number, left to lower it. A plain click types instead.
     i.addEventListener('mousedown', e => {
       if (e.button || i.disabled || document.activeElement === i) return;
@@ -1453,7 +1456,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   const seen = new Set(); // layers that have been selected; they stay open in the list afterwards, until their arrow is clicked
   const closed = new Set(); // layers whose parameters are folded away in the list; their curves stay in the graph
   const PIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2h5M6.5 2v4.5L4 9.5h8L9.5 6.5V2M8 9.5V14"/></svg>';
-  function pinSign(key, on, some) { const b = document.createElement('b'); b.className = 'pin' + (on ? ' on' : some ? ' some' : ''); b.dataset.pin = key; b.innerHTML = PIN; b.title = on ? 'Pinned: always in the graph. Click to let go.' : 'Pin: keep this in the graph, whatever is selected in After Effects'; return b; }
+  function pinSign(key, on, some) { const b = document.createElement('b'); b.className = 'pin' + (on ? ' on' : some ? ' some' : ''); b.dataset.pin = key; b.innerHTML = PIN; b.title = on ? 'Unpin' : 'Pin: keep in the graph'; return b; }
   $('flat').onclick = () => { opt.flat = !opt.flat; save(); toggles(); layersUI(); learnNames(); learnValues(); cv.focus(); };
   // The part of a layer's name that stays readable when it is too long for its place: the last word or number, or else the last letters
   function nameEnd(name) { const m = /[\s_.\-]*[^\s_.\-]{1,7}[\])]?$/.exec(name), end = m ? m[0] : ''; return end && end.length < name.length && /^[\s_.\-]/.test(end) ? end : name.slice(-5); }
@@ -1688,7 +1691,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   }
   function shelfUI() {
     const box = $('shelf'); box.textContent = '';
-    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = x.name + ': put this curve on the selected keyframes.' + (x.keys.length > 2 ? ' With one selected, on the move to the next keyframe. Adds ' + (x.keys.length - 2) + ' in between.' : ' With one selected, on both of its handles.') + ' Right-click to rename, update or delete.'; b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
+    shelf.forEach((x, n) => { const b = document.createElement('button'), t = document.createElement('span'); b.dataset.n = n; b.innerHTML = drawing(x); t.textContent = x.name; b.append(t); b.title = brief(x.name + '. Click to apply, right-click for more.'); b.onclick = () => { cv.focus(); ready(() => usePreset(x)); }; box.append(b); });
   }
   function usePreset(x) {
     if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select a keyframe first.');
@@ -1723,7 +1726,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fitHome(); size(); cv.focus(); }
   ['absolute', 'stacked'].forEach(id => { $(id).onclick = () => show(viewNow() === id ? 'absolute' : id); });
   if (!['relative', 'positive'].includes(opt.kind)) opt.kind = opt.positive ? 'positive' : 'relative';
-  holdMenu($('relative'), 'Relative view', [['relative', 'Relative', 'Every curve at the same height'], ['positive', 'Relative +', 'Curves that go down are shown upside down, so all of them rise. Only the picture changes, not the values.']], () => opt.kind, () => show(viewNow() === opt.kind ? 'absolute' : opt.kind), way => { opt.kind = way; show(way); });
+  holdMenu($('relative'), 'Relative view', [['relative', 'Relative', 'Every curve at the same height'], ['positive', 'Relative +', 'Curves going down are shown rising. Only the view changes.']], () => opt.kind, () => show(viewNow() === opt.kind ? 'absolute' : opt.kind), way => { opt.kind = way; show(way); });
   $('retime').onclick = () => { cv.focus(); if (!busy && !settling) setRetime(!retiming); };
   $('lock').onclick = () => {
     cv.focus(); if (!S || !S.comp) return;
