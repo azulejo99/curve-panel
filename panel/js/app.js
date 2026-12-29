@@ -544,7 +544,7 @@
     });
     // While something is being dragged, a faint dashed copy shows where each changed curve was. After letting go it fades away.
     if (drag && preview) haunt(); else if (ghost && (busy || settling || !ghost.at)) ghost.at = performance.now(); // the second starts when After Effects is done with the change
-    const left = !ghost ? 0 : drag && preview ? 1 : 1 - (performance.now() - ghost.at) / FADE; if (left <= 0 || (plainly() && !drag)) ghost = null;
+    const left = !ghost ? 0 : drag && preview ? 1 : 1 - (performance.now() - ghost.at) / FADE; if (left <= 0 || (opt.instant && !drag)) ghost = null; // stays also with the other animations off
     if (ghost) ghost.list.forEach(o => {
       const c = shown.find(x => x.id === o.id); if (!c) return; const w = C.view(c, o.keys), y = scaleOf(c);
       g.strokeStyle = c.color; g.globalAlpha = .45 * left; g.lineWidth = .8; g.setLineDash([3, 2]); trace(w, y); g.setLineDash([]);

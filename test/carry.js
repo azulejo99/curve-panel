@@ -30,5 +30,11 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
       A.ok(name === 'up' ? f.v1 > e.v1 + s * .02 : name === 'down' ? f.v0 < e.v0 - s * .02 : name === 'left' ? f.t0 < e.t0 - q * .02 : f.t1 > e.t1 + q * .02, say + ' travels on ' + JSON.stringify([v, e, f]));
       await pg.keyboard.press('Escape'); await pg.mouse.up(); await wait(500); A.equal(await all(), was); same(await last(), v, .003); }
     ok('moving the whole box keeps it in sight'); }
+  // the dashed copy of the old curve fades for a second after moving a keyframe, also with the other animations off
+  await pg.evaluate(() => { window.gh = []; const P = CanvasRenderingContext2D.prototype, d = P.setLineDash; P.setLineDash = function (a) { if (a.length) gh.push(performance.now()); return d.call(this, a); }; });
+  for (const motion of [true, false]) { await pg.evaluate(m => dispatchEvent(new CustomEvent('tune', { detail: { motion: m } })), motion); if (!await pg.locator('.pr.on').count()) await pg.locator('.pr:not(.far)', { hasText: 'Rotation' }).click(); await wait(400); await pg.evaluate(() => document.getElementById('cv').focus()); await pg.keyboard.press('h'); await wait(600);
+    const x = gx(m(.5)), y = gy(m(.5)); await pg.mouse.click(gx(.5), gy(.05)); await wait(200); await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 40, y - 40, { steps: 5 }); await wait(100); A.match(await tip(), /^Value/); await pg.evaluate(() => { window.up = performance.now(); }); await pg.mouse.up(); await wait(1600);
+    const end = await pg.evaluate(() => Math.max(0, ...gh.map(x => x - up))); A.ok(end > 850 && end < 1300, 'fades for a second, animations ' + motion + ': ' + end); await pg.click('#undo'); await wait(900); }
+  ok('dashed line fades');
   A.deepEqual(errs, []); console.log('ALL OK'); await b.close(); srv.close();
 })().catch(e => { console.log(e.stack); process.exit(1); });
