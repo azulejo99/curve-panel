@@ -626,6 +626,9 @@
     const at = warp(from, to), grid = t => Math.round((at(t) + start) / fd), taken = new Map(); // on the grid, except where two keyframes would end up on the same spot and one would be lost
     sel.forEach((ks, c) => { if (taken.has(c.uid)) return; const n = new Map(); taken.set(c.uid, n); new Set([...sel].filter(([o]) => o.uid === c.uid).flatMap(([, l]) => l)).forEach(k => { const f = grid(c.prop.keys[k].t); n.set(f, (n.get(f) || 0) + 1); }); });
     const place = (t, uid) => { const f = grid(t); return taken.get(uid).get(f) > 1 ? at(t) : f * fd - start; };
+    return replace(sel, place);
+  }
+  function replace(sel, place) { // new times for keyframes, their handles keep their share of the way
     return edit(sel, out => {
       const mine = new Map(); sel.forEach((ks, c) => { if (!mine.has(c.uid)) mine.set(c.uid, { c, set: new Set() }); ks.forEach(k => mine.get(c.uid).set.add(k)); });
       retime(out, sel, place);
@@ -640,6 +643,20 @@
         });
       });
     }, true);
+  }
+  /* The selected keyframes that stand between frames go to the closest whole frame. Never two on one frame, and never past a keyframe that is not selected:
+     then the closest free frame is taken. stuck: how many stay where they are, because there are fewer free frames than keyframes. */
+  function toFrames(sel, fd, start) {
+    const to = new Map(), mine = new Map(); let moved = 0, stuck = 0; sel.forEach((ks, c) => { if (!mine.has(c.uid)) mine.set(c.uid, { ts: c.prop.keys.map(k => k.t), set: new Set() }); ks.forEach(k => mine.get(c.uid).set.add(k)); });
+    mine.forEach(({ ts, set }, uid) => { const now = new Map(), at = t => (t + start) / fd; to.set(uid, now);
+      for (let i = 0; i < ts.length; i++) { if (!set.has(i)) continue; let j = i; while (set.has(j + 1)) j++;
+        const lo = i ? Math.floor(at(ts[i - 1]) + .01) + 1 : -Infinity, hi = j < ts.length - 1 ? Math.ceil(at(ts[j + 1]) - .01) - 1 : Infinity, run = ts.slice(i, j + 1), off = t => Math.abs(at(t) - Math.round(at(t))) > .002;
+        if (hi - lo + 1 < run.length) stuck += run.filter(off).length;
+        else { const f = []; run.forEach((t, n) => f.push(Math.max(Math.round(at(t)), n ? f[n - 1] + 1 : lo))); for (let n = f.length - 1; n >= 0; n--) f[n] = Math.min(f[n], n < f.length - 1 ? f[n + 1] - 1 : hi);
+          run.forEach((t, n) => { if (Math.abs(at(t) - f[n]) > .002) { now.set(t, f[n] * fd - start); moved++; } }); }
+        i = j;
+      } });
+    return { keys: moved ? replace(whole(sel), (t, uid) => { const m = to.get(uid); return m.has(t) ? m.get(t) : t; }) : null, to, moved, stuck };
   }
   // How far line n can go before two keyframes of one curve would end up on the same frame
   function retimeRoom(sel, lines, n, fd) {
@@ -913,6 +930,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
+  root.Core = { toFrames, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

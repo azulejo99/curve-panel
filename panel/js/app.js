@@ -1663,6 +1663,12 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   }
   $('unused').onclick = () => tidy(l => C.unusedKeys(l, S.fd), 'Delete unused keyframes', 'No unused keyframes in the graph.', n => n === 1 ? 'Deleted 1 unused keyframe. The curves stay the same.' : 'Deleted ' + n + ' unused keyframes. The curves stay the same.');
   $('single').onclick = () => tidy(l => l[0].prop.keys.length === 1 ? [0] : [], 'Delete single keyframes', 'No parameter in the graph has only one keyframe.', n => n === 1 ? '1 parameter had only one keyframe. It is gone, the value stays.' : n + ' parameters had only one keyframe. Those are gone, the values stay.');
+  $('toFrames').onclick = () => {
+    cv.focus(); if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to put on whole frames first.');
+    const r = C.toFrames(sel, S.fd, S.start), left = r.stuck ? r.stuck + (r.stuck === 1 ? ' keyframe stays' : ' keyframes stay') + ' between frames: no free frame there.' : '';
+    if (!r.moved) return Boot.say(left || 'These keyframes are already on whole frames.'); if (left) Boot.say(left);
+    write(r.keys, 'Keyframes to frames', new Map([...sel].map(([c, ks]) => { const m = r.to.get(c.uid); return [c.id, ks.map(k => { const t = c.prop.keys[k].t; return m.has(t) ? m.get(t) : t; })]; })));
+  };
   $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;
     const r = C.middle(selection(), S.fd, S.start); if (!r) return Boot.say('Select two keyframes next to each other to add one between them, or a keyframe that has others on both sides.');

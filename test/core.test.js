@@ -421,3 +421,10 @@ test('retime ripples: the start and end lines push the keyframes outside', () =>
   const t = (from, to) => C.retimeKeys(sel, from, to, .04, 0).get(c.uid).map(k => +k.t.toFixed(3));
   A.deepEqual(t([1, 2], [1, 2.4]), [0, 1, 2.4, 3.4, 4.4]); A.deepEqual(t([1, 2], [1, 1.2]), [0, 1, 1.2, 2.2, 3.2]); A.deepEqual(t([1, 2], [.6, 2]), [-.4, .6, 2, 3, 4]); A.deepEqual(t([1, 1.52, 2], [1, 1.8, 2]), [0, 1, 2, 3, 4]);
 });
+
+test('snap to frames: the closest frame, never two on one, never past another keyframe', () => {
+  const key = (t, o) => ({ t, v: [o], o, it: 'L', ot: 'L', ei: [[0, 16.7]], eo: [[0, 16.7]] }), run = (fs, pick, start = 0) => { const prop = { path: [1], dims: 1, kind: 'n', label: 'x', keys: fs.map((f, o) => key(f * .04 - start, o)) }, c = C.buildCurves(1, prop)[0], r = C.toFrames(new Map([[c, pick]]), .04, start); return [r.keys && r.keys.get(c.uid).map(k => +((k.t + start) / .04).toFixed(3)), r.moved, r.stuck]; };
+  A.deepEqual(run([0, 4.4, 9.6, 20.3], [0, 1, 2]), [[0, 4, 10, 20.3], 2, 0]); A.deepEqual(run([0, 5, 8], [0, 1, 2]), [null, 0, 0]);
+  A.deepEqual(run([0, 4.9, 5.1, 5.2, 9], [1, 2, 3]), [[0, 5, 6, 7, 9], 3, 0]); A.deepEqual(run([4.8, 5, 8], [0]), [[4, 5, 8], 1, 0]); A.deepEqual(run([5, 5.3, 6], [1]), [null, 0, 1]);
+  A.deepEqual(run([5.3, 5.4], [0, 1]), [[5, 6], 2, 0]); A.deepEqual(run([0, 4.4, 8.7], [1, 2], .5), [[0, 4, 9], 2, 0]);
+});
