@@ -23,7 +23,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   const mx = (q.x0 + q.x1) / 2, my = (q.y0 + q.y1) / 2, h = q.y1 - q.y0, w = q.x1 - q.x0, vs = k => k.map(x => x.v), lo = Math.min(...vs(k0)), hi = Math.max(...vs(k0)), mid = (lo + hi) / 2;
   await go(mx, q.y0); A.equal(await cur(), 'ns-resize'); await go(q.x1, my); A.equal(await cur(), 'ew-resize'); await go(q.x0, q.y0); A.equal(await cur(), 'nwse-resize'); await go(q.ring[0] + 9, q.ring[1]); A.equal(await cur(), 'pointer'); await go(...q.ring); A.equal(await cur(), '', 'the keyframe under it wins');
   // the box lies on the keyframes: its corner is the keyframe, and the arrow outside it is the point of the box
-  await go(q.x1, q.y0); A.equal(await cur(), '', 'the keyframe in the corner'); await go(q.x1 + 8, q.y0 - 8); A.equal(await cur(), 'nesw-resize', 'the arrow just outside'); await go(q.x1 + 22, q.y0 - 8); A.equal(await cur(), '');
+  await go(q.x1, q.y0); A.equal(await cur(), '', 'the keyframe in the corner'); await go(q.x1 + 8, q.y0 - 8); A.equal(await cur(), 'nesw-resize', 'the arrow just outside'); await go(q.x1 + 28, q.y0 - 11); A.equal(await cur(), '');
   // half the height: from the bottom, and around the anchor with Ctrl
   let t = await pull([mx, q.y0], [mx, q.y0 + h / 2]), k = await K(); A.match(t, /Height[45]\d\u202f%/); k.forEach((x, i) => { near(x.v, lo + (k0[i].v - lo) / 2, (hi - lo) * .02); near(x.t, k0[i].t, 1e-6); }); A.equal(await undos(), n0 + 1); await back(); A.deepEqual(await K(), k0);
   q = await look(); await pull([mx, q.y0], [mx, q.y0 + h / 4], 'Control'); k = await K(); k.forEach((x, i) => near(x.v, mid + (k0[i].v - mid) / 2, (hi - lo) * .02)); await back(); ok('stretching up and down, and around the anchor');

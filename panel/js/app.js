@@ -697,7 +697,7 @@
     if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; if (ctrl) ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
-  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 8, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points, small arrows, stand this far outside it
+  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points, small arrows, stand this far outside it
   function frame() {
     if (!opt.transform || retiming || !S || !S.comp) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
@@ -755,7 +755,7 @@
   const first = (grip, hk, hh) => { if (!grip) return false; const d = grip.d - (isHot(grip) ? 4 : 0); return !(hk && hk.d <= d) && !(hh && hh.d <= d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < 10 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < 13 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
