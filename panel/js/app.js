@@ -697,7 +697,7 @@
     if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; if (ctrl) ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
-  const pivot = { x: .5, y: .5 }, LEAST = 22, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other
+  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 8, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points, small arrows, stand this far outside it
   function frame() {
     if (!opt.transform || retiming || !S || !S.comp) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
@@ -715,8 +715,8 @@
   function grips(q) { // sx, sy: which side it pulls, -1 for left or top
     const out = []; for (const sx of [-1, 0, 1]) for (const sy of [-1, 0, 1]) {
       if ((!sx && !sy) || (sx && !q.wide && (sy || !q.rows)) || (sy && !q.tall && (sx || !q.many))) continue;
-      out.push({ sx, sy, flat: sy ? !q.tall : !q.wide, x: sx ? (sx < 0 ? q.x0 - q.ox : q.x1 + q.ox) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - q.oy : q.y1 + q.oy) : (q.y0 + q.y1) / 2 });
-    } return out;
+      out.push({ sx, sy, flat: sy ? !q.tall : !q.wide, many: !sx ? q.many : !sy && q.rows, ex: sx ? (sx < 0 ? q.x0 - q.ox : q.x1 + q.ox) : (q.x0 + q.x1) / 2, ey: sy ? (sy < 0 ? q.y0 - q.oy : q.y1 + q.oy) : (q.y0 + q.y1) / 2 });
+    } out.forEach(o => { o.x = o.ex + o.sx * AWAY; o.y = o.ey + o.sy * AWAY; }); return out; // ex, ey: the spot on the box itself
   }
   /* Boxes with numbers and the graph point at each other: with the mouse on a box, or while its numbers are being changed, that handle stands out in the graph;
      with the mouse on a handle in the graph, its box lights up. */
@@ -751,11 +751,11 @@
   /* The point of the box the mouse is on, and whether it is on the anchor. Whatever the mouse is on holds on for a few more pixels, so the cursor never flips back and forth at an edge;
      a click asks the same way, so it always does what the cursor shows. */
   let hot = '', warm = false; const isHot = o => hot === o.sx + ',' + o.sy;
-  // A point of the box or a keyframe or handle close to it: the nearest one. With a keyframe right under the point, its middle is the keyframe and the arms of the plus sign around it are the point.
-  const first = (grip, hk, hh) => { if (!grip) return false; const under = hk && Math.abs(hk.d - grip.far) < 2.5; const held = isHot(grip), d = grip.d - (held ? 4 : 0); return !(hk && (under ? hk.d < (held ? 4.5 : 6.5) : hk.d <= d)) && !(hh && hh.d <= d); };
+  // A point of the box or a keyframe or handle close to it: the nearest one
+  const first = (grip, hk, hh) => { if (!grip) return false; const d = grip.d - (isHot(grip) ? 4 : 0); return !(hk && hk.d <= d) && !(hh && hh.d <= d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < (near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 15 : 10) + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < 10 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
@@ -767,28 +767,58 @@
   }
   function hitPivot(x, y) { // around a keyframe the ring of the anchor can still be grabbed, just outside the keyframe itself
     const q = !outside(x, y) && frame(); if (!q) return null;
-    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y), o = hitGrip(x, y), held = warm ? 2 : 0, room = !o ? 11 : near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 10 : r <= o.far + held ? 11 : 0; return room && r < room + held && !(k && k.d < 5.5 - held / 2) ? q : null; // on a point of the box: the ring is the anchor, further out is the point
+    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y), o = hitGrip(x, y), held = warm ? 2 : 0, room = !o || r <= o.far + held ? 11 : 0; return room && r < room + held && !(k && k.d < 5.5 - held / 2) ? q : null; // next to a point of the box: the nearest of the two
   }
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
   const sharp = v => Math.floor(v) + .5; // the middle of the pixel a line falls on: crisp, and never more than half a pixel off the keyframe
-  function plusses(l) { // the points of the box: small plus signs, long enough to stick out from under a keyframe
-    g.beginPath(); l.forEach(([x, y]) => { x = sharp(x); y = sharp(y); g.moveTo(x - 7, y); g.lineTo(x + 7, y); g.moveTo(x, y - 7); g.lineTo(x, y + 7); }); g.strokeStyle = BLUE; g.lineWidth = 1.75; g.stroke(); g.lineWidth = 1;
+  let ctrl = false; // Ctrl is held: the arrows on the sides show the way a stagger goes
+  const holdCtrl = on => { if (ctrl !== on) { ctrl = on; dirty = true; } };
+  window.addEventListener('mousemove', e => holdCtrl(e.ctrlKey), true); ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => holdCtrl(e.ctrlKey), true)); window.addEventListener('blur', () => holdCtrl(false));
+  // The colours of the selected curves, running from the bottom left to the top right of the box
+  function hue(x0, y0, x1, y1) {
+    const sel = selection(), all = [...new Set(shown.filter(c => sel.has(c)).map(c => c.color))], l = all.length > 5 ? [0, 1, 2, 3, 4].map(n => all[Math.round(n * (all.length - 1) / 4)]) : all; if (l.length < 2) return l[0] || BLUE;
+    const f = g.createLinearGradient(x0, y1, x1, y0); l.forEach((c, n) => f.addColorStop(n / (l.length - 1), c)); return f;
   }
-  // While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays
+  function paintBox(corners, colour) {
+    g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = colour; g.globalAlpha = .1; g.fill(); g.globalAlpha = .9; g.lineWidth = .75; g.stroke(); g.globalAlpha = g.lineWidth = 1;
+  }
+  /* The points of the box: small arrows just outside it, pointing to its middle. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
+     turn: how far an arrow leans over along with its side. */
+  function arrows(l, colour, both) {
+    const seen = []; g.strokeStyle = colour; g.lineWidth = 1.25; g.lineCap = g.lineJoin = 'round';
+    l.forEach(o => {
+      const tip = (x, y, a, b) => { g.moveTo(x - a * 2 - b * 4, y - b * 2 + a * 4); g.lineTo(x + a * 2, y + b * 2); g.lineTo(x - a * 2 + b * 4, y - b * 2 - a * 4); }, n = Math.hypot(o.sx, o.sy), two = o.flat || (both && o.many), far = two ? AWAY + .5 : AWAY - 1;
+      g.beginPath(); g.save(); g.translate(sharp(o.ex), sharp(o.ey)); if (o.turn) g.rotate(o.turn);
+      if (two) [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 6, o.sy * far + b * 6, a, b); }); else tip(o.sx * far, o.sy * far, -o.sx / n, -o.sy / n);
+      g.restore(); g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
+    });
+    g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) cv.dataset.tips = JSON.stringify(seen); // read by the tests
+  }
+  /* While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays. The layers go by their order and not by their height,
+     so the leaning sides move apart until all selected keyframes are inside. */
+  function leanBox(d) {
+    const q = d.q, y0 = q.y0 - q.oy, y1 = q.y1 + q.oy, x0 = q.x0 - q.ox, x1 = q.x1 + q.ox, up = !d.sy, by = up ? d.lift || 0 : X((d.far || 0) * S.fd) - X(0);
+    const push = up ? x => by * (d.sx > 0 ? x - x0 : x1 - x) / (x1 - x0) : y => by * (d.sy > 0 ? y - y0 : y1 - y) / (y1 - y0), lean = up ? (x, y) => [x, y + push(x)] : (x, y) => [x + push(y), y], at = [], spots = [];
+    selection().forEach((ks, c) => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); keys.forEach((key, k) => { if (!C.isPicked(keys, key, ks)) return; const x = X(key.t), y = s.y(w.val(k)); spots.push([x, y]); at.push(up ? y - push(x) : x - push(y)); }); });
+    let lo = Math.min(...at), hi = Math.max(...at); const thin = Math.max(0, (LEAST - hi + lo) / 2); lo -= thin; hi += thin;
+    const b = up ? { x0, x1, y0: lo, y1: hi } : { x0: lo, x1: hi, y0, y1 }, slope = by / (up ? x1 - x0 : y1 - y0) * ((up ? d.sx : d.sy) > 0 ? 1 : -1);
+    return { up, lean, slope, spots, box: Object.assign({}, q, b, { ox: 0, oy: 0 }), corners: [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => lean(x, y)) };
+  }
   function drawLean() {
-    const d = drag, q = d.q, x0 = q.x0 - q.ox, x1 = q.x1 + q.ox, y0 = q.y0 - q.oy, y1 = q.y1 + q.oy, r = sharp, by = d.sy ? X((d.far || 0) * S.fd) - X(0) : d.lift || 0;
-    const lean = d.sy ? (x, y) => [x + by * (d.sy > 0 ? y - y0 : y1 - y) / (y1 - y0), y] : (x, y) => [x, y + by * (d.sx > 0 ? x - x0 : x1 - x) / (x1 - x0)];
-    const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => lean(x, y)).map(([x, y]) => d.sy ? [x, r(y)] : [r(x), y]), G = grips(q).map(o => lean(o.x, o.y));
-    g.beginPath(); c.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = 'rgba(74,163,255,.07)'; g.fill(); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.stroke(); g.lineWidth = 1;
-    plusses(G); if (opt.instant) cv.dataset.lean = JSON.stringify(c); // read by the tests
+    const d = drag, { up, lean, slope, box, corners, spots } = leanBox(d), c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]), xs = c.map(q => q[0]), ys = c.map(q => q[1]), colour = hue(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); paintBox(c, colour);
+    // the leaning sides go on and on
+    g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip(); g.strokeStyle = colour; g.globalAlpha = .5; g.beginPath();
+    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], f = (W + H) / Math.max(1, Math.hypot(dx, dy)); g.moveTo(a[0], a[1]); g.lineTo(a[0] - dx * f, a[1] - dy * f); g.moveTo(b[0], b[1]); g.lineTo(b[0] + dx * f, b[1] + dy * f); }); g.stroke(); g.restore();
+    const turn = Math.atan(slope) * (up ? 1 : -1); arrows(grips(box).map(o => { const [ex, ey] = lean(o.ex, o.ey); return Object.assign(o, { ex, ey, turn: (up ? o.sy && !o.sx : o.sx && !o.sy) ? turn : 0 }); }), colour, true);
+    if (opt.instant) { cv.dataset.lean = JSON.stringify(c); cv.dataset.held = JSON.stringify(spots); } // read by the tests
   }
   function drawFrame(under) {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
-    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
+    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.ex, o.ey]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
     if (under) {
-    const r = sharp, x0 = r(q.x0 - q.ox), y0 = r(q.y0 - q.oy), x1 = r(q.x1 + q.ox), y1 = r(q.y1 + q.oy), G = grips(q);
-    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; plusses(G.map(o => [o.x, o.y])); return;
+    const [x0, x1] = [q.x0 - q.ox, q.x1 + q.ox].map(sharp), [y0, y1] = [q.y0 - q.oy, q.y1 + q.oy].map(sharp), colour = hue(x0, y0, x1, y1);
+    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], colour); arrows(grips(q), colour, ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); return;
     }
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
@@ -831,7 +861,7 @@
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
     const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
     // A very thin box is drawn a little outside the keyframes; the anchor lands level with the keyframes, whether it comes near that spot or near the point
-    grips(q).forEach(o => out.push({ x: o.x - o.sx * q.ox, y: o.y - o.sy * q.oy, dot: o })); return out;
+    grips(q).forEach(o => out.push({ x: o.ex + (o.sx < 0 ? q.ox : o.sx ? -q.ox : 0), y: o.ey + (o.sy < 0 ? q.oy : o.sy ? -q.oy : 0), dot: o })); return out;
   }
   function dragPivot(d, p) { // catches on the nearest spot; free everywhere else, also along the sides
     const q = d.q, x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a), away = o => Math.hypot(o.x - x, o.y - y); let best = { x, y }, far = 11;
@@ -842,7 +872,7 @@
   function dragStagger(d, dx) { // the side being pulled goes furthest, the other one stays
     const o = groups(d.sel), each = wayOf((T(dx) - T(0)) / (o.n - 1)) / S.fd, far = each * (o.n - 1); d.far = far; d.flipX = d.flipY = false;
     preview = each ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), each * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN }; d.catch = (o.n - 1) * S.fd;
-    const by = X(far * S.fd) - X(0); d.now = { x: [d.q.x0 + Math.min(0, by), d.q.x1 + Math.max(0, by)], y: [d.q.y0, d.q.y1].sort((a, b) => a - b) }; // the slanted box from its leftmost to its rightmost corner
+    const by = X(far * S.fd) - X(0); d.now = { x: [d.q.x0 + Math.min(0, by), d.q.x1 + Math.max(0, by)], y: [d.q.y0, d.q.y1].sort((a, b) => a - b) }; // from the leftmost to the rightmost place a keyframe can be at
     const f = n => (n < 0 ? '\u2212' : '+') + +Math.abs(n).toFixed(2) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(each), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
   }
   // The same up and down, from the point in the middle of the left or right side: in value instead of time. Left pulls the top layer furthest, right the bottom one.
