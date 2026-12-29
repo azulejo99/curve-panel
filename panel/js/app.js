@@ -265,7 +265,7 @@
   async function tick() {
     if (polling || busy || settling || drag || reading || Host.refused()) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
-    if (hot && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
+    if ((hot || warm) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
@@ -641,7 +641,7 @@
   }
   function setRetime(on) {
     if (on && !(S && S.comp && linesOf(selection()))) { retiming = false; toggles(); return Boot.say('Select the keyframes to retime first, at least two at different times. Ctrl+A selects everything in the graph.'); }
-    retiming = on; cuts.clear(); ghostLine = null; cv.style.cursor = ''; hot = ''; if (on) Boot.say('Ctrl+click adds a line, or takes one away. Drag its thick middle to retime, or a thin end to move only the line.'); toggles(); refresh();
+    retiming = on; cuts.clear(); ghostLine = null; cv.style.cursor = ''; hot = ''; warm = false; if (on) Boot.say('Ctrl+click adds a line, or takes one away. Drag its thick middle to retime, or a thin end to move only the line.'); toggles(); refresh();
   }
   const thick = () => [RULER + (H - RULER) * .34, RULER + (H - RULER) * .66], inThick = y => { const [a, b] = thick(); return y >= a && y <= b; };
   function hitLine(l, x) { let best = -1, d = 7; l.forEach((t, n) => { const r = Math.abs(X(t) - x); if (r < d) { d = r; best = n; } }); return best; }
@@ -748,12 +748,14 @@
   function light(part) { Object.keys(PARTS).forEach(id => $(id).classList.toggle('lit', PARTS[id] === part)); }
   Object.keys(PARTS).forEach(id => { $(id).addEventListener('mouseenter', () => { overBox = PARTS[id]; dirty = true; }); $(id).addEventListener('mouseleave', () => { overBox = ''; dirty = true; }); });
   ['focusin', 'focusout'].forEach(n => $('fields').addEventListener(n, () => { dirty = true; }));
-  let hot = ''; // the point of the box the mouse is on
+  /* The point of the box the mouse is on, and whether it is on the anchor. Whatever the mouse is on holds on for a few more pixels, so the cursor never flips back and forth at an edge;
+     a click asks the same way, so it always does what the cursor shows. */
+  let hot = '', warm = false; const isHot = o => hot === o.sx + ',' + o.sy;
   // A point of the box or a keyframe or handle close to it: the nearest one. With a keyframe right under the point, its middle is the keyframe and the arms of the plus sign around it are the point.
-  const first = (grip, hk, hh) => { if (!grip) return false; const under = hk && Math.abs(hk.d - grip.far) < 2.5; return !(hk && (under ? hk.d < 5.5 : hk.d <= grip.d)) && !(hh && hh.d <= grip.d); };
+  const first = (grip, hk, hh) => { if (!grip) return false; const under = hk && Math.abs(hk.d - grip.far) < 2.5; const held = isHot(grip), d = grip.d - (held ? 4 : 0); return !(hk && (under ? hk.d < (held ? 4.5 : 6.5) : hk.d <= d)) && !(hh && hh.d <= d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < (near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 16 : hot === o.sx + ',' + o.sy ? 13 : 10) && r < d) { d = r; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < (near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 15 : 10) + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
@@ -765,12 +767,12 @@
   }
   function hitPivot(x, y) { // around a keyframe the ring of the anchor can still be grabbed, just outside the keyframe itself
     const q = !outside(x, y) && frame(); if (!q) return null;
-    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y), o = hitGrip(x, y), room = !o ? 11 : near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 10 : r <= o.far ? 11 : 0; return r < room && !(k && k.d < 5.5) ? q : null; // on a point of the box: the ring is the anchor, further out is the point
+    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y), o = hitGrip(x, y), held = warm ? 2 : 0, room = !o ? 11 : near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 10 : r <= o.far + held ? 11 : 0; return room && r < room + held && !(k && k.d < 5.5 - held / 2) ? q : null; // on a point of the box: the ring is the anchor, further out is the point
   }
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
   const sharp = v => Math.floor(v) + .5; // the middle of the pixel a line falls on: crisp, and never more than half a pixel off the keyframe
-  function plusses(l) { // the points of the box: thin plus signs, long enough to stick out from under a keyframe
-    g.beginPath(); l.forEach(([x, y]) => { x = sharp(x); y = sharp(y); g.moveTo(x - 9, y); g.lineTo(x + 9, y); g.moveTo(x, y - 9); g.lineTo(x, y + 9); }); g.strokeStyle = BLUE; g.lineWidth = .75; g.stroke(); g.lineWidth = 1;
+  function plusses(l) { // the points of the box: small plus signs, long enough to stick out from under a keyframe
+    g.beginPath(); l.forEach(([x, y]) => { x = sharp(x); y = sharp(y); g.moveTo(x - 7, y); g.lineTo(x + 7, y); g.moveTo(x, y - 7); g.lineTo(x, y + 7); }); g.strokeStyle = BLUE; g.lineWidth = 1.75; g.stroke(); g.lineWidth = 1;
   }
   // While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays
   function drawLean() {
@@ -888,9 +890,9 @@
     busy = false; await read(wanted ? wanted.list : ids());
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
-  cv.addEventListener('mouseleave', () => { over = false; if (retiming) dirty = true; if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
-  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return !o ? '' : o.flat || (ctrl && (!o.sx && o.q.many || !o.sy && o.q.rows)) ? o.sy ? 'ew-resize' : 'ns-resize' : gripCursor(o); }
-  cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p, e.ctrlKey)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mouseleave', () => { over = false; if (retiming) dirty = true; if (!drag) { cv.style.cursor = ''; hot = ''; warm = false; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
+  function boxCursor(p, ctrl) { warm = !ctrl && !!hitPivot(p.x, p.y); if (warm) { hot = ''; return 'pointer'; } const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return !o ? '' : o.flat || (ctrl && (!o.sx && o.q.many || !o.sy && o.q.rows)) ? o.sy ? 'ew-resize' : 'ns-resize' : gripCursor(o); }
+  cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) { hot = ''; warm = false; } if (retiming && i < 0 && S && S.comp) { if (overRetime(p, e.ctrlKey)) { hot = ''; warm = false; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
