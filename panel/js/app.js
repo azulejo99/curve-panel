@@ -446,7 +446,7 @@
   const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
   /* After deleting keyframes, and after undo and redo, the curve races to its new shape. On its way it leaves five copies behind: each one lights up at the moment the curve passes it, the later the stronger
      (up to half as strong as the curve), and then fades out by itself. */
-  const plainly = () => opt.instant || opt.motion === false; // no animations: switched off in the settings, or in the tests
+  const plainly = () => opt.instant || opt.motion === false; // no animations: switched off once, or in the tests
   let sweep = null; let COPIES = 5, RACE = 50, FADING = 300, GLOW = .5; // milliseconds for the curve, milliseconds for a line to fade, how strong the strongest line is
   const sweepAge = () => { if (sweep && (plainly() || performance.now() - sweep.at >= RACE + FADING)) sweep = null; return sweep ? performance.now() - sweep.at : -1; };
   function between(c, old, q) { // the path of a curve on its way: q 0 is the old shape, 1 the new one
@@ -1722,12 +1722,10 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   $('live').onclick = () => {
     cv.focus(); opt.live = !opt.live; save(); if (opt.live) { lock = false; if (lent) { pins = new Set(); lent = false; } } focus = new Set(); picked = new Map(); livePick = null; blank = null; theirs = null; timeline = ''; toggles(); if (S && S.comp) read(null);
   };
-  // The speed and strength of the animation after deleting, undo and redo
-  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5 }, opt.tune), ALL = ['race', 'fade', 'glow', 'lines'];
-    if (t.on === false) opt.motion = false; delete t.on; // there were two switches once
-    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; ALL.forEach(k => { $('t_' + k).value = t[k]; $('o_' + k).textContent = t[k] + ({ glow: '%', lines: '' }[k] ?? ' ms'); $('t_' + k).disabled = opt.motion === false; }); $('motion').checked = opt.motion !== false; };
-    $('motion').onchange = () => { opt.motion = $('motion').checked; use(); save(); dirty = true; cv.focus(); };
-    ALL.forEach(k => { $('t_' + k).oninput = () => { t[k] = +$('t_' + k).value; use(); }; $('t_' + k).onchange = () => { save(); cv.focus(); }; }); use(); } // the keyboard goes back to the graph, for Delete and Ctrl+Z
+  // The speed and strength of the animation after deleting, undo and redo. There were sliders and a switch for it once: what was chosen with them still counts.
+  { const t = opt.tune = Object.assign({ race: 50, fade: 300, glow: 50, lines: 5 }, opt.tune); if (t.on === false) opt.motion = false; delete t.on;
+    const use = () => { RACE = t.race; FADING = t.fade; GLOW = t.glow / 100; COPIES = t.lines; }; use();
+    window.addEventListener('tune', e => { if (e.detail.motion !== undefined) opt.motion = e.detail.motion; else Object.assign(t, e.detail); use(); save(); dirty = true; }); } // only sent by the tests
   $('margin').value = opt.margin; $('margin').onchange = () => { opt.margin = C.clamp(+$('margin').value || 0, 0, 40); $('margin').value = opt.margin; save(); fitHome(); };
   document.querySelectorAll('.split').forEach(s => s.addEventListener('mousedown', e => {
     e.preventDefault(); const el = $(s.dataset.for), x = e.clientX, w = el.offsetWidth, q = s.dataset.for === 'left' ? 1 : -1;
