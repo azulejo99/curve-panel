@@ -704,17 +704,18 @@
     selection().forEach((ks, c) => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); if (c.kind === 'n') tall = true; keys.forEach((key, k) => {
       if (!C.isPicked(keys, key, ks)) return; const x = X(key.t), y = s.y(w.val(k)); n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); });
     if (n < 2) return null;
-    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1 }; q.many = groups(selection()).n > 1; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
+    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1 }; q.many = groups(selection()).n > 1; q.rows = groups(movable(selection())).n > 1; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
   }
   // What a stagger spreads out, from top to bottom: the layers in their order, or with a single layer its parameters
+  const movable = sel => new Map([...sel].filter(([c]) => c.kind === 'n')); // what can go up and down
   function groups(sel) {
     const at = new Map(S.layers.map(L => [L.id, L.i])), layers = [...new Set([...sel.keys()].map(c => c.layer))].sort((a, b) => at.get(a) - at.get(b)), by = layers.length > 1 ? c => c.layer : c => c.uid;
     const list = layers.length > 1 ? layers : [...new Set(curves.filter(c => sel.has(c)).map(by))]; return { n: list.length, of: c => list.indexOf(by(c)), what: layers.length > 1 ? 'layer' : 'parameter' };
   }
   function grips(q) { // sx, sy: which side it pulls, -1 for left or top
     const out = []; for (const sx of [-1, 0, 1]) for (const sy of [-1, 0, 1]) {
-      if ((!sx && !sy) || (sx && !q.wide) || (sy && !q.tall && (sx || !q.many))) continue;
-      out.push({ sx, sy, flat: !!sy && !q.tall, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
+      if ((!sx && !sy) || (sx && !q.wide && (sy || !q.rows)) || (sy && !q.tall && (sx || !q.many))) continue;
+      out.push({ sx, sy, flat: sy ? !q.tall : !q.wide, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
     } return out;
   }
   /* Boxes with numbers and the graph point at each other: with the mouse on a box, or while its numbers are being changed, that handle stands out in the graph;
@@ -768,8 +769,9 @@
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
   // While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays
   function drawLean() {
-    const d = drag, q = d.q, by = X((d.far || 0) * S.fd) - X(0), y0 = q.y0 - OUT, y1 = q.y1 + OUT, lean = y => by * (d.sy > 0 ? y - y0 : y1 - y) / (y1 - y0), r = v => Math.round(v) + .5;
-    const c = [[q.x0 - OUT, y0], [q.x1 + OUT, y0], [q.x1 + OUT, y1], [q.x0 - OUT, y1]].map(([x, y]) => [x + lean(y), r(y)]), G = grips(q).map(o => [o.x + lean(o.y), o.y]);
+    const d = drag, q = d.q, x0 = q.x0 - OUT, x1 = q.x1 + OUT, y0 = q.y0 - OUT, y1 = q.y1 + OUT, r = v => Math.round(v) + .5, by = d.sy ? X((d.far || 0) * S.fd) - X(0) : d.lift || 0;
+    const lean = d.sy ? (x, y) => [x + by * (d.sy > 0 ? y - y0 : y1 - y) / (y1 - y0), y] : (x, y) => [x, y + by * (d.sx > 0 ? x - x0 : x1 - x) / (x1 - x0)];
+    const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => lean(x, y)).map(([x, y]) => d.sy ? [x, r(y)] : [r(x), y]), G = grips(q).map(o => lean(o.x, o.y));
     g.beginPath(); c.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = 'rgba(74,163,255,.07)'; g.fill(); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.stroke(); g.lineWidth = 1;
     g.fillStyle = BLUE; G.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }); if (opt.instant) cv.dataset.lean = JSON.stringify(c); // read by the tests
   }
@@ -836,11 +838,19 @@
     const by = X(far * S.fd) - X(0); d.now = { x: [d.q.x0 + Math.min(0, by), d.q.x1 + Math.max(0, by)], y: [d.q.y0, d.q.y1].sort((a, b) => a - b) }; // the slanted box from its leftmost to its rightmost corner
     const f = n => (n < 0 ? '\u2212' : '+') + +Math.abs(n).toFixed(2) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(each), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
   }
+  // The same up and down, from the point in the middle of the left or right side: in value instead of time. Left pulls the top layer furthest, right the bottom one.
+  function dragStaggerUp(d, dy) {
+    const sel = movable(d.sel), o = groups(sel), last = c => (d.sx > 0 ? o.of(c) : o.n - 1 - o.of(c)) === o.n - 1, per = scaleOf([...sel.keys()].find(last)).per, grain = Math.min(1, Math.pow(10, Math.floor(Math.log10(Math.abs(per) || 1)))); // clean numbers, as fine as the zoom allows
+    const each = +(Math.round(dy * per / (o.n - 1) / grain) * grain).toFixed(6), far = each * (o.n - 1), r = each ? C.staggerValues(sel, c => d.sx > 0 ? o.of(c) : o.n - 1 - o.of(c), each) : null;
+    preview = r && r.keys; d.lift = far / per; d.flipX = d.flipY = false; d.at = { x: NaN, y: d.y + d.lift }; d.loose = o.n;
+    d.now = { x: [d.q.x0, d.q.x1].sort((a, b) => a - b), y: [d.q.y0 + Math.min(0, d.lift), d.q.y1 + Math.max(0, d.lift)] };
+    const units = [...new Set([...sel.keys()].map(unitIn))], f = n => (n < 0 ? '\u2212' : '+') + num(Math.abs(n), 2) + (units.length === 1 ? units[0] : ''); d.tip = [['Stagger', f(each), 'per ' + o.what], [d.sx > 0 ? 'Bottom one' : 'Top one', f(far), '']]; if (r && r.clipped) d.tip.push(['Stopped at', 'the limit']);
+  }
   function dragGrip(d, p, e) {
     p = hold(d, p); const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < (e.ctrlKey || d.flat ? 6 : 3)) return; d.go = true;
-    // Ctrl on the point in the middle of the top or bottom: sideways staggers, up and down stretches around the anchor. The first bit of the way decides.
-    if (!e.ctrlKey && !d.flat) d.way = ''; else if (!d.way) d.way = d.flat || (!sx && q.many && Math.abs(dx) > Math.abs(dy)) ? 'stagger' : 'stretch';
-    d.stagger = d.way === 'stagger'; if (d.stagger) return dragStagger(d, dx);
+    // Ctrl on the point in the middle of the top or bottom: sideways staggers in time, up and down stretches around the anchor. In the middle of the left or right it is the other way around: up and down staggers in value. The first bit of the way decides.
+    if (!e.ctrlKey && !d.flat) d.way = ''; else if (!d.way) d.way = d.flat || (!sx && q.many && Math.abs(dx) > Math.abs(dy)) || (!sy && q.rows && Math.abs(dy) > Math.abs(dx)) ? 'stagger' : 'stretch';
+    d.stagger = d.way === 'stagger'; if (d.stagger) return sy ? dragStagger(d, dx) : dragStaggerUp(d, dy);
     // The still point: the opposite side, or the anchor with Ctrl. An anchor on the very side being pulled cannot hold anything, so the opposite side does.
     const still = (side, a, b, mid) => e.ctrlKey && !near(mid, side < 0 ? a : b, 1) ? mid : side < 0 ? b : a;
     const ax = still(sx, q.x0, q.x1, q.px), ay = still(sy, q.y0, q.y1, q.py), ex = (sx < 0 ? q.x0 : q.x1) - ax, ey = (sy < 0 ? q.y0 : q.y1) - ay;
@@ -874,7 +884,7 @@
   }
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
   cv.addEventListener('mouseleave', () => { over = false; if (retiming) dirty = true; if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
-  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
+  function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return !o ? '' : o.flat || (ctrl && (!o.sx && o.q.many || !o.sy && o.q.rows)) ? o.sy ? 'ew-resize' : 'ns-resize' : gripCursor(o); }
   cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p, e.ctrlKey)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
@@ -1063,7 +1073,7 @@
       return speed(at > far && key > far - slack ? at - far : at < near && key < near + slack ? at - near : 0);
     };
     const ease = 1 - Math.exp(-dt / .13), v = d.vel = d.vel || { x: 0, y: 0 };
-    v.x += ((group ? shove(mouse.x - d.px, d.rim.x, group.x, AXIS, W, slack) : push(mouse.x, flag ? d.x : d.px, kx, AXIS, W, slack)) - v.x) * ease; v.y += flag ? 0 : ((group && !opt.stacked ? shove(mouse.y - d.py, d.rim.y, group.y, RULER, H, 14) : push(mouse.y, d.py, ky, RULER, H, 14)) - v.y) * ease;
+    v.x += ((group ? shove(mouse.x - d.px, d.rim.x, group.x, AXIS, W, slack) : push(mouse.x, flag ? d.x : d.px, kx, AXIS, W, slack)) - v.x) * ease; v.y += flag ? 0 : ((group && !opt.stacked ? shove(mouse.y - d.py, d.rim.y, group.y, RULER, H, 14) : push(mouse.y, d.py, ky, RULER, H, d.stagger && !d.sy ? 14 + d.loose / 2 : 14)) - v.y) * ease;
     if (Math.abs(v.x) < .002) v.x = 0; if (Math.abs(v.y) < .002) v.y = 0; if (!v.x && !v.y) return;
     const home = d.home = d.home || V, side = (a, b, a0, b0, speed) => { // speed > 0 moves towards b
       const span = b - a, full = b0 - a0, step = speed * dt * span, lag = group ? step : step * (1 - .5 * C.clamp((1.8 * full - span) / (.4 * full), 0, 1));

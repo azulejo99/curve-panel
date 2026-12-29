@@ -675,6 +675,12 @@
   function stagger(sel, group, step) {
     return edit(sel, out => { new Map([...sel.keys()].map(c => [c.uid, group(c)])).forEach((n, uid) => { if (n && step) retime(out, new Map([...sel].filter(([c]) => c.uid === uid)), t => t + n * step); }); }, true);
   }
+  // The same in value: every group higher (or lower) than the one before it by the same amount
+  function staggerValues(sel, group, step) {
+    let clipped = false; const keys = edit(sel, out => sel.forEach((ks, c) => { const n = c.kind === 'n' ? group(c) : 0; if (!n || !step) return;
+      ks.forEach(k => c.dims.forEach(d => { const key = out.get(c.uid)[k], v = c.prop.keys[k].v[d] + n * step; key.v[d] = limit(c.prop, v); if (Math.abs(key.v[d] - v) > 1e-6) clipped = true; })); }), true);
+    return { keys, clipped };
+  }
   function flipValues(sel, pivot) { // turns the selected keyframes upside down around their middle, lowest or highest value
     let clipped = false; sel = new Map([...sel].filter(([c]) => c.kind === 'n')); if (!sel.size) return null;
     const res = edit(sel, out => sel.forEach((ks, c) => c.dims.forEach(d => {
@@ -934,6 +940,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { alignTo, toFrames, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
+  root.Core = { alignTo, toFrames, retimeKeys, retimeRoom, stagger, staggerValues, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

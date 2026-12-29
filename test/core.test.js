@@ -433,3 +433,8 @@ test('align to a time: the first of every parameter goes there, the rest keep th
   const mk = (id, ts) => C.buildCurves(id, { path: [1], dims: 1, kind: 'n', label: 'x', keys: ts.map((t, o) => ({ t, v: [o], o, it: 'L', ot: 'L', ei: [[0, 16.7]], eo: [[0, 16.7]] })) })[0], a = mk(1, [0, 1, 2]), b = mk(2, [.5, 3]);
   const r = C.alignTo(new Map([[a, [1, 2]], [b, [0]]]), 1.4); const t = c => r.get(c.uid).map(k => +k.t.toFixed(3)); A.deepEqual(t(a), [0, 1.4, 2.4]); A.deepEqual(t(b), [1.4, 3]); A.equal(C.alignTo(new Map([[a, [1]]]), 1), null);
 });
+
+test('stagger in value: every group further by the same amount, times stay, limits hold', () => {
+  const mk = (id, vs, max) => C.buildCurves(id, { path: [1], dims: 1, kind: 'n', label: 'x', max, keys: vs.map((v, o) => ({ t: o, v: [v], o, it: 'L', ot: 'L', ei: [[0, 16.7]], eo: [[0, 16.7]] })) })[0], l = [mk(1, [0, 10]), mk(2, [5, 5]), mk(3, [1, 2])], sel = new Map([[l[0], [0, 1]], [l[1], [0, 1]], [l[2], [1]]]);
+  const r = C.staggerValues(sel, c => l.indexOf(c), 4); A.deepEqual(l.map(c => r.keys.get(c.uid).map(k => k.v[0])), [[0, 10], [9, 9], [1, 10]]); A.deepEqual(r.keys.get(l[1].uid).map(k => k.t), [0, 1]); A.equal(r.clipped, false);
+});
