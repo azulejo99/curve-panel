@@ -321,7 +321,7 @@
         else { const r = await Host.call('history', { redo }); Boot.note(name + ' ' + r.before + ' > ' + r.after); }
         wanted = null; const was = ranges(), sig = viewSig, had = count(); await read(lock ? ids() : null); if (had && S.comp) retrace();
         if (sig === viewSig) reframe(was); refresh();
-        { const list = shown.filter(c => c.prop.keys.length && old.has(c.id) && old.get(c.id).length && JSON.stringify(old.get(c.id)) !== JSON.stringify(c.prop.keys)).map(c => ({ c, keys: old.get(c.id) })); if (list.length) sweep = { at: performance.now(), list }; }
+        { const list = shown.filter(c => c.prop.keys.length && old.has(c.id) && old.get(c.id).length && JSON.stringify(old.get(c.id)) !== JSON.stringify(c.prop.keys)).map(c => ({ c, keys: old.get(c.id) })); if (list.length) { sweep = { at: performance.now(), list }; ghost = { at: 0, list: list.map(o => ({ id: o.c.id, c: o.c, keys: o.keys })) }; } }
         paint(); [60, 200, 500].forEach(ms => setTimeout(paint, ms));
         if (!typing()) { window.focus(); cv.focus(); }
       } catch (e) { Boot.note(name + ' failed: ' + e.message); Boot.say(e.message, true); }
@@ -446,7 +446,8 @@
     return [row('Value', unitIn(c)), row('Time', FRAME), row('Influence', '\u202f%')];
   }
   let ghost = null; const FADE = 1000; // the curves as they were before a drag; at: when they start to fade
-  const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ ghost = { at: 0, list: shown.filter(c => preview.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, keys: c.prop.keys })) }; };
+  const haunt = () => { if (drag && (drag.stagger || drag.type === 'retime')) { ghost = null; return; } /* many curves move there at once, the old ones would only be in the way */ remember(preview); };
+  const remember = edited => { ghost = { at: 0, list: shown.filter(c => edited.has(c.uid) && c.prop.keys.length).map(c => ({ id: c.id, c, keys: c.prop.keys })) }; };
   /* After deleting keyframes, and after undo and redo, the curve races to its new shape. On its way it leaves five copies behind: each one lights up at the moment the curve passes it, the later the stronger
      (up to half as strong as the curve), and then fades out by itself. */
   const plainly = () => opt.instant || opt.motion === false; // no animations: switched off once, or in the tests
@@ -546,7 +547,7 @@
     if (drag && preview) haunt(); else if (ghost && (busy || settling || !ghost.at)) ghost.at = performance.now(); // the second starts when After Effects is done with the change
     const left = !ghost ? 0 : drag && preview ? 1 : 1 - (performance.now() - ghost.at) / FADE; if (left <= 0 || (opt.instant && !drag)) ghost = null; // stays also with the other animations off
     if (ghost) ghost.list.forEach(o => {
-      const c = shown.find(x => x.id === o.id); if (!c) return; const w = C.view(c, o.keys), y = scaleOf(c);
+      const c = shown.find(x => x.id === o.id) || o.c, w = C.view(c, o.keys), y = scaleOf(c); // o.c: after deleting all its keyframes
       g.strokeStyle = c.color; g.globalAlpha = .45 * left; g.lineWidth = .8; g.setLineDash([3, 2]); trace(w, y); g.setLineDash([]);
       w.keys.forEach((key, k) => g.strokeRect(X(key.t) - 3, y.y(w.val(k)) - 3, 6, 6)); g.globalAlpha = 1; g.lineWidth = 1;
     });
@@ -1038,11 +1039,11 @@
   const yAt = q => H - (q - V.v0) / (V.v1 - V.v0) * (H - RULER);
   function rimOf(d) { // where the sides of the group are on screen when the drag starts; null for a single keyframe
     if (d.rim !== undefined) return d.rim; const v = V; d.from = new Map([...changing(d, c => c.prop.keys)].filter(([, q]) => q.t >= v.t0 && q.t <= v.t1 && q.v >= v.v0 && q.v <= v.v1));
-    if (d.from.size < 2) return d.rim = null; d.was = outerOf(d.from); return d.rim = { x: d.was.t.map(X), y: [yAt(d.was.v[1]), yAt(d.was.v[0])] };
+    if (d.from.size < 2) return d.rim = null; const was = outerOf(d.from); return d.rim = { x: was.t.map(X), y: [yAt(was.v[1]), yAt(was.v[0])] };
   }
-  function endsOf(d) { // the sides that moved outwards, where they are now
-    const now = outerOf(new Map([...changing(d, c => preview.get(c.uid) || c.prop.keys)].filter(([id]) => d.from.has(id)))), was = d.was, px = (V.t1 - V.t0) / (W - AXIS), py = (V.v1 - V.v0) / (H - RULER);
-    return { x: [now.t[0] < was.t[0] - px ? X(now.t[0]) : Infinity, now.t[1] > was.t[1] + px ? X(now.t[1]) : -Infinity], y: [now.v[1] > was.v[1] + py ? yAt(now.v[1]) : Infinity, now.v[0] < was.v[0] - py ? yAt(now.v[0]) : -Infinity] };
+  function endsOf(d) { // where the sides of the group are now, so that a group that has reached its limit does not move the view; not in a direction it is not going at all
+    const now = outerOf(new Map([...changing(d, c => preview.get(c.uid) || c.prop.keys)].filter(([id]) => d.from.has(id)))), still = [Infinity, -Infinity], up = d.h.curve.kind === 'n' && d.axis !== 'x' && !d.mods.altKey;
+    return { x: d.axis === 'y' ? still : now.t.map(X), y: up ? [yAt(now.v[1]), yAt(now.v[0])] : still };
   }
   function follow(dt) {
     const d = drag, flag = d && d.type === 'work' && d.go; if (d && (d.type === 'nudge' || d.type === 'field' && d.go)) return followField(d, dt); if (!flag && (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods)) return;
@@ -1196,7 +1197,7 @@
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
-    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
+    else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; remember(r); write(r, 'Delete keyframes', new Map()); } }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (nudge) { dropNudge(); layersUI(); } else if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
@@ -1675,7 +1676,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
     cv.focus(); if (busy || settling || drag) return; if (!shown.length) return Boot.say('Select the layers or parameters to tidy up first.');
     const out = new Map(); let n = 0;
     shown.forEach(c => { if (out.has(c.uid) || !c.prop.keys.length) return; const all = curves.filter(x => x.uid === c.uid), gone = find(all.length ? all : [c]); if (!gone.length) return; out.set(c.uid, C.withoutKeys(c.prop, gone)); n += gone.length; });
-    if (!n) return Boot.say(none); Boot.say(done(n)); write(out, label, new Map());
+    if (!n) return Boot.say(none); Boot.say(done(n)); remember(out); write(out, label, new Map());
   }
   $('unused').onclick = () => tidy(l => C.unusedKeys(l, S.fd), 'Delete unused keyframes', 'No unused keyframes in the graph.', n => n === 1 ? 'Deleted 1 unused keyframe. The curves stay the same.' : 'Deleted ' + n + ' unused keyframes. The curves stay the same.');
   $('single').onclick = () => tidy(l => l[0].prop.keys.length === 1 ? [0] : [], 'Delete single keyframes', 'No parameter in the graph has only one keyframe.', n => n === 1 ? '1 parameter had only one keyframe. It is gone, the value stays.' : n + ' parameters had only one keyframe. Those are gone, the values stay.');
