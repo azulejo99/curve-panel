@@ -343,6 +343,8 @@ $.global.CurvePanel = (function () {
     function setTime(req) { var c = getComp(); if (c && Math.abs(c.time - req.t) > 0.000001) { c.time = req.t; } return true; }
     // 16 and 2035 are After Effects' own menu command numbers for Undo and Redo
     function history(req) { var before = revision(); app.executeCommand(req.redo ? 2035 : 16); return { before: before, after: revision() }; }
+    // Starts the preview, or stops it when it is running, like the space bar. 2415 is After Effects' number for that key, for when the menu has another name for it
+    function play() { var id = 0; try { id = app.findMenuCommandId("Play Current Preview"); } catch (e) { id = 0; } app.executeCommand(id || 2415); return { id: id || 2415, named: !!id }; }
     function select(req) {
         var c = getComp(), want = {}, i, L;
         if (!c) { return false; }
@@ -551,7 +553,7 @@ $.global.CurvePanel = (function () {
     }
     function info() { return { version: app.version, os: $.os, revision: app.project.revision !== undefined }; }
 
-    return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), select: guard(select),
+    return { poll: guard(poll), read: guard(read), scan: guard(scan), names: guard(names), setTime: guard(setTime), history: guard(history), play: guard(play), select: guard(select),
              apply: guard(apply), paste: guard(paste), separate: guard(separate), loop: guard(loop), rename: guard(rename), setWork: guard(setWork), info: guard(info) };
 }());
 "loaded";
