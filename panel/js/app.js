@@ -697,14 +697,14 @@
     if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; if (ctrl) ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
-  const pivot = { x: .5, y: .5 }, OUT = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right
+  const pivot = { x: .5, y: .5 }, LEAST = 22, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other
   function frame() {
     if (!opt.transform || retiming || !S || !S.comp) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
     selection().forEach((ks, c) => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); if (c.kind === 'n') tall = true; keys.forEach((key, k) => {
       if (!C.isPicked(keys, key, ks)) return; const x = X(key.t), y = s.y(w.val(k)); n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); });
     if (n < 2) return null;
-    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1 }; q.many = groups(selection()).n > 1; q.rows = groups(movable(selection())).n > 1; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
+    const q = { x0, x1, y0, y1, wide: x1 - x0 > 1, tall: tall && y1 - y0 > 1, ox: Math.max(0, (LEAST - x1 + x0) / 2), oy: Math.max(0, (LEAST - y1 + y0) / 2) }; q.many = groups(selection()).n > 1; q.rows = groups(movable(selection())).n > 1; q.px = x0 + (x1 - x0) * pivot.x; q.py = y0 + (y1 - y0) * pivot.y; return q;
   }
   // What a stagger spreads out, from top to bottom: the layers in their order, or with a single layer its parameters
   const movable = sel => new Map([...sel].filter(([c]) => c.kind === 'n')); // what can go up and down
@@ -715,7 +715,7 @@
   function grips(q) { // sx, sy: which side it pulls, -1 for left or top
     const out = []; for (const sx of [-1, 0, 1]) for (const sy of [-1, 0, 1]) {
       if ((!sx && !sy) || (sx && !q.wide && (sy || !q.rows)) || (sy && !q.tall && (sx || !q.many))) continue;
-      out.push({ sx, sy, flat: sy ? !q.tall : !q.wide, x: sx ? (sx < 0 ? q.x0 - OUT : q.x1 + OUT) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - OUT : q.y1 + OUT) : (q.y0 + q.y1) / 2 });
+      out.push({ sx, sy, flat: sy ? !q.tall : !q.wide, x: sx ? (sx < 0 ? q.x0 - q.ox : q.x1 + q.ox) : (q.x0 + q.x1) / 2, y: sy ? (sy < 0 ? q.y0 - q.oy : q.y1 + q.oy) : (q.y0 + q.y1) / 2 });
     } return out;
   }
   /* Boxes with numbers and the graph point at each other: with the mouse on a box, or while its numbers are being changed, that handle stands out in the graph;
@@ -749,39 +749,44 @@
   Object.keys(PARTS).forEach(id => { $(id).addEventListener('mouseenter', () => { overBox = PARTS[id]; dirty = true; }); $(id).addEventListener('mouseleave', () => { overBox = ''; dirty = true; }); });
   ['focusin', 'focusout'].forEach(n => $('fields').addEventListener(n, () => { dirty = true; }));
   let hot = ''; // the point of the box the mouse is on
-  const first = (grip, hk, hh) => grip && !(hk && hk.d <= grip.d) && !(hh && hh.d <= grip.d); // a point of the box or a keyframe or handle close to it: the nearest one
+  // A point of the box or a keyframe or handle close to it: the nearest one. With a keyframe right under the point, its middle is the keyframe and the arms of the plus sign around it are the point.
+  const first = (grip, hk, hh) => { if (!grip) return false; const under = hk && Math.abs(hk.d - grip.far) < 2.5; return !(hk && (under ? hk.d < 5.5 : hk.d <= grip.d)) && !(hh && hh.d <= grip.d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < (hot === o.sx + ',' + o.sy ? 12 : 8) && r < d) { d = r; best = o; best.d = r; } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); if (r < (near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 16 : hot === o.sx + ',' + o.sy ? 13 : 10) && r < d) { d = r; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
   function inBox(x, y) {
-    const q = !outside(x, y) && x >= AXIS && frame(); if (!q || x < q.x0 - OUT || x > q.x1 + OUT || y < q.y0 - OUT || y > q.y1 + OUT) return null;
+    const q = !outside(x, y) && x >= AXIS && frame(); if (!q || x < q.x0 - q.ox || x > q.x1 + q.ox || y < q.y0 - q.oy || y > q.y1 + q.oy) return null;
     let best = null, d = Infinity; const free = [...selection().keys()].some(c => c.kind === 'n'); // one that can go up and down, if there is any
     selection().forEach((ks, c) => { if (free && c.kind !== 'n') return; const w = C.view(c, c.prop.keys), sc = scaleOf(c); ks.forEach(k => { const r = Math.hypot(X(w.keys[k].t) - x, sc.y(w.val(k)) - y); if (r < d) { d = r; best = { curve: c, k }; } }); });
     return best;
   }
   function hitPivot(x, y) { // around a keyframe the ring of the anchor can still be grabbed, just outside the keyframe itself
     const q = !outside(x, y) && frame(); if (!q) return null;
-    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y); return r < 11 && !(k && k.d < 5.5) ? q : null;
+    const r = Math.hypot(q.px - x, q.py - y), k = hitKey(x, y), o = hitGrip(x, y), room = !o ? 11 : near(o.x, q.px, 3) && near(o.y, q.py, 3) ? 10 : r <= o.far ? 11 : 0; return r < room && !(k && k.d < 5.5) ? q : null; // on a point of the box: the ring is the anchor, further out is the point
   }
   let holding = ''; // the selection the anchor was placed for; any other selection starts with the anchor in the middle again
+  const sharp = v => Math.floor(v) + .5; // the middle of the pixel a line falls on: crisp, and never more than half a pixel off the keyframe
+  function plusses(l) { // the points of the box: thin plus signs, long enough to stick out from under a keyframe
+    g.beginPath(); l.forEach(([x, y]) => { x = sharp(x); y = sharp(y); g.moveTo(x - 9, y); g.lineTo(x + 9, y); g.moveTo(x, y - 9); g.lineTo(x, y + 9); }); g.strokeStyle = BLUE; g.lineWidth = .75; g.stroke(); g.lineWidth = 1;
+  }
   // While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays
   function drawLean() {
-    const d = drag, q = d.q, x0 = q.x0 - OUT, x1 = q.x1 + OUT, y0 = q.y0 - OUT, y1 = q.y1 + OUT, r = v => Math.round(v) + .5, by = d.sy ? X((d.far || 0) * S.fd) - X(0) : d.lift || 0;
+    const d = drag, q = d.q, x0 = q.x0 - q.ox, x1 = q.x1 + q.ox, y0 = q.y0 - q.oy, y1 = q.y1 + q.oy, r = sharp, by = d.sy ? X((d.far || 0) * S.fd) - X(0) : d.lift || 0;
     const lean = d.sy ? (x, y) => [x + by * (d.sy > 0 ? y - y0 : y1 - y) / (y1 - y0), y] : (x, y) => [x, y + by * (d.sx > 0 ? x - x0 : x1 - x) / (x1 - x0)];
     const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => lean(x, y)).map(([x, y]) => d.sy ? [x, r(y)] : [r(x), y]), G = grips(q).map(o => lean(o.x, o.y));
     g.beginPath(); c.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = 'rgba(74,163,255,.07)'; g.fill(); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.stroke(); g.lineWidth = 1;
-    g.fillStyle = BLUE; G.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }); if (opt.instant) cv.dataset.lean = JSON.stringify(c); // read by the tests
+    plusses(G); if (opt.instant) cv.dataset.lean = JSON.stringify(c); // read by the tests
   }
   function drawFrame(under) {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
     const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.x, o.y]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
     if (under) {
-    const r = v => Math.round(v) + .5, x0 = r(q.x0 - OUT), y0 = r(q.y0 - OUT), x1 = r(q.x1 + OUT), y1 = r(q.y1 + OUT), G = grips(q);
-    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; g.fillStyle = BLUE; G.forEach(o => { g.beginPath(); g.arc(o.x, o.y, 3, 0, 7); g.fill(); }); return;
+    const r = sharp, x0 = r(q.x0 - q.ox), y0 = r(q.y0 - q.oy), x1 = r(q.x1 + q.ox), y1 = r(q.y1 + q.oy), G = grips(q);
+    g.fillStyle = 'rgba(74,163,255,.07)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.strokeStyle = 'rgba(74,163,255,.6)'; g.lineWidth = .5; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.lineWidth = 1; plusses(G.map(o => [o.x, o.y])); return;
     }
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
@@ -823,8 +828,8 @@
   }
   function spots(q) { // where the anchor catches: on keyframes and on the eight points of the box
     const out = []; shown.forEach(c => { const w = C.view(c, keysOf(c)), s = scaleOf(c); w.keys.forEach((key, k) => out.push({ x: X(key.t), y: s.y(w.val(k)) })); });
-    // The box is drawn a little outside the keyframes; the anchor lands level with the keyframes, whether it comes near that spot or near the dot
-    grips(q).forEach(o => out.push({ x: o.x - o.sx * OUT, y: o.y - o.sy * OUT, dot: o })); return out;
+    // A very thin box is drawn a little outside the keyframes; the anchor lands level with the keyframes, whether it comes near that spot or near the point
+    grips(q).forEach(o => out.push({ x: o.x - o.sx * q.ox, y: o.y - o.sy * q.oy, dot: o })); return out;
   }
   function dragPivot(d, p) { // catches on the nearest spot; free everywhere else, also along the sides
     const q = d.q, x = p.x - d.dx, y = p.y - d.dy, on = (v, a, b) => b - a < 1 ? .5 : (v - a) / (b - a), away = o => Math.hypot(o.x - x, o.y - y); let best = { x, y }, far = 11;
@@ -956,7 +961,7 @@
     const alone = e.shiftKey && (e.ctrlKey || e.altKey), [dx, dy] = straight(d, p.x - d.x, p.y - d.y, e.shiftKey && !alone), q = d.h.side === 'o' ? 1 : -1, len = d.vx * d.vx + d.vy * d.vy;
     const mode = e.ctrlKey ? 'length' : e.altKey ? 'angle' : 'free';
     const dInf = mode === 'length' ? d.i * (((d.vx + dx) * d.vx + (d.vy + dy) * d.vy) / len - 1) : q * (T(dx) - T(0)) / d.dt * 100;
-    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, !opt.prop); d.tip = handleTip(d);
+    preview = C.dragHandles(d.sel, d.h, dInf, dy * d.sc.per, mode, alone, !evenly()); d.tip = handleTip(d);
   }
   // The shown keyframes that stay where they are during a drag, as [parameter, time, curve, number]
   function stays(sel) {
@@ -978,7 +983,7 @@
       });
     };
     look(home, d.h.k, true);
-    if (best === null && !opt.prop) { let n = 0; d.sel.forEach((ks, c) => { if (c.kind === 'n') ks.forEach(k => { if (n++ < 300 && !(c === home && k === d.h.k)) look(c, k, false); }); }); }
+    if (best === null && !evenly()) { let n = 0; d.sel.forEach((ks, c) => { if (c.kind === 'n') ks.forEach(k => { if (n++ < 300 && !(c === home && k === d.h.k)) look(c, k, false); }); }); }
     d.level = at; d.hook = hook; return best === null ? dy : best;
   }
   function dragKey(d, p, e) {
@@ -996,7 +1001,7 @@
     if (e.altKey) {
       if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
       preview = C.splitKeys(d.sel, wayOf(T(dx) - T(0)), step());
-    } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, !opt.prop);
+    } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, !evenly());
     d.dT = e.altKey ? wayOf(T(dx) - T(0)) : Math.abs(dT) < 1e-6 ? 0 : dT;
     const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
     d.tip = e.altKey ? canSplit && keyTip(d, wayOf(T(dx) - T(0)), true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
@@ -1760,8 +1765,9 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { $('flat').classList.toggle('on', !!opt.flat); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap', 'free'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap', 'free'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
+  const evenly = () => !!opt.prop || viewNow() === 'positive'; // proportional; always in Relative plus, and the button keeps its own setting for the other views
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap', 'free'].forEach(k => $(k).classList.toggle('on', k === 'prop' ? evenly() : !!opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap', 'free'].forEach(k => { $(k).onclick = () => { if (k === 'prop' && viewNow() === 'positive') { Boot.say('Relative plus always moves proportionally.'); return cv.focus(); } opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
   function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fitHome(); size(); cv.focus(); }
