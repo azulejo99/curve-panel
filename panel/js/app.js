@@ -626,7 +626,7 @@
   const step = () => opt.free ? S.fd / C.clamp(Math.floor(S.fd / .0012), 1, 20) : S.fd, onGrid = t => Math.round((t + S.start) / step()) * step() - S.start, wayOf = t => Math.round(t / step()) * step(), inFrames = t => Math.round(t / S.fd * 100) / 100, timeStep = n => opt.free ? wayOf(n * S.fd) / S.fd : Math.round(n);
   // ---------- transform box ----------
   /* ---------- retime ----------
-     With the tool on, the selected keyframes get a line at their start and end. A click in between adds a line, dragging one retimes both sides of it, Alt+click takes it away.
+     With the tool on, the selected keyframes get a line at their start and end. Ctrl+click in between adds a line, Ctrl+click on one takes it away, dragging one retimes both sides of it.
      The middle of a line is thicker: that part takes the keyframes along. The thin part above and below it only moves the line itself.
      The lines belong to where the selected keyframes are, so undo brings back the lines as well. */
   let retiming = false, ghostLine = null, over = false; /* over: the mouse is in the graph */ const cuts = new Map(), GOLD = '#ffd34d';
@@ -637,7 +637,7 @@
   }
   function setRetime(on) {
     if (on && !(S && S.comp && linesOf(selection()))) { retiming = false; toggles(); return Boot.say('Select the keyframes to retime first, at least two at different times. Ctrl+A selects everything in the graph.'); }
-    retiming = on; cuts.clear(); ghostLine = null; cv.style.cursor = ''; hot = ''; if (on) Boot.say('Click to add a line. Drag its thick middle to retime, or a thin end to move only the line. Alt+click takes it away.'); toggles(); refresh();
+    retiming = on; cuts.clear(); ghostLine = null; cv.style.cursor = ''; hot = ''; if (on) Boot.say('Ctrl+click adds a line, or takes one away. Drag its thick middle to retime, or a thin end to move only the line.'); toggles(); refresh();
   }
   const thick = () => [RULER + (H - RULER) * .34, RULER + (H - RULER) * .66], inThick = y => { const [a, b] = thick(); return y >= a && y <= b; };
   function hitLine(l, x) { let best = -1, d = 7; l.forEach((t, n) => { const r = Math.abs(X(t) - x); if (r < d) { d = r; best = n; } }); return best; }
@@ -648,10 +648,10 @@
   function pressRetime(x, y, e) { // true when the press belongs to the tool
     const sel = selection(), l = linesOf(sel); if (!l) return false; const near = hitLine(l, x); let n = near;
     if (n < 0) {
-      if (x < X(l[0]) || x > X(l[l.length - 1])) return false; if (e.altKey) return true;
+      if (x < X(l[0]) || x > X(l[l.length - 1])) return false; if (!e.ctrlKey) return true; // a plain click between the lines does nothing, so the selection is not lost by accident
       const t = newLine(sel, l, x); if (t === null) return true; l.push(t); l.sort((a, b) => a - b); n = l.indexOf(t);
-    } else if (e.altKey) { if (n > 0 && n < l.length - 1) l.splice(n, 1); ghostLine = null; refresh(); return true; }
-    ghostLine = null; drag = { type: 'retime', slide: !inThick(y), n, x, grab: X(l[n]) - x, sel, from: l.slice(), to: l.slice(), room: C.retimeRoom(sel, l, n, step()) }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); refresh(); return true;
+    } else if (e.ctrlKey) { if (n > 0 && n < l.length - 1) l.splice(n, 1); ghostLine = null; refresh(); return true; }
+    ghostLine = null; drag = { type: 'retime', slide: near < 0 || !inThick(y), n, x, grab: X(l[n]) - x, sel, from: l.slice(), to: l.slice(), room: C.retimeRoom(sel, l, n, step()) }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); refresh(); return true;
   }
   function dragRetime(d, p) {
     if (!d.go && Math.abs(p.x - d.x) < 3) return; d.go = true; const n = d.n, was = d.from[n], g = step(), up = t => Math.ceil((t + S.start) / g - 1e-4) * g - S.start, down = t => Math.floor((t + S.start) / g + 1e-4) * g - S.start;
@@ -672,22 +672,25 @@
   }
   function drawRetime() {
     if (opt.instant) cv.dataset.retime = ''; if (!retiming) return; const d = drag && drag.type === 'retime' ? drag : null, l = d ? d.to : busy || settling ? (cuts.get([...cuts.keys()].pop())) : linesOf(selection()); if (!l) return;
-    const a = X(l[0]), b = X(l[l.length - 1]), at = d ? d.n : ghostLine === null ? hitLine(l, mouse.x) : -1; g.save(); g.fillStyle = 'rgba(255,211,77,.025)'; g.fillRect(a, RULER, b - a, H - RULER); g.strokeStyle = g.fillStyle = GOLD;
+    const a = X(l[0]), b = X(l[l.length - 1]), at = d ? d.n : ghostLine === null ? hitLine(l, mouse.x) : -1, off = !d && ctrlOver && at > 0 && at < l.length - 1; // off: a click takes this one away
+     g.save(); g.fillStyle = 'rgba(255,211,77,.025)'; g.fillRect(a, RULER, b - a, H - RULER); g.strokeStyle = g.fillStyle = GOLD;
     const line = (t, alpha, width, dash) => { const x = Math.round(X(t)) + .5; g.globalAlpha = alpha; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke(); g.setLineDash([]); return x; };
     if (d && d.go) line(d.from[d.n], .3, 1, [3, 4]); if (ghostLine !== null && !d) line(ghostLine, .28, 1, [4, 4]);
     l.forEach((t, n) => { const edge = !n || n === l.length - 1, x = line(t, n === at ? .7 : edge ? .22 : .4, 1); const [y0, y1] = thick(), mid = n === at && (d ? !d.slide : inThick(mouse.y)); g.globalAlpha = mid ? .8 : edge ? .35 : .5; g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke(); g.lineCap = 'butt'; g.globalAlpha = n === at ? .7 : edge ? .22 : .4; [RULER + 5, H - 5].forEach(y => { g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 4, y); g.lineTo(x, y + 4); g.lineTo(x - 4, y); g.fill(); }); });
     // Arrow tips on both sides of the line under the mouse: it can go left and right. Drawn here, because another mouse cursor would flicker
     const on = at >= 0 && (d || (mouse.y >= RULER && mouse.y <= H && over)); if (on) {
       const x = Math.round(X(l[at])) + .5, y = C.clamp(mouse.y - 12, RULER + 22, H - 22); g.globalAlpha = 1; g.lineCap = g.lineJoin = 'round';
-      [['#1b1b1b', 3.6, 1], [GOLD, 1.2, .8]].forEach(([colour, wide, alpha]) => { g.globalAlpha = alpha; g.strokeStyle = colour; g.lineWidth = wide; [-1, 1].forEach(s => { g.beginPath(); g.moveTo(x + s * 6, y - 4); g.lineTo(x + s * 10, y); g.lineTo(x + s * 6, y + 4); g.stroke(); }); });
+      [['#1b1b1b', 3.6, 1], [GOLD, 1.2, .8]].forEach(([colour, wide, alpha]) => { g.globalAlpha = alpha; g.strokeStyle = colour; g.lineWidth = wide; if (off) { g.beginPath(); g.moveTo(x + 7, y - 4); g.lineTo(x + 15, y + 4); g.moveTo(x + 15, y - 4); g.lineTo(x + 7, y + 4); g.stroke(); } else [-1, 1].forEach(s => { g.beginPath(); g.moveTo(x + s * 6, y - 4); g.lineTo(x + s * 10, y); g.lineTo(x + s * 6, y + 4); g.stroke(); }); });
     }
-    g.restore(); if (opt.instant) { cv.dataset.retime = JSON.stringify(l.map(X)); cv.dataset.arrows = on ? at : ''; }
+    g.restore(); if (opt.instant) { cv.dataset.retime = JSON.stringify(l.map(X)); cv.dataset.arrows = on ? (off ? 'x' : '') + at : ''; }
   }
   /* Where a click would put a line; true while the mouse is in the tool's area. The mouse stays the plain arrow there: After Effects sets it back to the arrow at every check,
      so any other one would flicker. The line under it getting thicker, or the dashed one, shows what a click does. */
-  function overRetime(p) {
+  let ctrlOver = false; // Ctrl is held: a click adds or removes a line
+  function overRetime(p, ctrl) {
+    ctrlOver = ctrl;
     const sel = selection(), l = p.y >= RULER && p.y <= H && linesOf(sel), was = ghostLine; ghostLine = null; dirty = true; if (!l) return false; if (hitLine(l, p.x) >= 0) return true;
-    if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; ghostLine = newLine(sel, l, p.x); return true;
+    if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; if (ctrl) ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
   const pivot = { x: .5, y: .5 }, OUT = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right
@@ -868,7 +871,7 @@
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
   cv.addEventListener('mouseleave', () => { over = false; if (retiming) dirty = true; if (!drag) { cv.style.cursor = ''; hot = ''; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
   function boxCursor(p, ctrl) { if (!ctrl && hitPivot(p.x, p.y)) return 'pointer'; const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return o ? o.flat || (ctrl && !o.sx && o.q.many) ? 'ew-resize' : gripCursor(o) : ''; }
-  cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) hot = ''; if (retiming && i < 0 && S && S.comp) { if (overRetime(p, e.ctrlKey)) { hot = ''; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -1157,7 +1160,7 @@
   });
   $('pop').addEventListener('blur', () => { closePop(); if (nudge && nudge.el === $('pop')) endNudge(); });
 
-  ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => { if (drag && drag.type === 'field' && drag.go && e.key === 'Control') fieldDrag(drag, e.ctrlKey); if (drag && drag.type === 'grip' && drag.go && /Control|Shift/.test(e.key)) { drag.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(drag, mouse, drag.mods); dirty = true; fieldsUI(); } }));
+  ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => { if (e.key === 'Control' && retiming && !drag && over && S && S.comp) overRetime(mouse, e.ctrlKey); if (drag && drag.type === 'field' && drag.go && e.key === 'Control') fieldDrag(drag, e.ctrlKey); if (drag && drag.type === 'grip' && drag.go && /Control|Shift/.test(e.key)) { drag.mods = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }; dragGrip(drag, mouse, drag.mods); dirty = true; fieldsUI(); } }));
 
   // ---------- keys ----------
   const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);
