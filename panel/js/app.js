@@ -1030,9 +1030,24 @@
     if (!opt.stacked) one('v0', 'v1', RULER, H, d.box.v.slice(0, 2), d.now.y, [d.q.y0, d.q.y1].sort((x, y) => x - y), d.at.y, mouse.y, true);
     if (any) { d.home = d.home || V; V = n; redrag(d); dirty = true; fieldsUI(); } return any;
   }
+  /* Moving several keyframes together: all of them that were in the picture stay in it, wherever they are grabbed. The view opens up a little at the side they go out at, and
+     travels along from the moment they touch the edge: it follows them, not the mouse. */
+  const minMax = l => [Math.min(...l), Math.max(...l)], outerOf = m => { const l = [...m.values()]; return { t: minMax(l.map(q => q.t)), v: minMax(l.map(q => q.v)) }; };
+  function carry(d, dt) {
+    const v = d.begin = d.begin || V; if (!d.from) d.from = new Map([...changing(d, c => c.prop.keys)].filter(([, q]) => q.t >= v.t0 && q.t <= v.t1 && q.v >= v.v0 && q.v <= v.v1));
+    if (d.from.size < 2) return false; const seen = () => outerOf(new Map([...changing(d, c => preview.get(c.uid) || c.prop.keys)].filter(([id]) => d.from.has(id)))), was = outerOf(d.from), now = seen(), e = plainly() ? 1 : 1 - Math.exp(-dt / .05), n = Object.assign({}, V); let any = false;
+    [['t', W - AXIS], ['v', H - RULER]].forEach(([a, len]) => { const lo = a + 0, hi = a + 1, size = V[hi] - V[lo], per = size / len, first = (v[hi] - v[lo]) / len; if ((a === 'v' && opt.stacked) || size > 2.5 * (v[hi] - v[lo])) return;
+      const under = Math.min(16, (was[a][0] - v[lo]) / first) * per - (now[a][0] - V[lo]), over = Math.min(16, (v[hi] - was[a][1]) / first) * per - (V[hi] - now[a][1]);
+      if (now[a][0] < was[a][0] - per && under > per / 2) { n[lo] -= under * e; any = true; } if (now[a][1] > was[a][1] + per && over > per / 2) { n[hi] += over * e; any = true; } });
+    if (any) { d.home = d.home || V; V = n; redrag(d); dirty = true; fieldsUI(); if (!preview) return true; }
+    // Where the sides of the group were on screen at the start: from there they move as far as the mouse, whatever the view does meanwhile
+    if (!d.rim) { const x = t => AXIS + (t - v.t0) / (v.t1 - v.t0) * (W - AXIS), h = q => H - (q - v.v0) / (v.v1 - v.v0) * (H - RULER); d.rim = { x: was.t.map(x), y: [h(was.v[1]), h(was.v[0])] }; }
+    const r = any ? seen() : now, y = q => H - (q - V.v0) / (V.v1 - V.v0) * (H - RULER), px = (V.t1 - V.t0) / (W - AXIS), py = (V.v1 - V.v0) / (H - RULER), t = r.t[0] < was.t[0] - px, u = r.t[1] > was.t[1] + px, down = r.v[0] < was.v[0] - py, up = r.v[1] > was.v[1] + py;
+    d.ends = { x: [t ? X(r.t[0]) : Infinity, u ? X(r.t[1]) : -Infinity], y: [up ? y(r.v[1]) : Infinity, down ? y(r.v[0]) : -Infinity] }; return true;
+  }
   function follow(dt) {
     const d = drag, flag = d && d.type === 'work' && d.go; if (d && (d.type === 'nudge' || d.type === 'field' && d.go)) return followField(d, dt); if (!flag && (!d || !['key', 'handle', 'grip'].includes(d.type) || !d.go || !preview || !d.mods)) return;
-    if (d.type === 'grip') { spill(d, dt); if (!preview) return; }
+    if (d.type === 'grip') { spill(d, dt); if (!preview) return; } const group = d.type === 'key' && carry(d, dt) && d.ends; if (!flag && !preview) return;
     const slack = (d.stagger ? d.catch : S.fd) / (V.t1 - V.t0) * (W - AXIS) / 2 + 12; let kx, ky;
     if (flag) kx = X(d.now[d.side]); else if (d.type === 'grip') { kx = d.at.x; ky = d.at.y; }
     else {
@@ -1041,13 +1056,14 @@
       if (d.type === 'handle') { const w = C.view(c, preview.get(c.uid)), o = w.offset(d.h.k, d.h.side); kx = X(key.t + o.t); ky = d.sc.y(w.val(d.h.k) + o.v); }
     }
     // Nothing moves until the mouse goes further out than where it started, nor when the keyframe itself has stopped, for example at 100 %
+    const speed = over => { const u = C.clamp(Math.abs(over) / RAMP, 0, 1); return Math.sign(over) * u * (.3 + .7 * u) * 1.1; }; // screens per second
+    const shove = (by, rim, ends, lo, hi, slack) => { const over = Math.max(0, rim[1] + by - Math.max(hi - 4, rim[1] + 8)), under = Math.min(0, rim[0] + by - Math.min(lo + 4, rim[0] - 8)); return speed(over && ends[1] > hi - 40 - slack ? over : under && ends[0] < lo + 40 + slack ? under : 0); };
     const push = (at, start, key, lo, hi, slack) => {
       const far = Math.max(hi - ZONE, Math.min(start + 8, hi - 4)), near = Math.min(lo + ZONE, Math.max(start - 8, lo + 4));
-      const over = at > far && key > far - slack ? at - far : at < near && key < near + slack ? at - near : 0, u = C.clamp(Math.abs(over) / RAMP, 0, 1);
-      return Math.sign(over) * u * (.3 + .7 * u) * 1.1; // screens per second
+      return speed(at > far && key > far - slack ? at - far : at < near && key < near + slack ? at - near : 0);
     };
     const ease = 1 - Math.exp(-dt / .13), v = d.vel = d.vel || { x: 0, y: 0 };
-    v.x += (push(mouse.x, flag ? d.x : d.px, kx, AXIS, W, slack) - v.x) * ease; v.y += flag ? 0 : (push(mouse.y, d.py, ky, RULER, H, 14) - v.y) * ease;
+    v.x += ((group ? shove(mouse.x - d.px, d.rim.x, group.x, AXIS, W, slack) : push(mouse.x, flag ? d.x : d.px, kx, AXIS, W, slack)) - v.x) * ease; v.y += flag ? 0 : ((group && !opt.stacked ? shove(mouse.y - d.py, d.rim.y, group.y, RULER, H, 14) : push(mouse.y, d.py, ky, RULER, H, 14)) - v.y) * ease;
     if (Math.abs(v.x) < .002) v.x = 0; if (Math.abs(v.y) < .002) v.y = 0; if (!v.x && !v.y) return;
     const home = d.home = d.home || V, side = (a, b, a0, b0, speed) => { // speed > 0 moves towards b
       const span = b - a, full = b0 - a0, step = speed * dt * span, lag = step * (1 - .5 * C.clamp((1.8 * full - span) / (.4 * full), 0, 1));
