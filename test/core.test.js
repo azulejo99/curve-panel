@@ -428,3 +428,8 @@ test('snap to frames: the closest frame, never two on one, never past another ke
   A.deepEqual(run([0, 4.9, 5.1, 5.2, 9], [1, 2, 3]), [[0, 5, 6, 7, 9], 3, 0]); A.deepEqual(run([4.8, 5, 8], [0]), [[4, 5, 8], 1, 0]); A.deepEqual(run([5, 5.3, 6], [1]), [null, 0, 1]);
   A.deepEqual(run([5.3, 5.4], [0, 1]), [[5, 6], 2, 0]); A.deepEqual(run([0, 4.4, 8.7], [1, 2], .5), [[0, 4, 9], 2, 0]);
 });
+
+test('align to a time: the first of every parameter goes there, the rest keep their distance', () => {
+  const mk = (id, ts) => C.buildCurves(id, { path: [1], dims: 1, kind: 'n', label: 'x', keys: ts.map((t, o) => ({ t, v: [o], o, it: 'L', ot: 'L', ei: [[0, 16.7]], eo: [[0, 16.7]] })) })[0], a = mk(1, [0, 1, 2]), b = mk(2, [.5, 3]);
+  const r = C.alignTo(new Map([[a, [1, 2]], [b, [0]]]), 1.4); const t = c => r.get(c.uid).map(k => +k.t.toFixed(3)); A.deepEqual(t(a), [0, 1.4, 2.4]); A.deepEqual(t(b), [1.4, 3]); A.equal(C.alignTo(new Map([[a, [1]]]), 1), null);
+});

@@ -1175,13 +1175,14 @@
     if (e.ctrlKey && !e.altKey && k === 67) { e.preventDefault(); return ready(copy); }
     if (e.ctrlKey && !e.altKey && k === 86) { e.preventDefault(); return ready(pasteKeys); }
     if (e.ctrlKey && !e.altKey && k === 90) { e.preventDefault(); return history(e.shiftKey); }
+    if ((k === 37 || k === 39) && !e.ctrlKey) { e.preventDefault(); if (S && S.comp && (nudge || (!drag && count()))) arrow('keyTime', null, arrowStep(e, 'keyTime')); return; }
     if (e.ctrlKey || e.altKey) return;
     if (k === 49 || k === 50) held[k - 48] = true;
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; write(r, 'Delete keyframes', new Map()); } }); }
-    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
+    else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (nudge) { dropNudge(); layersUI(); } else if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
   window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
@@ -1335,11 +1336,11 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
     sel.forEach((ks, c) => { const keys = keysOf(c), now = Object.assign({}, c, { prop: Object.assign({}, c.prop, { keys }) }); keys.forEach((key, k) => { if (C.isPicked(keys, key, ks)) { const v = C.readField(now, k, f, S.fd, S.start); if (v !== null) vals.push(shownNum(v)); } }); });
     return !vals.length ? '' : vals.every(v => v === vals[0]) ? vals[0] : 'mixed';
   }
-  // Arrow keys in a box: the graph follows at once, and a run of presses is written as one undo step
+  // Arrow keys in a box: the graph follows at once, and a run of presses is written as one undo step. Without a box (el is null): left and right in the graph move the keyframes
   let nudge = null;
-  const arrowStep = (e, f) => (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' && !opt.free ? 1 : .1) : 1);
+  const arrowStep = (e, f) => (/Up|Right/.test(e.key) ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' && !opt.free ? 1 : .1) : 1);
   function arrow(f, el, step) {
-    if (!nudge) nudge = { f, el, total: 0, sel: null, typed: el.value !== el.dataset.was ? C.parseEntry(el.value) : null };
+    if (!nudge) nudge = { f, el, total: 0, sel: null, typed: el && el.value !== el.dataset.was ? C.parseEntry(el.value) : null };
     nudge.total += step; clearTimeout(nudge.timer); showNudge();
   }
   function showNudge() {
@@ -1350,13 +1351,13 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
     }
     const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? timeStep(sum) : Math.round(sum * 100) / 100;
     preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start); drag.tip = preview && fieldTip(n.sel, n.f, n.typed && !n.typed.rel ? null : x);
-    n.el.value = boxText(n.el, n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
+    if (n.el) n.el.value = boxText(n.el, n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
   }
   async function endNudge() {
     const n = nudge; if (!n) return; clearTimeout(n.timer);
     if (!n.sel) { n.timer = setTimeout(endNudge, 25); return; }
-    if (preview) { haunt(); tipUI(); stay(); } nudge = null; drag = null; const r = preview; await write(r, 'Set value', selectedAfter(n.el, r));
-    if (document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = n.el.curve ? rowText(n.el.curve) : boxText(n.el, n.f, selection()); n.el.select(); }
+    if (preview) { haunt(); tipUI(); stay(); } nudge = null; drag = null; const r = preview; await write(r, n.el ? 'Set value' : 'Move keyframes', selectedAfter(n.el, r));
+    if (n.el && document.activeElement === n.el && !nudge) { n.el.value = n.el.dataset.was = n.el.curve ? rowText(n.el.curve) : boxText(n.el, n.f, selection()); n.el.select(); }
   }
   function dropNudge() { if (!nudge) return; clearTimeout(nudge.timer); if (nudge.sel) { const home = drag && drag.home; if (home) glideTo(() => { V = home; }); ghost = null; drag = null; preview = null; frozen = null; } nudge = null; dirty = true; }
   // The number beside each parameter in the list. The boxes themselves are kept while the list is rebuilt, so typing in one is never interrupted.
@@ -1668,6 +1669,10 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
     const r = C.toFrames(sel, S.fd, S.start), left = r.stuck ? r.stuck + (r.stuck === 1 ? ' keyframe stays' : ' keyframes stay') + ' between frames: no free frame there.' : '';
     if (!r.moved) return Boot.say(left || 'These keyframes are already on whole frames.'); if (left) Boot.say(left);
     write(r.keys, 'Keyframes to frames', new Map([...sel].map(([c, ks]) => { const m = r.to.get(c.uid); return [c.id, ks.map(k => { const t = c.prop.keys[k].t; return m.has(t) ? m.get(t) : t; })]; })));
+  };
+  $('toTime').onclick = () => {
+    cv.focus(); if (busy || settling || drag) return; const sel = selection(); if (!sel.size) return Boot.say('Select the keyframes to bring to the CTI first.');
+    const r = C.alignTo(sel, S.t); if (!r) return Boot.say('These keyframes are already at the CTI.'); write(r, 'Align to CTI', timesAfter(r));
   };
   $('middle').onclick = () => {
     cv.focus(); if (busy || settling || drag) return;

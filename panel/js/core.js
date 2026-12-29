@@ -658,6 +658,10 @@
       } });
     return { keys: moved ? replace(whole(sel), (t, uid) => { const m = to.get(uid); return m.has(t) ? m.get(t) : t; }) : null, to, moved, stuck };
   }
+  function alignTo(sel, t) { // of every parameter, the first selected keyframe comes to t and the others keep their distance to it. Null when all are there already
+    const first = new Map(); sel.forEach((ks, c) => ks.forEach(k => first.set(c.uid, Math.min(first.has(c.uid) ? first.get(c.uid) : Infinity, c.prop.keys[k].t))));
+    return [...first.values()].every(f => Math.abs(f - t) < 1e-5) ? null : edit(sel, out => retime(out, sel, (x, uid) => x + t - first.get(uid)), true);
+  }
   // How far line n can go before two keyframes of one curve would end up on the same frame
   function retimeRoom(sel, lines, n, fd) {
     sel = whole(sel);
@@ -930,6 +934,6 @@
     return op.set.length || op.move.length || op.add.length || op.del.length ? op : null;
   }
 
-  root.Core = { toFrames, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
+  root.Core = { alignTo, toFrames, retimeKeys, retimeRoom, stagger, clamp, view, buildCurves, valueAt, distances, dragHandles, dragKeys, duplicateKeys, splitKeys, insertKey, hasTerms, nameMatches, timeGrid, valueGrid, equalHandles, alignTangents, broken, joinTangents, breakTangents, scaleKeys, middle, isFitted, loopRound, loopedAt, endSpeed, flipTime, flipValues, separated, isPicked, copy, pasteValues, pasteEasing, pasteNew, presetFrom, goodPreset, applyPreset, setType, parseEntry, readField, setField, removeKeys, stillThere, unusedKeys, withoutKeys, makeOp, FIELDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
