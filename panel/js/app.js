@@ -567,11 +567,11 @@
         if (on && !way && !retiming && !(drag && drag.stagger)) handles(c, w, k, (side, hx, hy) => {
           const here = part === side && !turn; if (turn && part === side) wedge(x, yy, hx, hy, SIDE[side], w.offset(k, side).v); g.globalAlpha = part && part !== 'key' && part !== side ? .3 : 1;
           g.strokeStyle = here ? SIDE[side] : '#9a9a9a'; g.lineWidth = here ? 2 : 1; g.beginPath(); g.moveTo(x, yy); g.lineTo(hx, hy); g.stroke(); g.lineWidth = 1;
-          if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 9, 0, 7); g.fill(); g.globalAlpha = 1; }
-          g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, here ? 5.5 : 4, 0, 7); g.fill(); g.globalAlpha = 1;
+          if (here) { g.globalAlpha = .3; g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, 8, 0, 7); g.fill(); g.globalAlpha = 1; }
+          g.fillStyle = SIDE[side]; g.beginPath(); g.arc(hx, hy, here ? 4.5 : 3.2, 0, 7); g.fill(); g.globalAlpha = 1;
         });
-        if (on && part === 'key') { g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(x - 8, yy - 8, 16, 16); }
-        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 4, yy - 4, 8, 8); g.fill(); g.stroke();
+        if (on && part === 'key') { g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(x - 7, yy - 7, 14, 14); }
+        g.fillStyle = on ? '#fff' : c.color; g.strokeStyle = '#111'; g.beginPath(); g.rect(x - 3.25, yy - 3.25, 6.5, 6.5); g.fill(); g.stroke();
       });
     });
     drawRetime(); if (!(drag && drag.stagger)) drawFrame(false);
@@ -774,22 +774,17 @@
   let ctrl = false; // Ctrl is held: the arrows on the sides show the way a stagger goes
   const holdCtrl = on => { if (ctrl !== on) { ctrl = on; dirty = true; } };
   window.addEventListener('mousemove', e => holdCtrl(e.ctrlKey), true); ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => holdCtrl(e.ctrlKey), true)); window.addEventListener('blur', () => holdCtrl(false));
-  // The colours of the selected curves, running from the bottom left to the top right of the box
-  function hue(x0, y0, x1, y1) {
-    const sel = selection(), all = [...new Set(shown.filter(c => sel.has(c)).map(c => c.color))], l = all.length > 5 ? [0, 1, 2, 3, 4].map(n => all[Math.round(n * (all.length - 1) / 4)]) : all; if (l.length < 2) return l[0] || BLUE;
-    const f = g.createLinearGradient(x0, y1, x1, y0); l.forEach((c, n) => f.addColorStop(n / (l.length - 1), c)); return f;
-  }
-  function paintBox(corners, colour) {
-    g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = colour; g.globalAlpha = .1; g.fill(); g.globalAlpha = .9; g.lineWidth = .75; g.stroke(); g.globalAlpha = g.lineWidth = 1;
+  function paintBox(corners) {
+    g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = '#fff'; g.globalAlpha = .035; g.fill(); g.globalAlpha = .55; g.lineWidth = .5; g.stroke(); g.globalAlpha = g.lineWidth = 1;
   }
   /* The points of the box: small arrows just outside it, pointing to its middle. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
      turn: how far an arrow leans over along with its side. */
-  function arrows(l, colour, both) {
-    const seen = []; g.strokeStyle = colour; g.lineWidth = 1.25; g.lineCap = g.lineJoin = 'round';
+  function arrows(l, both) {
+    const seen = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineCap = g.lineJoin = 'round';
     l.forEach(o => {
-      const tip = (x, y, a, b) => { g.moveTo(x - a * 2 - b * 4, y - b * 2 + a * 4); g.lineTo(x + a * 2, y + b * 2); g.lineTo(x - a * 2 + b * 4, y - b * 2 - a * 4); }, n = Math.hypot(o.sx, o.sy), two = o.flat || (both && o.many), far = two ? AWAY + .5 : AWAY - 1;
+      const n = Math.hypot(o.sx, o.sy), two = o.flat || (both && o.many), h = two ? 3 : 4, w = h / 2, tip = (x, y, a, b) => { g.moveTo(x - a * w - b * h, y - b * w + a * h); g.lineTo(x + a * w, y + b * w); g.lineTo(x - a * w + b * h, y - b * w - a * h); }, far = two ? AWAY + .5 : AWAY - 1;
       g.beginPath(); g.save(); g.translate(sharp(o.ex), sharp(o.ey)); if (o.turn) g.rotate(o.turn);
-      if (two) [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 6, o.sy * far + b * 6, a, b); }); else tip(o.sx * far, o.sy * far, -o.sx / n, -o.sy / n);
+      if (two) [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); else tip(o.sx * far, o.sy * far, -o.sx / n, -o.sy / n);
       g.restore(); g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
     });
     g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) cv.dataset.tips = JSON.stringify(seen); // read by the tests
@@ -805,11 +800,11 @@
     return { up, lean, slope, spots, box: Object.assign({}, q, b, { ox: 0, oy: 0 }), corners: [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => lean(x, y)) };
   }
   function drawLean() {
-    const d = drag, { up, lean, slope, box, corners, spots } = leanBox(d), c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]), xs = c.map(q => q[0]), ys = c.map(q => q[1]), colour = hue(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); paintBox(c, colour);
+    const d = drag, { up, lean, slope, box, corners, spots } = leanBox(d), c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]); paintBox(c);
     // the leaning sides go on and on
-    g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip(); g.strokeStyle = colour; g.globalAlpha = .5; g.beginPath();
+    g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip(); g.strokeStyle = '#fff'; g.globalAlpha = .4; g.beginPath();
     (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], f = (W + H) / Math.max(1, Math.hypot(dx, dy)); g.moveTo(a[0], a[1]); g.lineTo(a[0] - dx * f, a[1] - dy * f); g.moveTo(b[0], b[1]); g.lineTo(b[0] + dx * f, b[1] + dy * f); }); g.stroke(); g.restore();
-    const turn = Math.atan(slope) * (up ? 1 : -1); arrows(grips(box).map(o => { const [ex, ey] = lean(o.ex, o.ey); return Object.assign(o, { ex, ey, turn: (up ? o.sy && !o.sx : o.sx && !o.sy) ? turn : 0 }); }), colour, true);
+    const turn = Math.atan(slope) * (up ? 1 : -1); arrows(grips(box).map(o => { const [ex, ey] = lean(o.ex, o.ey); return Object.assign(o, { ex, ey, turn: (up ? o.sy && !o.sx : o.sx && !o.sy) ? turn : 0 }); }), true);
     if (opt.instant) { cv.dataset.lean = JSON.stringify(c); cv.dataset.held = JSON.stringify(spots); } // read by the tests
   }
   function drawFrame(under) {
@@ -817,8 +812,8 @@
     const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.ex, o.ey]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
     if (under) {
-    const [x0, x1] = [q.x0 - q.ox, q.x1 + q.ox].map(sharp), [y0, y1] = [q.y0 - q.oy, q.y1 + q.oy].map(sharp), colour = hue(x0, y0, x1, y1);
-    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], colour); arrows(grips(q), colour, ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); return;
+    const [x0, x1] = [q.x0 - q.ox, q.x1 + q.ox].map(sharp), [y0, y1] = [q.y0 - q.oy, q.y1 + q.oy].map(sharp);
+    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]); arrows(grips(q), ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); return;
     }
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
