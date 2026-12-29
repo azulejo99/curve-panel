@@ -410,3 +410,14 @@ test('values onto another parameter', () => {
   two.items.forEach(i => { i.layer = 'L'; }); two.layers = ['L']; one.items.forEach(i => { i.layer = 'L'; }); one.layers = ['L'];
   x.layer = y.layer = 'M'; A.deepEqual(to(two, [[x, [0, 1, 2]], [y, [0, 1]]], false), [[180, 90, 180], [7, 8]]); A.deepEqual(to(one, [[x, [0, 1]], [y, [0, 1]]], false), [[180, 90, 3], [180, 90]]); A.deepEqual(to(one, [[x, [0, 1]]], true), [[1, -89, 3]]);
 });
+
+test('retiming on whole frames never drops a keyframe that stood between frames', () => {
+  const key = (t, v, o) => ({ t, v: [v], o, it: 'L', ot: 'L', ei: [[0, 16.7]], eo: [[0, 16.7]] }), prop = { path: [1], dims: 1, kind: 'n', label: 'x', keys: [key(0, 0, 0), key(.4, 1, 1), key(.41, 2, 2), key(1, 3, 3)] }, c = C.buildCurves(1, prop)[0];
+  const out = C.retimeKeys(new Map([[c, [0, 1, 2, 3]]]), [0, 1], [0, .8], .04, 0).get(c.uid); A.equal(out.length, 4); A.ok(out[1].t < out[2].t); A.ok(Math.abs(out[3].t - .8) < 1e-9);
+});
+
+test('retime ripples: the start and end lines push the keyframes outside', () => {
+  const key = (t, o) => ({ t, v: [t * 10], o, it: 'L', ot: 'L', ei: [[0, 16.7]], eo: [[0, 16.7]] }), prop = { path: [1], dims: 1, kind: 'n', label: 'x', keys: [0, 1, 2, 3, 4].map(key) }, c = C.buildCurves(1, prop)[0], sel = new Map([[c, [1, 2]]]);
+  const t = (from, to) => C.retimeKeys(sel, from, to, .04, 0).get(c.uid).map(k => +k.t.toFixed(3));
+  A.deepEqual(t([1, 2], [1, 2.4]), [0, 1, 2.4, 3.4, 4.4]); A.deepEqual(t([1, 2], [1, 1.2]), [0, 1, 1.2, 2.2, 3.2]); A.deepEqual(t([1, 2], [.6, 2]), [-.4, .6, 2, 3, 4]); A.deepEqual(t([1, 1.52, 2], [1, 1.8, 2]), [0, 1, 2, 3, 4]);
+});

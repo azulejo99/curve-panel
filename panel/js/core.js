@@ -614,13 +614,18 @@
     return { keys, sx: real, sy, clipped, merged };
   }
   /* Retime: vertical lines cut the selected keyframes into parts, and moving a line stretches the part on one side and squeezes the one on the other.
-     from and to: the lines before and after, in order. Values stay, handles keep their share of the way, and a keyframe that was smooth stays smooth. */
+     from and to: the lines before and after, in order. Values stay, handles keep their share of the way, and a keyframe that was smooth stays smooth.
+     The other keyframes of the same curves come along: those outside are pushed by as much as the start or the end line moves, a ripple edit. */
+  const whole = sel => new Map([...sel.keys()].map(c => [c, c.prop.keys.map((_, k) => k)]));
   const warp = (from, to) => t => {
     let n = 1; while (n < from.length - 1 && t > from[n]) n++;
-    const a = from[n - 1], b = from[n]; return t <= from[0] - EPS || t >= from[from.length - 1] + EPS ? t : to[n - 1] + (t - a) * (to[n] - to[n - 1]) / (b - a);
+    const a = from[n - 1], b = from[n]; const last = from.length - 1; if (t <= from[0] - EPS) return t + to[0] - from[0]; if (t >= from[last] + EPS) return t + to[last] - from[last]; return to[n - 1] + (t - a) * (to[n] - to[n - 1]) / (b - a);
   };
   function retimeKeys(sel, from, to, fd, start) {
-    const at = warp(from, to), place = t => Math.round((at(t) + start) / fd) * fd - start;
+    sel = whole(sel);
+    const at = warp(from, to), grid = t => Math.round((at(t) + start) / fd), taken = new Map(); // on the grid, except where two keyframes would end up on the same spot and one would be lost
+    sel.forEach((ks, c) => { if (taken.has(c.uid)) return; const n = new Map(); taken.set(c.uid, n); new Set([...sel].filter(([o]) => o.uid === c.uid).flatMap(([, l]) => l)).forEach(k => { const f = grid(c.prop.keys[k].t); n.set(f, (n.get(f) || 0) + 1); }); });
+    const place = (t, uid) => { const f = grid(t); return taken.get(uid).get(f) > 1 ? at(t) : f * fd - start; };
     return edit(sel, out => {
       const mine = new Map(); sel.forEach((ks, c) => { if (!mine.has(c.uid)) mine.set(c.uid, { c, set: new Set() }); ks.forEach(k => mine.get(c.uid).set.add(k)); });
       retime(out, sel, place);
@@ -638,6 +643,7 @@
   }
   // How far line n can go before two keyframes of one curve would end up on the same frame
   function retimeRoom(sel, lines, n, fd) {
+    sel = whole(sel);
     const least = (a, b) => { // the smallest length the part from a to b can have
       let f = 0; sel.forEach((ks, c) => { const ts = ks.map(k => c.prop.keys[k].t).sort((x, y) => x - y); for (let i = 1; i < ts.length; i++) if (ts[i] > a + EPS && ts[i - 1] < b - EPS) f = Math.max(f, fd / (ts[i] - ts[i - 1])); });
       return Math.max(fd, Math.min(1, f) * (b - a));

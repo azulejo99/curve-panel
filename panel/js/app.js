@@ -421,11 +421,11 @@
   const FRAME = '\u202fF';
   const moved = (name, now, by, unit = '') => Object.assign([name, plain(now) + unit, signed(by)], { moved: true });
   function keyTip(d, dT, split) {
-    const c = d.h.curve, key = c.prop.keys[d.h.k], n = Math.round(dT / S.fd), many = count(), rows = [];
+    const c = d.h.curve, key = c.prop.keys[d.h.k], n = inFrames(dT), many = count(), rows = [];
     if (split) return [['Split', '\u00B1' + Math.abs(n) + frames(n)]];
     const to = c.kind === 'n' && (preview.get(c.uid) || []).find(k => Math.abs(k.t - key.t - dT) < 1e-4 && (!k.dup || k.mark));
     if (to) rows.push(moved('Value', to.v[c.dims[0]], to.v[c.dims[0]] - key.v[c.dims[0]], unitIn(c)));
-    rows.push(moved('Time', Math.round((key.t + dT + S.start) / S.fd), n, FRAME));
+    rows.push(moved('Time', inFrames(key.t + dT + S.start), n, FRAME));
     if (many > 1) rows.push(['Moving', many + ' keyframes']);
     return rows;
   }
@@ -622,6 +622,8 @@
     for (let x = x0, was = null; x <= x1; x++) { const y = yy(x), from = was === null || isNaN(was) ? y : was, a = Math.min(from, y), b = Math.max(from, y); if (b >= y0 && a <= y1) return true; was = y; }
     return false;
   }
+  // Where keyframes may stand: on whole frames, or with "Between frames" on almost anywhere, in twentieths of a frame (never closer than After Effects can tell apart)
+  const step = () => opt.free ? S.fd / C.clamp(Math.floor(S.fd / .0012), 1, 20) : S.fd, onGrid = t => Math.round((t + S.start) / step()) * step() - S.start, wayOf = t => Math.round(t / step()) * step(), inFrames = t => Math.round(t / S.fd * 100) / 100, timeStep = n => opt.free ? wayOf(n * S.fd) / S.fd : Math.round(n);
   // ---------- transform box ----------
   /* ---------- retime ----------
      With the tool on, the selected keyframes get a line at their start and end. A click in between adds a line, dragging one retimes both sides of it, Alt+click takes it away.
@@ -629,7 +631,7 @@
   let retiming = false, ghostLine = null, over = false; /* over: the mouse is in the graph */ const cuts = new Map(), GOLD = '#ffd34d';
   const spot = sel => [...sel].map(([c, ks]) => c.id + ':' + ks.map(k => c.prop.keys[k].t.toFixed(3))).join('|');
   function linesOf(sel) { // null when there is nothing to retime
-    let lo = Infinity, hi = -Infinity; sel.forEach((ks, c) => ks.forEach(k => { lo = Math.min(lo, c.prop.keys[k].t); hi = Math.max(hi, c.prop.keys[k].t); })); if (!(hi - lo > S.fd * .5)) return null;
+    let lo = Infinity, hi = -Infinity; sel.forEach((ks, c) => ks.forEach(k => { lo = Math.min(lo, c.prop.keys[k].t); hi = Math.max(hi, c.prop.keys[k].t); })); if (!(hi - lo > step() * .5)) return null;
     const key = spot(sel); if (!cuts.has(key)) cuts.set(key, [lo, hi]); return cuts.get(key);
   }
   function setRetime(on) {
@@ -638,8 +640,8 @@
   }
   function hitLine(l, x) { let best = -1, d = 7; l.forEach((t, n) => { const r = Math.abs(X(t) - x); if (r < d) { d = r; best = n; } }); return best; }
   function newLine(sel, l, x) { // on a keyframe close by, otherwise on the nearest frame; null too close to another line
-    let t = Math.round((T(x) + S.start) / S.fd) * S.fd - S.start, d = 8; sel.forEach((ks, c) => ks.forEach(k => { const q = c.prop.keys[k].t, r = Math.abs(X(q) - x); if (r < d) { d = r; t = q; } }));
-    return t > l[0] + S.fd * .5 && t < l[l.length - 1] - S.fd * .5 && l.every(q => Math.abs(q - t) > S.fd * .5) ? t : null;
+    let t = onGrid(T(x)), d = 8; sel.forEach((ks, c) => ks.forEach(k => { const q = c.prop.keys[k].t, r = Math.abs(X(q) - x); if (r < d) { d = r; t = q; } }));
+    return t > l[0] + step() * .5 && t < l[l.length - 1] - step() * .5 && l.every(q => Math.abs(q - t) > step() * .5) ? t : null;
   }
   function pressRetime(x, y, e) { // true when the press belongs to the tool
     const sel = selection(), l = linesOf(sel); if (!l) return false; const near = hitLine(l, x); let n = near;
@@ -647,12 +649,12 @@
       if (x < X(l[0]) || x > X(l[l.length - 1])) return false; if (e.altKey) return true;
       const t = newLine(sel, l, x); if (t === null) return true; l.push(t); l.sort((a, b) => a - b); n = l.indexOf(t);
     } else if (e.altKey) { if (n > 0 && n < l.length - 1) l.splice(n, 1); ghostLine = null; refresh(); return true; }
-    ghostLine = null; drag = { type: 'retime', n, x, grab: X(l[n]) - x, sel, from: l.slice(), to: l.slice(), room: C.retimeRoom(sel, l, n, S.fd) }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); refresh(); return true;
+    ghostLine = null; drag = { type: 'retime', n, x, grab: X(l[n]) - x, sel, from: l.slice(), to: l.slice(), room: C.retimeRoom(sel, l, n, step()) }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)])); refresh(); return true;
   }
   function dragRetime(d, p) {
-    if (!d.go && Math.abs(p.x - d.x) < 3) return; d.go = true; const n = d.n, was = d.from[n], up = t => Math.ceil((t + S.start) / S.fd - 1e-4) * S.fd - S.start, down = t => Math.floor((t + S.start) / S.fd + 1e-4) * S.fd - S.start;
-    let t = Math.round((T(C.clamp(p.x, AXIS, W) + d.grab) + S.start) / S.fd) * S.fd - S.start; if (d.room[0] > -Infinity) t = Math.max(t, Math.min(was, up(d.room[0]))); if (d.room[1] < Infinity) t = Math.min(t, Math.max(was, down(d.room[1])));
-    d.to = d.from.slice(); d.to[n] = t; const move = Math.round((t - was) / S.fd); preview = move ? C.retimeKeys(d.sel, d.from, d.to, S.fd, S.start) : null;
+    if (!d.go && Math.abs(p.x - d.x) < 3) return; d.go = true; const n = d.n, was = d.from[n], g = step(), up = t => Math.ceil((t + S.start) / g - 1e-4) * g - S.start, down = t => Math.floor((t + S.start) / g + 1e-4) * g - S.start;
+    let t = onGrid(T(C.clamp(p.x, AXIS, W) + d.grab)); if (d.room[0] > -Infinity) t = Math.max(t, Math.min(was, up(d.room[0]))); if (d.room[1] < Infinity) t = Math.min(t, Math.max(was, down(d.room[1])));
+    d.to = d.from.slice(); d.to[n] = t; const move = inFrames(t - was); preview = move ? C.retimeKeys(d.sel, d.from, d.to, g, S.start) : null;
     const part = i => plain(Math.round((d.to[i + 1] - d.to[i]) / (d.from[i + 1] - d.from[i]) * 100)) + '\u202f%'; d.tip = [moved('Line', (t + S.start) / S.fd, move)];
     if (n) d.tip.push(['Before it', part(n - 1)]); if (n < d.from.length - 1) d.tip.push(['After it', part(n)]);
   }
@@ -814,10 +816,10 @@
     pivot.x = on(best.x, q.x0, q.x1); pivot.y = on(best.y, q.y0, q.y1);
   }
   function dragStagger(d, dx) { // the side being pulled goes furthest, the other one stays
-    const o = groups(d.sel), step = Math.round((T(dx) - T(0)) / S.fd / (o.n - 1)), far = step * (o.n - 1); d.far = far; d.flipX = d.flipY = false;
-    preview = step ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), step * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN }; d.catch = (o.n - 1) * S.fd;
+    const o = groups(d.sel), each = wayOf((T(dx) - T(0)) / (o.n - 1)) / S.fd, far = each * (o.n - 1); d.far = far; d.flipX = d.flipY = false;
+    preview = each ? C.stagger(d.sel, c => d.sy > 0 ? o.of(c) : o.n - 1 - o.of(c), each * S.fd) : null; d.at = { x: d.x + X(far * S.fd) - X(0), y: NaN }; d.catch = (o.n - 1) * S.fd;
     const by = X(far * S.fd) - X(0); d.now = { x: [d.q.x0 + Math.min(0, by), d.q.x1 + Math.max(0, by)], y: [d.q.y0, d.q.y1].sort((a, b) => a - b) }; // the slanted box from its leftmost to its rightmost corner
-    const f = n => (n < 0 ? '\u2212' : '+') + Math.abs(n) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(step), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
+    const f = n => (n < 0 ? '\u2212' : '+') + +Math.abs(n).toFixed(2) + (Math.abs(n) === 1 ? ' frame' : ' frames'); d.tip = [['Stagger', f(each), 'per ' + o.what], [d.sy > 0 ? 'Bottom one' : 'Top one', f(far), '']];
   }
   function dragGrip(d, p, e) {
     p = hold(d, p); const { q, sx, sy } = d, dx = p.x - d.x, dy = p.y - d.y; if (!d.go && Math.hypot(dx, dy) < (e.ctrlKey || d.flat ? 6 : 3)) return; d.go = true;
@@ -833,7 +835,7 @@
     if (sx) { fx = snap(fx, ex); if (Math.abs(fx) < Math.min(12 / Math.abs(ex), .25)) fx = 0; } // and where the two sides meet: everything on one frame
     d.level = null; if (sy) { fy = snap(fy, ey); if (opt.snap && Math.abs(fy) < Math.min(14 / Math.abs(ey), .25)) { fy = 0; if (!opt.stacked) d.level = ay; } } // with the magnet, squeezed flat: all on one value
     const r = C.scaleKeys(d.sel, fx, fy, T(ax), opt.stacked ? c => { // stacked: every curve is stretched inside its own strip
-        const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), S.fd, S.start, sx); d.flipX = fx < 0; d.flipY = r.sy < 0;
+        const w = C.view(c, c.prop.keys), l = d.sel.get(c).map(k => w.val(k)), lo = Math.min(...l), hi = Math.max(...l); return hi + (lo - hi) * (q.y1 - q.y0 > 1 ? (ay - q.y0) / (q.y1 - q.y0) : 0); } : c => scaleOf(c).v(ay), step(), S.start, sx); d.flipX = fx < 0; d.flipY = r.sy < 0;
     preview = r.sx === 1 && r.sy === 1 ? null : r.keys; d.at = { x: sx ? ax + ex * r.sx : NaN, y: sy ? ay + ey * r.sy : NaN }; d.now = { x: [q.x0, q.x1].map(x => ax + (x - ax) * r.sx).sort((a, b) => a - b), y: [q.y0, q.y1].map(y => ay + (y - ay) * r.sy).sort((a, b) => a - b) }; // where the side being pulled is now
     const row = (name, f) => [name, plain(Math.round(f * 100)) + '\u202f%', f === -1 ? 'flipped' : ''];
     d.tip = []; if (sx) d.tip.push(row('Width', near(fx, -1, 1e-9) && near(r.sx, -1, .02) ? -1 : r.sx)); if (sy) d.tip.push(row('Height', r.sy)); if (r.clipped) d.tip.push(['Stopped at', 'the limit']); if (r.merged) d.tip.push(['Merges away', String(r.merged)]);
@@ -962,15 +964,15 @@
       if (!opt.side) $('side').click();
     }
     d.level = null; if (opt.snap && dy && !e.altKey && d.h.curve.kind === 'n') dy = snapped(d, dy);
-    const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? Math.round((t + S.start + T(dx) - T(0)) / S.fd) * S.fd - S.start - t : 0;
+    const t = d.h.curve.prop.keys[d.h.k].t, dT = dx ? onGrid(t + T(dx) - T(0)) - t : 0;
     d.label = e.altKey ? 'Split keyframes' : e.ctrlKey ? 'Duplicate keyframes' : 'Move keyframes';
     if (e.altKey) {
       if ([...d.sel.keys()].every(c => c.kind !== 'n')) Boot.say(d.h.curve.kind === 't' ? 'These keyframes cannot be split.' : 'Separate X and Y first to split a Position keyframe.');
-      preview = C.splitKeys(d.sel, Math.round((T(dx) - T(0)) / S.fd) * S.fd, S.fd);
+      preview = C.splitKeys(d.sel, wayOf(T(dx) - T(0)), step());
     } else preview = (e.ctrlKey ? C.duplicateKeys : C.dragKeys)(d.sel, d.h.curve, Math.abs(dT) < 1e-6 ? 0 : dT, dy * d.sc.per, !opt.prop);
-    d.dT = e.altKey ? Math.round((T(dx) - T(0)) / S.fd) * S.fd : Math.abs(dT) < 1e-6 ? 0 : dT;
+    d.dT = e.altKey ? wayOf(T(dx) - T(0)) : Math.abs(dT) < 1e-6 ? 0 : dT;
     const canSplit = [...d.sel.keys()].some(c => c.kind === 'n');
-    d.tip = e.altKey ? canSplit && keyTip(d, Math.round((T(dx) - T(0)) / S.fd) * S.fd, true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
+    d.tip = e.altKey ? canSplit && keyTip(d, wayOf(T(dx) - T(0)), true) : keyTip(d, Math.abs(dT) < 1e-6 ? 0 : dT);
     return true;
   }
   const redrag = d => (d.type === 'key' ? dragKey : d.type === 'grip' ? dragGrip : dragHandle)(d, mouse, d.mods);
@@ -1057,7 +1059,7 @@
   let movedAt = performance.now();
   function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
   function fieldDrag(d, ctrl) { // Ctrl: whole numbers only, one by one, and curves going the other way change the other way
-    const x = ctrl || d.field === 'keyTime' ? Math.round(d.total) : Math.round(d.total * 100) / 100;
+    const x = ctrl ? Math.round(d.total) : d.field === 'keyTime' ? timeStep(d.total) : Math.round(d.total * 100) / 100;
     preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; d.tip = preview && fieldTip(d.sel, d.field, x); dirty = true; fieldsUI();
   }
   window.addEventListener('mousemove', e => {
@@ -1321,7 +1323,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   }
   // Arrow keys in a box: the graph follows at once, and a run of presses is written as one undo step
   let nudge = null;
-  const arrowStep = (e, f) => (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' ? 1 : .1) : 1);
+  const arrowStep = (e, f) => (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? (f === 'keyTime' && !opt.free ? 1 : .1) : 1);
   function arrow(f, el, step) {
     if (!nudge) nudge = { f, el, total: 0, sel: null, typed: el.value !== el.dataset.was ? C.parseEntry(el.value) : null };
     nudge.total += step; clearTimeout(nudge.timer); showNudge();
@@ -1332,7 +1334,7 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
       if (busy || settling || drag) { n.timer = setTimeout(showNudge, 25); return; }
       n.sel = target(n.el); if (!n.sel.size) { nudge = null; return; } drag = { type: 'nudge', sel: n.sel, field: n.f }; frozen = new Map(shown.map(c => [c.id, rangeNow(c)]));
     }
-    const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? Math.round(sum) : Math.round(sum * 100) / 100;
+    const sum = (n.typed ? n.typed.x : 0) + n.total, x = n.f === 'keyTime' ? timeStep(sum) : Math.round(sum * 100) / 100;
     preview = C.setField(n.sel, n.f, { rel: n.typed ? n.typed.rel : true, x }, S.fd, S.start); drag.tip = preview && fieldTip(n.sel, n.f, n.typed && !n.typed.rel ? null : x);
     n.el.value = boxText(n.el, n.f, n.sel); dirty = true; fieldsUI(); n.timer = setTimeout(endNudge, 400);
   }
@@ -1703,8 +1705,8 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   });
   shelfUI();
   const viewNow = () => !opt.relative ? 'absolute' : opt.stacked ? 'stacked' : opt.positive ? 'positive' : 'relative';
-  function toggles() { $('flat').classList.toggle('on', !!opt.flat); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
-  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
+  function toggles() { $('flat').classList.toggle('on', !!opt.flat); ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap', 'free'].forEach(k => $(k).classList.toggle('on', opt[k])); ['absolute', 'stacked'].forEach(k => $(k).classList.toggle('on', k === viewNow())); $('relative').classList.toggle('on', ['relative', 'positive'].includes(viewNow())); $('relative').classList.toggle('plus', opt.kind === 'positive'); $('lock').classList.toggle('on', lock); $('live').classList.toggle('on', !!opt.live); $('retime').classList.toggle('on', retiming); $('zoomWork').classList.toggle('on', inOut()); $('byParam').classList.toggle('on', opt.colour === 'param'); $('byKind').classList.toggle('on', opt.colour === 'kind'); $('byLayer').classList.toggle('on', opt.colour === 'layer'); $('right').hidden = !opt.side; document.querySelector('.split[data-for=right]').hidden = !opt.side; }
+  ['prop', 'autozoom', 'side', 'pasteRel', 'transform', 'snap', 'free'].forEach(k => { $(k).onclick = () => { opt[k] = !opt[k]; save(); toggles(); size(); if (k === 'autozoom') goHome(); cv.focus(); }; });
   [['byParam', 'param'], ['byKind', 'kind'], ['byLayer', 'layer']].forEach(([id, how]) => { $(id).onclick = () => { opt.colour = opt.colour === how ? '' : how; save(); toggles(); if (S && S.comp) { colourCurves(); layersUI(); dirty = true; } cv.focus(); }; });
   // One of the views is always on; clicking the active one goes back to Absolute. Relative + is a second kind of Relative, chosen by holding that button.
   function show(to) { opt.relative = to !== 'absolute'; opt.positive = to === 'positive'; opt.stacked = to === 'stacked'; save(); toggles(); ownView = false; fitHome(); size(); cv.focus(); }
