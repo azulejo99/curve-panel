@@ -482,11 +482,15 @@
     // The work area (in and out points) is lighter, everything outside it darker
     const inOut = (y, h, out, inside) => { const [t0, t1] = workNow(), a = C.clamp(X(t0), AXIS, W), b = C.clamp(X(t1), AXIS, W); g.fillStyle = out; g.fillRect(AXIS, y, W - AXIS, h); g.fillStyle = inside; g.fillRect(a, y, b - a, h); };
     inOut(RULER, H - RULER, '#151515', '#1c1c1c');
+    const lines = boxMarks(), span = (level, at, a, b) => { // what is left of a grid line between a and b: it opens behind the lines around the transform box
+      const out = []; let from = a; lines.map(l => level ? l : [l[1], l[0], l[3], l[2]]).filter(l => Math.abs(l[1] - l[3]) < .5 && Math.abs(l[1] - at) < 3.5).map(l => [Math.min(l[0], l[2]), Math.max(l[0], l[2])]).sort((p, q) => p[0] - q[0]).forEach(([u, v]) => { if (Math.min(u, b) > from) out.push([from, Math.min(u, b)]); from = Math.max(from, v); });
+      if (b > from) out.push([from, b]); return out;
+    }, row = y => span(true, y + .5, AXIS, W).forEach(([a, b]) => g.fillRect(a, y, b - a, 1));
     const fd = S.fd, off = S.start || 0, framePx = (W - AXIS) / (V.t1 - V.t0) * fd, valuePx = (H - RULER) / (V.v1 - V.v0), lanes = opt.stacked ? shown.filter(c => c.prop.keys.length) : null, whole = opt.relative && !lanes ? 100 : 0;
     const q = C.timeGrid(1 / fd, (V.t0 + off) / fd, (V.t1 + off) / fd, framePx), labels = [], yAt = v => Math.round(H - (v - V.v0) * valuePx) + .5;
     const shade = k => { const c = Math.round(29 + 28 * k); return 'rgb(' + c + ',' + c + ',' + c + ')'; }; // from barely lighter than the background to clearly there
     g.lineWidth = 1; g.globalCompositeOperation = 'lighten'; if (!lanes) { // where lines cross, the clearer one stays whole
-      const v = C.valueGrid(V.v0, V.v1, valuePx); v.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(n => { const y = yAt(n); g.moveTo(AXIS, y); g.lineTo(W, y); }); g.stroke(); });
+      const v = C.valueGrid(V.v0, V.v1, valuePx); v.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(n => { const y = yAt(n); span(true, y, AXIS, W).forEach(([a, b]) => { g.moveTo(a, y); g.lineTo(b, y); }); }); g.stroke(); });
       v.numbers.forEach(([n, alpha]) => labels.push([n, yAt(n), undefined, alpha]));
     }
     if (whole && !labels.some(l => Math.abs(l[0] - 100) < 1e-6)) { // zoomed far out: 100 % keeps its number and its neighbours make room
@@ -495,15 +499,15 @@
     }
     const ticks = [], lineAt = f => Math.round(X(f * fd - off)) + .5;
     // wider levels go over finer ones
-    q.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(f => { const x = lineAt(f); g.moveTo(x, RULER); g.lineTo(x, H); }); g.stroke(); });
+    q.levels.forEach(l => { g.strokeStyle = shade(l.strength); g.beginPath(); l.lines.forEach(f => { const x = lineAt(f); span(false, x, RULER, H).forEach(([a, b]) => { g.moveTo(x, a); g.lineTo(x, b); }); }); g.stroke(); });
     g.globalCompositeOperation = 'source-over'; q.numbers.forEach(([f, alpha]) => ticks.push([f, lineAt(f), alpha]));
     if (lanes) { // the strips: a lighter band each, the real lowest and highest value beside it, and a line at zero
       g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, H - RULER); g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
       lanes.forEach(c => {
         const s = scaleOf(c), v = y => s.v(y), [from, to] = strip(c), pad = (to - from) / 112 * 6, top = from + pad, low = to - pad, tall = low - top; if (low < RULER - pad || top > H + pad) return;
         g.fillStyle = 'rgba(255,255,255,.055)'; g.fillRect(AXIS, top - pad, W - AXIS, tall + 2 * pad); g.fillStyle = c.color; g.globalAlpha = .8; g.fillRect(AXIS, top - pad, 2, tall + 2 * pad); g.globalAlpha = 1;
-        const hi = v(top), lo = v(low), tiny = (hi - lo) * 1e-6, zero = lo < -tiny && hi > tiny ? s.y(0) : null; g.fillStyle = '#2b2b2b'; for (let i = 0; i <= 2; i++) g.fillRect(AXIS, Math.round(low - tall * i / 2), W - AXIS, 1);
-        if (zero !== null) { g.fillStyle = ZERO; g.fillRect(AXIS, Math.round(zero), W - AXIS, 1); }
+        const hi = v(top), lo = v(low), tiny = (hi - lo) * 1e-6, zero = lo < -tiny && hi > tiny ? s.y(0) : null; g.fillStyle = '#2b2b2b'; for (let i = 0; i <= 2; i++) row(Math.round(low - tall * i / 2));
+        if (zero !== null) { g.fillStyle = ZERO; row(Math.round(zero)); }
         const put = (n, y) => { if (labels.every(l => l[2] !== c.id || Math.abs(l[1] - y) > 12)) labels.push([Math.abs(n) < 1e-9 ? 0 : +n.toPrecision(5), y, c.id]); }; if (tall < 13) put((hi + lo) / 2, (top + low) / 2); else { put(hi, top); put(lo, low); if (zero !== null) put(0, zero); if (tall > 60) put((hi + lo) / 2, (top + low) / 2); }
         if (tall > 30) { const L = S.layers.find(l => l.id === c.layer); g.textAlign = 'left'; g.globalAlpha = .85; g.fillStyle = c.color; g.fillText(c.name, AXIS + 9, top + 8); const w = g.measureText(c.name).width; g.fillStyle = '#8a8a8a'; if (L) g.fillText(L.name, AXIS + 16 + w, top + 8); g.globalAlpha = 1; }
       });
@@ -511,9 +515,9 @@
     } else if (opt.relative) { // every curve lives between 0 and 100 %, so everything above and below steps back
       const at = v => C.clamp(H - (v - V.v0) / (V.v1 - V.v0) * (H - RULER), RULER, H), top = at(100), low = at(0);
       g.fillStyle = 'rgba(12,12,12,.55)'; g.fillRect(AXIS, RULER, W - AXIS, top - RULER); g.fillRect(AXIS, low, W - AXIS, H - low);
-      g.fillStyle = '#505050'; [top, low].forEach(y => { if (y > RULER && y < H) g.fillRect(AXIS, Math.round(y), W - AXIS, 1); });
+      g.fillStyle = '#505050'; [top, low].forEach(y => { if (y > RULER && y < H) row(Math.round(y)); });
     }
-    if (!lanes) { const y = yAt(0); if (y > RULER && y < H) { g.fillStyle = ZERO; g.fillRect(AXIS, Math.round(y - .5), W - AXIS, 1); } } // positive above, negative below
+    if (!lanes) { const y = yAt(0); if (y > RULER && y < H) { g.fillStyle = ZERO; row(Math.round(y - .5)); } } // positive above, negative below
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip();
     if (drag && drag.stagger) drawLean(); else { drawFrame(true); if (opt.instant) cv.dataset.lean = ''; } // the transform box lies on the grid, behind the curves; only its anchor is on top
     const sel = selection();
@@ -529,7 +533,7 @@
     const beyond = (c, w, y) => [false, true].forEach(after => {
       const last = w.n - 1, end = after ? last : 0, t0 = w.keys[0].t, t1 = w.keys[last].t, D = t1 - t0, x = X(w.keys[end].t), edge = after ? W : AXIS, type = (c.prop.loop || [])[after ? 1 : 0], wide = X(D) - X(0);
       if (after ? x > W : x < AXIS) return; g.beginPath(); g.moveTo(x, y.y(w.val(end)));
-      if (!type || last < 1 || D < 1e-6 || (type !== 'continue' && wide < 3)) { g.globalAlpha = .35; g.lineTo(edge, y.y(w.val(end))); return g.stroke(); }
+      if (!type || last < 1 || D < 1e-6 || (type !== 'continue' && wide < 3)) { const at = y.y(w.val(end)); g.globalAlpha = .35; g.beginPath(); span(true, at, Math.min(x, edge), Math.max(x, edge)).forEach(([a, b]) => { g.moveTo(a, at); g.lineTo(b, at); }); return g.stroke(); }
       g.globalAlpha = .5; g.lineWidth = 1.2;
       if (type === 'continue') g.lineTo(edge, y.y(w.val(end) + (T(edge) - w.keys[end].t) * C.endSpeed(w, after)));
       else for (let n = Math.max(1, Math.floor((after ? AXIS - x : x - W) / wide)); (n - 1) * wide < Math.abs(edge - x); n++) {
@@ -697,7 +701,7 @@
     if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; if (ctrl) ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
-  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 11, gap = o => o.sx && o.sy ? 8 : AWAY, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points, small arrows, stand this far outside it, those at the corners a little closer
+  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 11, gap = o => o.sx && o.sy ? 8 : AWAY, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points can be grabbed around a spot this far outside it, a little closer at the corners
   function frame() {
     if (!opt.transform || retiming || !S || !S.comp) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
@@ -755,7 +759,7 @@
   const first = (grip, hk, hh) => { if (!grip) return false; const d = grip.d - (isHot(grip) ? 4 : 0); return !(hk && hk.d <= d) && !(hh && hh.d <= d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < gap(o) + 2 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; grips(q).forEach(o => { const near2 = o.sx && o.sy ? Math.min(...waysOf(o).map(([a, b]) => { const u = C.clamp((x - o.ex) * a + (y - o.ey) * b, MARK[0], MARK[1]); return Math.hypot(x - o.ex - a * u, y - o.ey - b * u); })) + 1.5 : Infinity, r = Math.min(near2, Math.max(Math.abs(o.x - x), Math.abs(o.y - y))); const held = isHot(o) ? 2 : 0; if (r < gap(o) + 2 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.min(near2, Math.hypot(o.x - x, o.y - y)); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
@@ -785,17 +789,27 @@
     g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = '#fff'; g.globalAlpha = .035; g.fill();
     g.beginPath(); const l = [].concat(...corners.map((a, n) => openLine(a, corners[(n + 1) % 4], dots))); g.globalAlpha = .55; g.lineWidth = .5; g.stroke(); g.globalAlpha = g.lineWidth = 1; if (opt.instant) cv.dataset.edges = JSON.stringify([corners, l, dots]); // read by the tests
   }
-  /* The points of the box: small arrows just outside it, pointing to its middle. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
-     turn: how far an arrow leans over along with its side. */
+  /* The points of the box: short lines just outside it, at the corners going on where its sides end. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
+     turn: how far a point leans over along with its side. */
+  const MARK = [6.5, 14.5]; // from where to where, counted from the box
+  const waysOf = o => o.ways || [[o.sx, 0], [0, o.sy]].filter(([a, b]) => a || b).map(([a, b]) => { const c = Math.cos(o.turn || 0), s = Math.sin(o.turn || 0); return [a * c - b * s, a * s + b * c]; }), spotOf = o => o.at || [sharp(o.ex), sharp(o.ey)];
+  const boxShown = q => q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle'));
+  // Where the grid has to stay free: from the box to just past each of its short lines
+  function boxMarks() {
+    const lean = drag && drag.stagger, q = lean ? null : frame(); if (!lean && !boxShown(q)) return [];
+    return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o); return [x - a * 3, y - b * 3, x + a * (MARK[1] + 3), y + b * (MARK[1] + 3)]; })));
+  }
   function arrows(l, both) {
-    const seen = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineCap = g.lineJoin = 'round';
+    const seen = [], lines = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineJoin = 'round';
     l.forEach(o => {
-      const n = Math.hypot(o.sx, o.sy), two = o.flat || (both && o.many), h = two ? 3 : 4, w = h / 2, tip = (x, y, a, b) => { g.moveTo(x - a * w - b * h, y - b * w + a * h); g.lineTo(x + a * w, y + b * w); g.lineTo(x - a * w + b * h, y - b * w - a * h); }, far = gap(o) + (two ? .5 : -1);
-      g.beginPath(); g.save(); g.translate(sharp(o.ex), sharp(o.ey)); if (o.turn) g.rotate(o.turn);
-      if (two) [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); else tip(o.sx * far, o.sy * far, -o.sx / n, -o.sy / n);
-      g.restore(); g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
+      const [x0, y0] = spotOf(o), two = o.flat || (both && o.many); g.lineCap = two ? 'round' : 'butt'; g.beginPath();
+      if (two) {
+        const far = AWAY + .5, tip = (x, y, a, b) => { g.moveTo(x - a * 1.5 - b * 3, y - b * 1.5 + a * 3); g.lineTo(x + a * 1.5, y + b * 1.5); g.lineTo(x - a * 1.5 + b * 3, y - b * 1.5 - a * 3); };
+        g.save(); g.translate(x0, y0); if (o.turn) g.rotate(o.turn); [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); g.restore();
+      } else waysOf(o).forEach(([a, b]) => { const m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * MARK[1], y0 + b * MARK[1]]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
+      g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
     });
-    g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) cv.dataset.tips = JSON.stringify(seen); // read by the tests
+    g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) { cv.dataset.tips = JSON.stringify(seen); cv.dataset.marks = JSON.stringify(lines); } // read by the tests
   }
   /* While staggering the box leans over: the side being pulled goes as far as the furthest layer, the other side stays. The layers go by their order and not by their height,
      so the leaning sides move apart until all selected keyframes are inside. */
@@ -807,22 +821,28 @@
     const b = up ? { x0, x1, y0: lo, y1: hi } : { x0: lo, x1: hi, y0, y1 }, slope = by / (up ? x1 - x0 : y1 - y0) * ((up ? d.sx : d.sy) > 0 ? 1 : -1);
     return { up, lean, slope, spots, box: Object.assign({}, q, b, { ox: 0, oy: 0 }), corners: [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => lean(x, y)) };
   }
+  // The points of the leaning box: those on the leaning sides lean along, and the lines at the corners follow the side they belong to
+  function leanGrips({ up, lean, slope, box }) {
+    const turn = Math.atan(slope) * (up ? 1 : -1), n = Math.hypot(1, slope);
+    return grips(box).map(o => { const [ex, ey] = lean(o.ex, o.ey), corner = o.sx && o.sy; return Object.assign(o, { ex, ey, at: up ? [sharp(ex), ey] : [ex, sharp(ey)], turn: !corner && (up ? o.sy : o.sx) ? turn : 0, ways: corner ? up ? [[o.sx / n, o.sx * slope / n], [0, o.sy]] : [[o.sx, 0], [o.sy * slope / n, o.sy / n]] : null }); });
+  }
   function drawLean() {
-    const d = drag, { up, lean, slope, box, corners, spots } = leanBox(d), c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]); const dots = dotsNow(); paintBox(c, dots);
+    const d = drag, b = leanBox(d), { up, corners, spots } = b, c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]); const dots = dotsNow(); paintBox(c, dots);
     // the leaning sides go on and on
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip(); g.strokeStyle = '#fff'; g.globalAlpha = .4; g.beginPath();
-    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], f = (W + H) / Math.max(1, Math.hypot(dx, dy)); openLine(a, [a[0] - dx * f, a[1] - dy * f], dots); openLine(b, [b[0] + dx * f, b[1] + dy * f], dots); }); g.stroke(); g.restore();
-    const turn = Math.atan(slope) * (up ? 1 : -1); arrows(grips(box).map(o => { const [ex, ey] = lean(o.ex, o.ey); return Object.assign(o, { ex, ey, turn: (up ? o.sy && !o.sx : o.sx && !o.sy) ? turn : 0 }); }), true);
+    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], long = Math.max(1, Math.hypot(dx, dy)), f = (W + H) / long, h = (MARK[1] + 3) / long; openLine([a[0] - dx * h, a[1] - dy * h], [a[0] - dx * f, a[1] - dy * f], dots); openLine([b[0] + dx * h, b[1] + dy * h], [b[0] + dx * f, b[1] + dy * f], dots); }); g.stroke(); g.restore();
+    arrows(leanGrips(b), true);
     if (opt.instant) { cv.dataset.lean = JSON.stringify(c); cv.dataset.held = JSON.stringify(spots); } // read by the tests
   }
   function drawFrame(under) {
     if (!drag && !preview && !busy && !settling) { const now = [...selection()].map(([c, ks]) => c.id + ':' + ks).join('|'); if (now !== holding) { holding = now; pivot.x = pivot.y = .5; } }
-    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle')); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.ex, o.ey]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
+    const q = frame(), on = !!q && spots(q).some(o => near(o.x, q.px, .75) && near(o.y, q.py, .75)), caught = drag && drag.type === 'pivot' && drag.caught, show = boxShown(q); if (opt.instant || window.telling) cv.dataset.frame = show ? JSON.stringify({ grips: grips(q).map(o => [o.ex, o.ey]), ring: [q.px, q.py], on, caught: !!caught }) : ''; // read by the tests
     if (!show) return;
     if (under) {
     const [x0, x1] = [q.x0 - q.ox, q.x1 + q.ox].map(sharp), [y0, y1] = [q.y0 - q.oy, q.y1 + q.oy].map(sharp);
-    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dotsNow()); arrows(grips(q), ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); return;
+    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dotsNow()); return;
     }
+    arrows(grips(q), ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); // above the curves
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
     if (on) { g.beginPath(); g.arc(q.px, q.py, 2.6, 0, 7); g.fillStyle = '#ffd34d'; g.fill(); } // sitting exactly on a keyframe or on a point of the box
