@@ -791,22 +791,22 @@
   }
   /* The points of the box: short lines just outside it, at the corners going on where its sides end. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
      turn: how far a point leans over along with its side. */
-  const MARK = [10, 18], endOf = o => o.sx && o.sy ? MARK[1] : (MARK[0] + MARK[1]) / 2; // from where to where, counted from the box; those in the middle of a side are half as long
+  const MARK = [10, 14]; // from where to where, counted from the box
   const waysOf = o => o.ways || [[o.sx, 0], [0, o.sy]].filter(([a, b]) => a || b).map(([a, b]) => { const c = Math.cos(o.turn || 0), s = Math.sin(o.turn || 0); return [a * c - b * s, a * s + b * c]; }), spotOf = o => o.at || [sharp(o.ex), sharp(o.ey)];
   const boxShown = q => q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle'));
   // Where the grid has to stay free: from the box to just past each of its short lines
   function boxMarks() {
     const lean = drag && drag.stagger, q = lean ? null : frame(); if (!lean && !boxShown(q)) return [];
-    return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o); return [x - a * 3, y - b * 3, x + a * (endOf(o) + 3), y + b * (endOf(o) + 3)]; })));
+    return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o); return [x - a * 3, y - b * 3, x + a * (MARK[1] + 3), y + b * (MARK[1] + 3)]; })));
   }
   function arrows(l, both) {
-    const seen = [], lines = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineJoin = 'round';
+    const seen = [], lines = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineJoin = 'round';
     l.forEach(o => {
-      const [x0, y0] = spotOf(o), two = o.flat || (both && o.many); g.lineCap = two ? 'round' : 'butt'; g.beginPath();
+      const [x0, y0] = spotOf(o), two = o.flat || (both && o.many); g.lineCap = two ? 'round' : 'butt'; g.lineWidth = two ? 1.25 : 2.25; g.beginPath();
       if (two) {
         const far = AWAY + .5, tip = (x, y, a, b) => { g.moveTo(x - a * 1.5 - b * 3, y - b * 1.5 + a * 3); g.lineTo(x + a * 1.5, y + b * 1.5); g.lineTo(x - a * 1.5 + b * 3, y - b * 1.5 - a * 3); };
         g.save(); g.translate(x0, y0); if (o.turn) g.rotate(o.turn); [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); g.restore();
-      } else waysOf(o).forEach(([a, b]) => { const m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * endOf(o), y0 + b * endOf(o)]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
+      } else waysOf(o).forEach(([a, b]) => { const m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * MARK[1], y0 + b * MARK[1]]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
       g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
     });
     g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) { cv.dataset.tips = JSON.stringify(seen); cv.dataset.marks = JSON.stringify(lines); } // read by the tests
