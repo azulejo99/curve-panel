@@ -697,7 +697,7 @@
     if (p.x < X(l[0]) || p.x > X(l[l.length - 1])) return false; if (ctrl) ghostLine = newLine(sel, l, p.x); return true;
   }
   // Around two or more selected keyframes. Its grips stretch them, handles included; the anchor is the point that stays put while Ctrl is held.
-  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 11, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points, small arrows, stand this far outside it
+  const pivot = { x: .5, y: .5 }, LEAST = 22, AWAY = 11, gap = o => o.sx && o.sy ? 8 : AWAY, near = (a, b, d) => Math.abs(a - b) < d; // pivot: where the anchor is inside the box, from top left to bottom right. LEAST: the box lies exactly on the keyframes, but never gets thinner than this, or its points would sit on top of each other. AWAY: the points, small arrows, stand this far outside it, those at the corners a little closer
   function frame() {
     if (!opt.transform || retiming || !S || !S.comp) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0, tall = false;
@@ -716,7 +716,7 @@
     const out = []; for (const sx of [-1, 0, 1]) for (const sy of [-1, 0, 1]) {
       if ((!sx && !sy) || (sx && !q.wide && (sy || !q.rows)) || (sy && !q.tall && (sx || !q.many))) continue;
       out.push({ sx, sy, flat: sy ? !q.tall : !q.wide, many: !sx ? q.many : !sy && q.rows, ex: sx ? (sx < 0 ? q.x0 - q.ox : q.x1 + q.ox) : (q.x0 + q.x1) / 2, ey: sy ? (sy < 0 ? q.y0 - q.oy : q.y1 + q.oy) : (q.y0 + q.y1) / 2 });
-    } out.forEach(o => { o.x = o.ex + o.sx * AWAY; o.y = o.ey + o.sy * AWAY; }); return out; // ex, ey: the spot on the box itself
+    } out.forEach(o => { o.x = o.ex + o.sx * gap(o); o.y = o.ey + o.sy * gap(o); }); return out; // ex, ey: the spot on the box itself
   }
   /* Boxes with numbers and the graph point at each other: with the mouse on a box, or while its numbers are being changed, that handle stands out in the graph;
      with the mouse on a handle in the graph, its box lights up. */
@@ -755,7 +755,7 @@
   const first = (grip, hk, hh) => { if (!grip) return false; const d = grip.d - (isHot(grip) ? 4 : 0); return !(hk && hk.d <= d) && !(hh && hh.d <= d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < 13 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; grips(q).forEach(o => { const r = Math.max(Math.abs(o.x - x), Math.abs(o.y - y)); const held = isHot(o) ? 2 : 0; if (r < gap(o) + 2 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.hypot(o.x - x, o.y - y); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
@@ -782,7 +782,7 @@
   function arrows(l, both) {
     const seen = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineCap = g.lineJoin = 'round';
     l.forEach(o => {
-      const n = Math.hypot(o.sx, o.sy), two = o.flat || (both && o.many), h = two ? 3 : 4, w = h / 2, tip = (x, y, a, b) => { g.moveTo(x - a * w - b * h, y - b * w + a * h); g.lineTo(x + a * w, y + b * w); g.lineTo(x - a * w + b * h, y - b * w - a * h); }, far = two ? AWAY + .5 : AWAY - 1;
+      const n = Math.hypot(o.sx, o.sy), two = o.flat || (both && o.many), h = two ? 3 : 4, w = h / 2, tip = (x, y, a, b) => { g.moveTo(x - a * w - b * h, y - b * w + a * h); g.lineTo(x + a * w, y + b * w); g.lineTo(x - a * w + b * h, y - b * w - a * h); }, far = gap(o) + (two ? .5 : -1);
       g.beginPath(); g.save(); g.translate(sharp(o.ex), sharp(o.ey)); if (o.turn) g.rotate(o.turn);
       if (two) [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); else tip(o.sx * far, o.sy * far, -o.sx / n, -o.sy / n);
       g.restore(); g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
