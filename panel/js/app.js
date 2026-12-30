@@ -759,7 +759,7 @@
   const first = (grip, hk, hh) => { if (!grip) return false; const d = grip.d - (isHot(grip) ? 4 : 0); return !(hk && hk.d <= d) && !(hh && hh.d <= d); };
   function hitGrip(x, y) {
     const q = !outside(x, y) && x >= AXIS && y >= RULER && frame(); if (!q) return null;
-    let best = null, d = Infinity; grips(q).forEach(o => { const near2 = o.sx && o.sy ? Math.min(...waysOf(o).map(([a, b]) => { const u = C.clamp((x - o.ex) * a + (y - o.ey) * b, MARK[0], MARK[1]); return Math.hypot(x - o.ex - a * u, y - o.ey - b * u); })) + 1.5 : Infinity, r = Math.min(near2, Math.max(Math.abs(o.x - x), Math.abs(o.y - y))); const held = isHot(o) ? 2 : 0; if (r < gap(o) + 2 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.min(near2, Math.hypot(o.x - x, o.y - y)); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
+    let best = null, d = Infinity; const dots = dotsNow(); grips(q).forEach(o => { const MARK = markAt([o.ex, o.ey], dots), near2 = o.sx && o.sy ? Math.min(...waysOf(o).map(([a, b]) => { const u = C.clamp((x - o.ex) * a + (y - o.ey) * b, MARK[0], MARK[1]); return Math.hypot(x - o.ex - a * u, y - o.ey - b * u); })) + 1.5 : Infinity, r = Math.min(near2, Math.max(Math.abs(o.x - x), Math.abs(o.y - y))); const held = isHot(o) ? 2 : 0; if (r < gap(o) + 2 + held && r - held < d) { d = r - held; best = o; best.d = r; best.far = Math.min(near2, Math.hypot(o.x - x, o.y - y)); } }); // the one under the mouse holds on a little longer, so the cursor stays calm at its edge
     return best && Object.assign(best, { q });
   }
   // Inside the transform box all of its keyframes can be dragged along. The one nearest to the mouse leads; a plain click there still means the empty graph, and Shift draws a new selection.
@@ -779,9 +779,10 @@
   const holdCtrl = on => { if (ctrl !== on) { ctrl = on; dirty = true; } };
   window.addEventListener('mousemove', e => holdCtrl(e.ctrlKey), true); ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => holdCtrl(e.ctrlKey), true)); window.addEventListener('blur', () => holdCtrl(false));
   // A line of the box, open around every keyframe it passes over: the square of a keyframe takes up part of that. Bits too short to be seen as a line are left out.
+  const OPEN = 10; // how far the box line stays away from the middle of a keyframe
   const dotsNow = () => { const l = []; shown.forEach(c => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); keys.forEach((key, k) => l.push([X(key.t), s.y(w.val(k))])); }); return l; };
   function openLine([ax, ay], [bx, by], dots) {
-    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, OPEN = 10, out = []; let from = 0;
+    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, out = []; let from = 0;
     const put = to => { if (to - from > 4) { const l = [ax + ux * from, ay + uy * from, ax + ux * to, ay + uy * to]; g.moveTo(l[0], l[1]); g.lineTo(l[2], l[3]); out.push(l); } };
     dots.filter(([x, y]) => Math.abs((x - ax) * uy - (y - ay) * ux) < 3.5).map(([x, y]) => (x - ax) * ux + (y - ay) * uy).filter(d => d > -OPEN && d < len + OPEN).sort((a, b) => a - b).forEach(d => { put(d - OPEN); from = Math.max(from, d + OPEN); }); put(len); return out;
   }
@@ -791,22 +792,23 @@
   }
   /* The points of the box: short lines just outside its corners, going on where its sides end. The middle of a side shows nothing, only two arrows for the way it can stagger, while Ctrl is held.
      turn: how far a point leans over along with its side. */
-  const MARK = [6.25, 10.25]; // from where to where, counted from the box
+  // Where the short lines begin and end, counted from the corner. At a keyframe they begin further out, as far as the box line stops, so the space seen beside its square is the space seen beside an empty corner.
+  const markAt = ([x, y], dots) => { const from = dots.some(([a, b]) => Math.hypot(a - x, b - y) < 3.5) ? OPEN : OPEN - 3.75; return [from, from + 8 / 3]; };
   const waysOf = o => o.ways || [[o.sx, 0], [0, o.sy]].filter(([a, b]) => a || b).map(([a, b]) => { const c = Math.cos(o.turn || 0), s = Math.sin(o.turn || 0); return [a * c - b * s, a * s + b * c]; }), spotOf = o => o.at || [sharp(o.ex), sharp(o.ey)];
   const boxShown = q => q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle'));
   // Where the grid has to stay free: from the box to just past each of its short lines
   function boxMarks() {
     const lean = drag && drag.stagger, q = lean ? null : frame(); if (!lean && !boxShown(q)) return [];
-    return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).filter(o => o.sx && o.sy).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o); return [x - a * 3, y - b * 3, x + a * (MARK[1] + 3), y + b * (MARK[1] + 3)]; })));
+    const dots = dotsNow(); return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).filter(o => o.sx && o.sy).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o), far = markAt([x, y], dots)[1] + 3; return [x - a * 3, y - b * 3, x + a * far, y + b * far]; })));
   }
   function arrows(l, both) {
-    const seen = [], lines = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineJoin = 'round';
+    const seen = [], lines = [], dots = dotsNow(); g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineJoin = 'round';
     l.forEach(o => {
       const [x0, y0] = spotOf(o), corner = o.sx && o.sy, two = !corner && both && o.many; g.lineCap = two ? 'round' : 'butt'; g.beginPath();
       if (two) {
         const far = AWAY + .5, tip = (x, y, a, b) => { g.moveTo(x - a * 1.5 - b * 3, y - b * 1.5 + a * 3); g.lineTo(x + a * 1.5, y + b * 1.5); g.lineTo(x - a * 1.5 + b * 3, y - b * 1.5 - a * 3); };
         g.save(); g.translate(x0, y0); if (o.turn) g.rotate(o.turn); [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); g.restore();
-      } else if (corner) waysOf(o).forEach(([a, b]) => { const m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * MARK[1], y0 + b * MARK[1]]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
+      } else if (corner) waysOf(o).forEach(([a, b]) => { const MARK = markAt([x0, y0], dots), m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * MARK[1], y0 + b * MARK[1]]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
       g.stroke(); seen.push([o.sx, o.sy, two ? 2 : corner ? 1 : 0, +(o.turn || 0).toFixed(3)]);
     });
     g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) { cv.dataset.tips = JSON.stringify(seen); cv.dataset.marks = JSON.stringify(lines); } // read by the tests
@@ -830,7 +832,7 @@
     const d = drag, b = leanBox(d), { up, corners, spots } = b, c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]); const dots = dotsNow(); paintBox(c, dots);
     // the leaning sides go on and on
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip(); g.strokeStyle = '#fff'; g.globalAlpha = .4; g.beginPath();
-    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], long = Math.max(1, Math.hypot(dx, dy)), f = (W + H) / long, h = (MARK[1] + 3) / long; openLine([a[0] - dx * h, a[1] - dy * h], [a[0] - dx * f, a[1] - dy * f], dots); openLine([b[0] + dx * h, b[1] + dy * h], [b[0] + dx * f, b[1] + dy * f], dots); }); g.stroke(); g.restore();
+    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], long = Math.max(1, Math.hypot(dx, dy)), f = (W + H) / long, h = (markAt(a, dots)[1] + 3) / long, k = (markAt(b, dots)[1] + 3) / long; openLine([a[0] - dx * h, a[1] - dy * h], [a[0] - dx * f, a[1] - dy * f], dots); openLine([b[0] + dx * k, b[1] + dy * k], [b[0] + dx * f, b[1] + dy * f], dots); }); g.stroke(); g.restore();
     arrows(leanGrips(b), true);
     if (opt.instant) { cv.dataset.lean = JSON.stringify(c); cv.dataset.held = JSON.stringify(spots); } // read by the tests
   }
