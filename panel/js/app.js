@@ -793,7 +793,7 @@
   /* The points of the box: short lines just outside its corners, going on where its sides end. The middle of a side shows nothing, only two arrows for the way it can stagger, while Ctrl is held.
      turn: how far a point leans over along with its side. */
   // Where the short lines begin and end, counted from the corner. At a keyframe they begin further out by half its square, so the space seen beside it is the space seen beside an empty corner. That space is 15% less than the one the box line leaves: at the same size it looks bigger.
-  const markAt = ([x, y], dots) => { const half = 3.75, from = (OPEN - half) * .85 + (dots.some(([a, b]) => Math.hypot(a - x, b - y) < 3.5) ? half : 0); return [from, from + 8 / 3]; };
+  const markAt = ([x, y], dots) => { const half = 3.75, from = (OPEN - half) * .85 + (dots.some(([a, b]) => Math.hypot(a - x, b - y) < 3.5) ? half : 0); return [from, from + 3.07]; };
   const waysOf = o => o.ways || [[o.sx, 0], [0, o.sy]].filter(([a, b]) => a || b).map(([a, b]) => { const c = Math.cos(o.turn || 0), s = Math.sin(o.turn || 0); return [a * c - b * s, a * s + b * c]; }), spotOf = o => o.at || [sharp(o.ex), sharp(o.ey)];
   const boxShown = q => q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle'));
   // Where the grid has to stay free: from the box to just past each of its short lines
