@@ -778,10 +778,10 @@
   let ctrl = false; // Ctrl is held: the arrows on the sides show the way a stagger goes
   const holdCtrl = on => { if (ctrl !== on) { ctrl = on; dirty = true; } };
   window.addEventListener('mousemove', e => holdCtrl(e.ctrlKey), true); ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => holdCtrl(e.ctrlKey), true)); window.addEventListener('blur', () => holdCtrl(false));
-  // A line of the box, open around every keyframe it passes over. Bits too short to be seen as a line are left out.
+  // A line of the box, open around every keyframe it passes over, as far as the short lines stay away from it. Bits too short to be seen as a line are left out.
   const dotsNow = () => { const l = []; shown.forEach(c => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); keys.forEach((key, k) => l.push([X(key.t), s.y(w.val(k))])); }); return l; };
   function openLine([ax, ay], [bx, by], dots) {
-    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, OPEN = 10, out = []; let from = 0;
+    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, OPEN = MARK[0], out = []; let from = 0;
     const put = to => { if (to - from > 4) { const l = [ax + ux * from, ay + uy * from, ax + ux * to, ay + uy * to]; g.moveTo(l[0], l[1]); g.lineTo(l[2], l[3]); out.push(l); } };
     dots.filter(([x, y]) => Math.abs((x - ax) * uy - (y - ay) * ux) < 3.5).map(([x, y]) => (x - ax) * ux + (y - ay) * uy).filter(d => d > -OPEN && d < len + OPEN).sort((a, b) => a - b).forEach(d => { put(d - OPEN); from = Math.max(from, d + OPEN); }); put(len); return out;
   }
