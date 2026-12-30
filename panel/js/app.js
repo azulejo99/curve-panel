@@ -774,8 +774,16 @@
   let ctrl = false; // Ctrl is held: the arrows on the sides show the way a stagger goes
   const holdCtrl = on => { if (ctrl !== on) { ctrl = on; dirty = true; } };
   window.addEventListener('mousemove', e => holdCtrl(e.ctrlKey), true); ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => holdCtrl(e.ctrlKey), true)); window.addEventListener('blur', () => holdCtrl(false));
-  function paintBox(corners) {
-    g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = '#fff'; g.globalAlpha = .035; g.fill(); g.globalAlpha = .55; g.lineWidth = .5; g.stroke(); g.globalAlpha = g.lineWidth = 1;
+  // A line of the box, open around every keyframe it passes over. Bits too short to be seen as a line are left out.
+  const dotsNow = () => { const l = []; shown.forEach(c => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); keys.forEach((key, k) => l.push([X(key.t), s.y(w.val(k))])); }); return l; };
+  function openLine([ax, ay], [bx, by], dots) {
+    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, OPEN = 10, out = []; let from = 0;
+    const put = to => { if (to - from > 4) { const l = [ax + ux * from, ay + uy * from, ax + ux * to, ay + uy * to]; g.moveTo(l[0], l[1]); g.lineTo(l[2], l[3]); out.push(l); } };
+    dots.filter(([x, y]) => Math.abs((x - ax) * uy - (y - ay) * ux) < 3.5).map(([x, y]) => (x - ax) * ux + (y - ay) * uy).filter(d => d > -OPEN && d < len + OPEN).sort((a, b) => a - b).forEach(d => { put(d - OPEN); from = Math.max(from, d + OPEN); }); put(len); return out;
+  }
+  function paintBox(corners, dots) {
+    g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = '#fff'; g.globalAlpha = .035; g.fill();
+    g.beginPath(); const l = [].concat(...corners.map((a, n) => openLine(a, corners[(n + 1) % 4], dots))); g.globalAlpha = .55; g.lineWidth = .5; g.stroke(); g.globalAlpha = g.lineWidth = 1; if (opt.instant) cv.dataset.edges = JSON.stringify([corners, l, dots]); // read by the tests
   }
   /* The points of the box: small arrows just outside it, pointing to its middle. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
      turn: how far an arrow leans over along with its side. */
@@ -800,10 +808,10 @@
     return { up, lean, slope, spots, box: Object.assign({}, q, b, { ox: 0, oy: 0 }), corners: [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => lean(x, y)) };
   }
   function drawLean() {
-    const d = drag, { up, lean, slope, box, corners, spots } = leanBox(d), c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]); paintBox(c);
+    const d = drag, { up, lean, slope, box, corners, spots } = leanBox(d), c = corners.map(([x, y]) => up ? [sharp(x), y] : [x, sharp(y)]); const dots = dotsNow(); paintBox(c, dots);
     // the leaning sides go on and on
     g.save(); g.beginPath(); g.rect(AXIS, RULER, W - AXIS, H - RULER); g.clip(); g.strokeStyle = '#fff'; g.globalAlpha = .4; g.beginPath();
-    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], f = (W + H) / Math.max(1, Math.hypot(dx, dy)); g.moveTo(a[0], a[1]); g.lineTo(a[0] - dx * f, a[1] - dy * f); g.moveTo(b[0], b[1]); g.lineTo(b[0] + dx * f, b[1] + dy * f); }); g.stroke(); g.restore();
+    (up ? [[c[0], c[1]], [c[3], c[2]]] : [[c[0], c[3]], [c[1], c[2]]]).forEach(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], f = (W + H) / Math.max(1, Math.hypot(dx, dy)); openLine(a, [a[0] - dx * f, a[1] - dy * f], dots); openLine(b, [b[0] + dx * f, b[1] + dy * f], dots); }); g.stroke(); g.restore();
     const turn = Math.atan(slope) * (up ? 1 : -1); arrows(grips(box).map(o => { const [ex, ey] = lean(o.ex, o.ey); return Object.assign(o, { ex, ey, turn: (up ? o.sy && !o.sx : o.sx && !o.sy) ? turn : 0 }); }), true);
     if (opt.instant) { cv.dataset.lean = JSON.stringify(c); cv.dataset.held = JSON.stringify(spots); } // read by the tests
   }
@@ -813,7 +821,7 @@
     if (!show) return;
     if (under) {
     const [x0, x1] = [q.x0 - q.ox, q.x1 + q.ox].map(sharp), [y0, y1] = [q.y0 - q.oy, q.y1 + q.oy].map(sharp);
-    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]); arrows(grips(q), ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); return;
+    paintBox([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dotsNow()); arrows(grips(q), ctrl && !(drag && (drag.type !== 'grip' || drag.way === 'stretch'))); return;
     }
     g.beginPath(); g.arc(q.px, q.py, 3, 0, 7); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { g.moveTo(q.px + a * 3, q.py + b * 3); g.lineTo(q.px + a * 6, q.py + b * 6); });
     g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#ffd34d'; g.lineWidth = 1.2; g.stroke(); g.lineWidth = 1; // the dark edge keeps it readable on top of a white keyframe
