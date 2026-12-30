@@ -778,10 +778,10 @@
   let ctrl = false; // Ctrl is held: the arrows on the sides show the way a stagger goes
   const holdCtrl = on => { if (ctrl !== on) { ctrl = on; dirty = true; } };
   window.addEventListener('mousemove', e => holdCtrl(e.ctrlKey), true); ['keydown', 'keyup'].forEach(n => window.addEventListener(n, e => holdCtrl(e.ctrlKey), true)); window.addEventListener('blur', () => holdCtrl(false));
-  // A line of the box, open around every keyframe it passes over, as far as the short lines stay away from it. Bits too short to be seen as a line are left out.
+  // A line of the box, open around every keyframe it passes over: the square of a keyframe takes up part of that. Bits too short to be seen as a line are left out.
   const dotsNow = () => { const l = []; shown.forEach(c => { const keys = keysOf(c), w = C.view(c, keys), s = scaleOf(c); keys.forEach((key, k) => l.push([X(key.t), s.y(w.val(k))])); }); return l; };
   function openLine([ax, ay], [bx, by], dots) {
-    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, OPEN = MARK[0], out = []; let from = 0;
+    const len = Math.hypot(bx - ax, by - ay); if (!len) return []; const ux = (bx - ax) / len, uy = (by - ay) / len, OPEN = 10, out = []; let from = 0;
     const put = to => { if (to - from > 4) { const l = [ax + ux * from, ay + uy * from, ax + ux * to, ay + uy * to]; g.moveTo(l[0], l[1]); g.lineTo(l[2], l[3]); out.push(l); } };
     dots.filter(([x, y]) => Math.abs((x - ax) * uy - (y - ay) * ux) < 3.5).map(([x, y]) => (x - ax) * ux + (y - ay) * uy).filter(d => d > -OPEN && d < len + OPEN).sort((a, b) => a - b).forEach(d => { put(d - OPEN); from = Math.max(from, d + OPEN); }); put(len); return out;
   }
@@ -789,25 +789,25 @@
     g.beginPath(); corners.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = g.strokeStyle = '#fff'; g.globalAlpha = .035; g.fill();
     g.beginPath(); const l = [].concat(...corners.map((a, n) => openLine(a, corners[(n + 1) % 4], dots))); g.globalAlpha = .55; g.lineWidth = .5; g.stroke(); g.globalAlpha = g.lineWidth = 1; if (opt.instant) cv.dataset.edges = JSON.stringify([corners, l, dots]); // read by the tests
   }
-  /* The points of the box: short lines just outside it, at the corners going on where its sides end. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
+  /* The points of the box: short lines just outside its corners, going on where its sides end. The middle of a side shows nothing, only two arrows for the way it can stagger, while Ctrl is held.
      turn: how far a point leans over along with its side. */
-  const MARK = [10, 14]; // from where to where, counted from the box
+  const MARK = [6.25, 10.25]; // from where to where, counted from the box
   const waysOf = o => o.ways || [[o.sx, 0], [0, o.sy]].filter(([a, b]) => a || b).map(([a, b]) => { const c = Math.cos(o.turn || 0), s = Math.sin(o.turn || 0); return [a * c - b * s, a * s + b * c]; }), spotOf = o => o.at || [sharp(o.ex), sharp(o.ey)];
   const boxShown = q => q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle'));
   // Where the grid has to stay free: from the box to just past each of its short lines
   function boxMarks() {
     const lean = drag && drag.stagger, q = lean ? null : frame(); if (!lean && !boxShown(q)) return [];
-    return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o); return [x - a * 3, y - b * 3, x + a * (MARK[1] + 3), y + b * (MARK[1] + 3)]; })));
+    return [].concat(...(lean ? leanGrips(leanBox(drag)) : grips(q)).filter(o => o.sx && o.sy).map(o => waysOf(o).map(([a, b]) => { const [x, y] = spotOf(o); return [x - a * 3, y - b * 3, x + a * (MARK[1] + 3), y + b * (MARK[1] + 3)]; })));
   }
   function arrows(l, both) {
-    const seen = [], lines = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineJoin = 'round';
+    const seen = [], lines = []; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.25; g.lineJoin = 'round';
     l.forEach(o => {
-      const [x0, y0] = spotOf(o), two = o.flat || (both && o.many); g.lineCap = two ? 'round' : 'butt'; g.lineWidth = two ? 1.25 : 2.25; g.beginPath();
+      const [x0, y0] = spotOf(o), corner = o.sx && o.sy, two = !corner && both && o.many; g.lineCap = two ? 'round' : 'butt'; g.beginPath();
       if (two) {
         const far = AWAY + .5, tip = (x, y, a, b) => { g.moveTo(x - a * 1.5 - b * 3, y - b * 1.5 + a * 3); g.lineTo(x + a * 1.5, y + b * 1.5); g.lineTo(x - a * 1.5 + b * 3, y - b * 1.5 - a * 3); };
         g.save(); g.translate(x0, y0); if (o.turn) g.rotate(o.turn); [1, -1].forEach(s => { const a = o.sy ? s : 0, b = o.sx ? s : 0; tip(o.sx * far + a * 5, o.sy * far + b * 5, a, b); }); g.restore();
-      } else waysOf(o).forEach(([a, b]) => { const m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * MARK[1], y0 + b * MARK[1]]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
-      g.stroke(); seen.push([o.sx, o.sy, two ? 2 : 1, +(o.turn || 0).toFixed(3)]);
+      } else if (corner) waysOf(o).forEach(([a, b]) => { const m = [x0 + a * MARK[0], y0 + b * MARK[0], x0 + a * MARK[1], y0 + b * MARK[1]]; g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); lines.push(m); });
+      g.stroke(); seen.push([o.sx, o.sy, two ? 2 : corner ? 1 : 0, +(o.turn || 0).toFixed(3)]);
     });
     g.lineCap = 'butt'; g.lineJoin = 'miter'; g.lineWidth = 1; if (opt.instant) { cv.dataset.tips = JSON.stringify(seen); cv.dataset.marks = JSON.stringify(lines); } // read by the tests
   }
