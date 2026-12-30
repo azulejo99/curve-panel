@@ -42,7 +42,7 @@ button{display:inline-flex;align-items:center;justify-content:center;gap:5px}svg
 #menu button{justify-content:flex-start;background:none;border:0;border-radius:3px;text-align:left;height:23px;padding:0 12px 0 20px;position:relative;white-space:nowrap}#menu button:hover{background:#35567a;color:#fff}#menu button.on{color:#fff}#menu button.on::before{content:"\2713";position:absolute;left:6px}
 .pr .lp{flex:none;display:flex;gap:4px;color:#ffd34d}.pr .lp svg{width:12px;height:12px}#menu button svg{width:13px;height:13px;color:#ffd34d;margin-right:3px}.pr.menu{background:#33414f}
 #who{margin-top:14px;color:#eee;line-height:19px}#who[hidden]{display:none}#who div{display:flex;align-items:center;gap:6px;white-space:nowrap}#who span{flex:none;width:8px;height:8px;border-radius:50%}#who b{font-weight:600}#who b{flex:none;max-width:65%;overflow:hidden;text-overflow:ellipsis}#who i{font-style:normal;color:#9a9a9a;min-width:0;overflow:hidden;text-overflow:ellipsis}
-body.anchor,body.anchor *{cursor:none!important}
+body.anchor,body.anchor *{cursor:none!important}body.hand:not(.grab) #cv{cursor:grab!important}body.hand.grab,body.hand.grab *{cursor:grabbing!important}
 #rename{position:fixed;height:24px;z-index:5;font-weight:600}
 /* A colour for each group of buttons at the top: a light tint, stronger for what is switched on */
 .tint{--g:200,200,200}[data-group=history]{--g:232,190,92}[data-group=ease]{--g:122,208,132}[data-group=clip]{--g:184,156,242}[data-group=flip]{--g:242,140,176}[data-group=views]{--g:108,176,246}[data-group=zooms]{--g:86,208,200}[data-group=tools]{--g:246,156,92}[data-group=panel]{--g:204,222,104}

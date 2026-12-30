@@ -265,7 +265,7 @@
   async function tick() {
     if (polling || busy || settling || drag || reading || Host.refused()) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
-    if ((hot || warm) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
+    if ((hot || warm || space) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
@@ -947,7 +947,7 @@
   const gripCursor = o => !o.sy ? 'ew-resize' : !o.sx ? 'ns-resize' : o.sx === o.sy ? 'nwse-resize' : 'nesw-resize';
   cv.addEventListener('mouseleave', () => { over = false; if (retiming) dirty = true; if (!drag) { cv.style.cursor = ''; hot = ''; warm = false; light(''); if (ghostLine !== null) { ghostLine = null; dirty = true; } } });
   function boxCursor(p, ctrl) { warm = !ctrl && !!hitPivot(p.x, p.y); if (warm) { hot = ''; return 'pointer'; } const hk = hitKey(p.x, p.y), hh = hitHandle(p.x, p.y), o = hitGrip(p.x, p.y), yes = first(o, hk, hh); hot = yes ? o.sx + ',' + o.sy : ''; light(!yes && hh && !(hk && hk.d <= hh.d) ? hh.hit.side : ''); if (!yes && (hk || hh)) return ''; return !o ? '' : o.flat || (ctrl && (!o.sx && o.q.many || !o.sy && o.q.rows)) ? o.sy ? 'ew-resize' : 'ns-resize' : gripCursor(o); }
-  cv.addEventListener('mousemove', e => { over = true; if (drag) return; const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) { hot = ''; warm = false; } if (retiming && i < 0 && S && S.comp) { if (overRetime(p, e.ctrlKey)) { hot = ''; warm = false; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
+  cv.addEventListener('mousemove', e => { over = true; if (drag) return; if (space) { mouse = at(e); return; } const p = mouse = at(e), i = hitWork(p.x, p.y); if (i !== edge) { edge = i; dirty = true; } if (i >= 0) { hot = ''; warm = false; } if (retiming && i < 0 && S && S.comp) { if (overRetime(p, e.ctrlKey)) { hot = ''; warm = false; light(''); if (cv.style.cursor) cv.style.cursor = ''; return; } } cv.style.cursor = i >= 0 ? 'ew-resize' : boxCursor(p, e.ctrlKey) || (e.ctrlKey && !e.shiftKey && !e.altKey && S && S.comp && !hitKey(p.x, p.y) && !hitHandle(p.x, p.y) && hitCurve(p.x, p.y) ? 'copy' : ''); });
   function addPoint(hit) {
     const t = Math.round((hit.t + S.start) / S.fd) * S.fd - S.start, r = C.insertKey(hit.curve, t);
     if (!r) return Boot.say('There is already a keyframe on that frame.');
@@ -962,6 +962,16 @@
     picked.set(h.curve.id, list); byList = false;
   }
 
+  // ---------- the hand ----------
+  /* As in After Effects: while the space bar is held the mouse is a hand that moves the graph, wherever it is pressed. A short tap plays and stops,
+     so that waits for the key to come up again. The hand itself shows a moment later, or it would blink at every tap. */
+  let space = null, grab = false; const TAP = 300;
+  const hand = () => { document.body.classList.toggle('hand', grab || !!(space && (space.used || performance.now() - space.at > 110))); document.body.classList.toggle('grab', grab); };
+  function holdSpace() { space = { at: performance.now(), used: false }; hot = ''; warm = false; light(''); ghostLine = null; dirty = true; setTimeout(hand, 120); }
+  function dropSpace(play) { const s = space; space = null; hand(); if (!s || !play || s.used || performance.now() - s.at > TAP || drag || !S || !S.comp) return;
+    Host.call('play').then(r => Boot.note('PLAY command ' + r.id + (r.named ? ' by name' : '') + ', keyboard here: ' + document.hasFocus()), x => Boot.say(x.message, true)); }
+  window.addEventListener('mouseup', () => { if (grab) { grab = false; hand(); } }, true);
+
   // ---------- mouse ----------
   const at = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -970,6 +980,7 @@
     if (!S || !S.comp || busy || settling || drag) return;
     e.preventDefault(); cv.focus(); closePop(); if (busy) return; mouse = at(e); const { x, y } = mouse; // leaving a box may just have written its value
     if ((e.button === 2 && e.altKey) || (e.button === 0 && held[2])) { drag = { type: 'zoom', x, y, lx: x, ly: y }; return; }
+    if (e.button === 0 && space) { space.used = grab = true; hand(); drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button === 1 || (e.button === 0 && held[1])) { drag = { type: 'pan', lx: x, ly: y }; return; }
     if (e.button !== 0) return;
     const flag = hitWork(x, y); if (flag >= 0) { drag = { type: 'work', side: flag, x, off: S.work[flag] - T(x), now: S.work.slice() }; return refresh(); }
@@ -1269,16 +1280,15 @@
     else if (k === 69) { if (!e.repeat) ready(() => shape(e.shiftKey ? 'flow' : 'smooth')); }
     else if (k === 72) { if (!e.shiftKey) frameAll(); else if (!e.repeat && !drag) glideTo(() => fitWork(true), null, QUICK); }
     else if (k === 83) { glideTo(() => fit(true), null, QUICK); ownView = true; }
-    else if (k === 32) { // play and stop from here: a space bar that goes to After Effects takes the keyboard along, and then no other key reaches the panel
-      e.preventDefault(); if (!e.repeat && !drag && S && S.comp) Host.call('play').then(r => Boot.note('PLAY command ' + r.id + (r.named ? ' by name' : '') + ', keyboard here: ' + document.hasFocus()), x => Boot.say(x.message, true)); }
+    else if (k === 32) { e.preventDefault(); if (!e.repeat && !space && !drag && S && S.comp) holdSpace(); } // play and stop from here: a space bar that goes to After Effects takes the keyboard along, and then no other key reaches the panel
     else if (k === 70 && e.shiftKey) { e.preventDefault(); if (S && S.comp && S.work && !drag) sendTime(S.work[0]); } // to the in point
     else if ((k === 70 || k === 71) && !e.shiftKey) { e.preventDefault(); if (S && S.comp && !drag) { const at = (S.t + S.start) / S.fd, f = k === 70 ? Math.ceil(at - .01) - 1 : Math.floor(at + .01) + 1; sendTime(C.clamp(f * S.fd - S.start, 0, S.dur - S.fd)); } } // as in Cinema 4D: F one frame back, G one forward
     else if (k === 46 || k === 8) { e.preventDefault(); ready(() => { if (count() && !busy && !settling && !drag) { const r = C.removeKeys(selection()); sweep = { at: performance.now(), list: shown.filter(c => r.has(c.uid) && c.prop.keys.length).map(c => ({ c, keys: c.prop.keys })) }; remember(r); write(r, 'Delete keyframes', new Map()); } }); }
     else if (k === 27) { if (!$('menu').hidden) return closeMenu(); if (nudge) { dropNudge(); layersUI(); } else if (drag) { const home = drag.home; if (home) glideTo(() => { V = home; }); drag = null; preview = null; frozen = null; document.body.classList.remove('scrub'); layersUI(); } else if (retiming) setRetime(false); else picked = new Map(); refresh(); }
   });
   window.addEventListener('keypress', e => { if (e.altKey && !typing()) e.preventDefault(); });
-  window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
-  window.addEventListener('blur', () => { held = {}; Boot.note('keyboard left the panel'); });
+  window.addEventListener('keyup', e => { if (e.altKey && !typing()) e.preventDefault(); if (e.keyCode === 32 && space) { e.preventDefault(); dropSpace(true); } if (e.keyCode === 49 || e.keyCode === 50) held[e.keyCode - 48] = false; if (e.keyCode === 18) e.preventDefault(); });
+  window.addEventListener('blur', () => { held = {}; grab = false; dropSpace(false); Boot.note('keyboard left the panel'); });
   window.addEventListener('focus', () => Boot.note('keyboard back in the panel'));
   $('undo').onclick = () => { history(false, true); cv.focus(); }; $('redo').onclick = () => { history(true, true); cv.focus(); };
 
