@@ -791,7 +791,7 @@
   }
   /* The points of the box: short lines just outside it, at the corners going on where its sides end. Where a side can stagger, two arrows show the way it goes, while Ctrl is held or when that is all it can do.
      turn: how far a point leans over along with its side. */
-  const MARK = [6.5, 14.5], endOf = o => o.sx && o.sy ? MARK[1] : (MARK[0] + MARK[1]) / 2; // from where to where, counted from the box; those in the middle of a side are half as long
+  const MARK = [10, 18], endOf = o => o.sx && o.sy ? MARK[1] : (MARK[0] + MARK[1]) / 2; // from where to where, counted from the box; those in the middle of a side are half as long
   const waysOf = o => o.ways || [[o.sx, 0], [0, o.sy]].filter(([a, b]) => a || b).map(([a, b]) => { const c = Math.cos(o.turn || 0), s = Math.sin(o.turn || 0); return [a * c - b * s, a * s + b * c]; }), spotOf = o => o.at || [sharp(o.ex), sharp(o.ey)];
   const boxShown = q => q && !(drag && ((drag.type === 'key' && !drag.inside) || drag.type === 'handle'));
   // Where the grid has to stay free: from the box to just past each of its short lines
