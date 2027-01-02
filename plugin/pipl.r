@@ -2,7 +2,7 @@
 resource 'PiPL' (16000) {
 	{
 		Kind { AEGP },
-		Name { "Curve Panel Test" },
+		Name { "Curve Panel" },
 		Category { "General Plugin" },
 		Version { 65536 },
 		CodeWin64X86 {"EntryPointFunc"},

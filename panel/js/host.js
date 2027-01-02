@@ -34,15 +34,17 @@
   function front() { try { if (cep && cep.requestOpenExtension) cep.requestOpenExtension('com.curvepanel.ae.main', ''); } catch (e) { Boot.note('FRONT ' + e.message); } }
   /* The plug-in, if it is installed: it says where After Effects is in time, also during playback, through a pipe on this computer.
      Without it everything works as before. Only one page can be connected, so let go of it when this one closes or reloads. */
-  const need = typeof cep_node !== 'undefined' ? cep_node.require : (typeof require === 'function' ? require : null); let sock = null, gone = false;
-  function link(heard) { // heard: { comp } | { t, playing } | { off }
+  const need = typeof cep_node !== 'undefined' ? cep_node.require : (typeof require === 'function' ? require : null); let sock = null, gone = false, can = 0; // can: what the plug-in knows, 2 shows a drag live
+  const tell = lines => { if (!sock || !can) return false; sock.write(lines.join('\n') + '\n'); return true; };
+  function link(heard) { // heard: { comp } | { t, playing } | { off } | { live, a word with the rest of the line }
     let net; try { net = need && need('net'); } catch (e) { } if (!net || gone) return;
     let rest = '', on = false; const s = sock = net.connect('\\\\.\\pipe\\curvepanel-live-test'); s.setEncoding('utf8');
     s.on('connect', () => { on = true; Boot.note('PLUGIN connected'); s.write('hello\n'); });
     s.on('data', text => { if (gone) return; const l = (rest + text).split('\n'); rest = l.pop(); l.forEach(x => { const w = x.split(' ');
-      if (w[0] === 't') heard({ t: +w[1], playing: w[2] === '1' }); else if (w[0] === 'comp') heard({ comp: { dur: +w[1], fps: +w[2], name: w.slice(3).join(' ') } }); else if (w[0] === 'nocomp') heard({ off: true }); else if (w[0] === 'err') Boot.note('PLUGIN ' + x); }); });
-    s.on('error', () => {}); s.on('close', () => { if (on) { Boot.note('PLUGIN gone'); heard({ off: true }); } if (!gone) setTimeout(() => link(heard), 3000); });
+      if (w[0] === 't') heard({ t: +w[1], playing: w[2] === '1' }); else if (w[0] === 'comp') heard({ comp: { dur: +w[1], fps: +w[2], name: w.slice(3).join(' ') } }); else if (w[0] === 'nocomp') heard({ off: true }); else if (w[0] === 'hi') can = +w[1] || 0;
+      else if (/^(did|skip|bad|no|stopped)$/.test(w[0])) heard({ live: w[0], more: w.slice(1).join(' ') }); else if (w[0] === 'err') Boot.note('PLUGIN ' + x); }); });
+    s.on('error', () => {}); s.on('close', () => { can = 0; if (on) { Boot.note('PLUGIN gone'); heard({ off: true }); heard({ live: 'gone' }); } if (!gone) setTimeout(() => link(heard), 3000); });
   }
   window.addEventListener('pagehide', () => { gone = true; if (sock) sock.destroy(); });
-  window.Host = { link, call, front, start, acts: () => acts, refused: () => refused };
+  window.Host = { link, tell, live: () => can >= 2, call, front, start, acts: () => acts, refused: () => refused };
 })();

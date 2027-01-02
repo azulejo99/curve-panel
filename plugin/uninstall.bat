@@ -11,7 +11,6 @@ if not errorlevel 1 (
   pause
   exit /b 1
 )
-if exist "%APPDATA%\Adobe\CEP\extensions\com.curvepanel.livetest\" rmdir /s /q "%APPDATA%\Adobe\CEP\extensions\com.curvepanel.livetest"
 powershell -NoProfile -Command "Start-Process -FilePath $env:SELF -ArgumentList 'plugin' -Verb RunAs -Wait"
 exit /b
 
@@ -19,7 +18,7 @@ exit /b
 for /f "tokens=2,*" %%A in ('reg query "HKLM\SOFTWARE\Adobe\After Effects\27.0" /v PluginInstallPath 2^>nul ^| find "REG_SZ"') do call :gone "%%B"
 for /f "delims=" %%D in ('dir /b /ad "%ProgramFiles%\Adobe\Adobe After Effects*" 2^>nul') do call :gone "%ProgramFiles%\Adobe\%%D\Support Files\Plug-ins"
 echo.
-echo Done. The test is removed. Curve Panel itself was not touched.
+echo Done. The plug-in is removed. The panel itself was not touched and works without it.
 echo.
 pause
 exit /b
@@ -27,6 +26,6 @@ exit /b
 :gone
 set "T=%~1"
 if "%T:~-1%"=="\" set "T=%T:~0,-1%"
-if exist "%T%\Curve Panel Test\CurvePanelTest.aex" del /q "%T%\Curve Panel Test\CurvePanelTest.aex"
-if exist "%T%\Curve Panel Test\" rmdir "%T%\Curve Panel Test"
+if exist "%T%\Curve Panel\CurvePanel.aex" del /q "%T%\Curve Panel\CurvePanel.aex"
+if exist "%T%\Curve Panel\" rmdir "%T%\Curve Panel"
 exit /b

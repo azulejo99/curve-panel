@@ -208,6 +208,49 @@
     finally { reading = false; }
     if (wanted && !drag && !busy) { const w = wanted; wanted = null; await read(w.list); }
   }
+  /* Live in the viewport, with the plug-in: while something is dragged it gets every new position, the next one when the last one is done, so nothing piles up.
+     Before the finished edit is written it puts everything back, so that edit is the only step to undo. Here After Effects is only told what to show. */
+  const showing = { on: false, off: false, sent: null, wait: false, props: new Map(), done: null, n: 0, ms: 0 };
+  function aboutProp(n, c) { // what is there now, so that the plug-in can check that it found the right property
+    const p = c.prop, l = ['stream', n, c.layer, p.path.length]; p.path.forEach((i, j) => l.push(i, encodeURIComponent(p.chain[j][0]))); l.push(p.keys.length);
+    p.keys.forEach(k => { const v = p.kind !== 't' && k.v || [], e = p.kind !== 't' && k.ei ? [...k.ei, ...k.eo].flat() : []; l.push(k.t, k.it + k.ot, v.length, ...v, e.length, ...e); }); return l.join(' ');
+  }
+  function wantedOf(c, op) { // every keyframe as it should be: where it comes from, its time, and what is different about it. null: not possible like this
+    if (!op) return '='; const l = [], list = v => [v ? v.length : 0, ...(v || [])], look = r => !r || c.prop.kind === 't' ? ['-'] : [r.it + r.ot, ...list(r.v), ...list(r.ei.flat()), ...list(r.eo.flat()), ...list(r.si), ...list(r.so)];
+    const sets = new Map(op.set.map(r => [r.k, r])), moves = new Map(op.move.map(m => [m.k, m.t])), gone = new Set(op.del);
+    c.prop.keys.forEach((k, i) => { if (!gone.has(i + 1)) l.push([moves.has(i + 1) ? moves.get(i + 1) : k.t, i, moves.has(i + 1) ? moves.get(i + 1) : '=', ...look(sets.get(i + 1))]); });
+    op.add.forEach(a => l.push([a.t, a.k - 1, a.t, ...look(a.set)])); const t = l.map(k => k[0]).sort((a, b) => a - b); if (!l.length || t.some((x, i) => i && x - t[i - 1] < 1e-4)) return null;
+    return l.length === c.prop.keys.length && !op.add.length && l.every(k => k[2] === '=' && k[3] === '-') ? '=' : l.length + ' ' + l.map(k => k.slice(1).join(' ')).join(' ');
+  }
+  function showLive() {
+    const s = showing; if (s.done || busy || settling) return;
+    if (!drag) { s.off = false; if (s.on) { busy = true; endLive().then(ok => { busy = false; dirty = true; if (!ok) notBack(); }); } return; }
+    if (s.on && performance.now() - s.at > 3000) { s.at = performance.now(); Host.tell(['hold']); } // still here, the mouse is only resting
+    if (s.wait || s.off || !Host.live() || preview === s.sent || (!preview && !s.on)) return;
+    const lines = [], seen = new Set(), put = (q, text) => { if (text !== null && text !== q.text) { q.text = text; lines.push('state ' + q.n + ' ' + text); } };
+    if (preview) preview.forEach((keys, uid) => {
+      const c = curves.find(x => x.uid === uid) || [...kept.values()].reduce((a, L) => a || L.curves.find(x => x.uid === uid), null), p = c && c.prop, layer = c && S.layers.find(l => l.id === c.layer); if (!c || !layer || layer.locked || !p.chain || !p.keys.length || !p.keys[0].ei || p.keys.length > 2000) return;
+      const text = wantedOf(c, C.makeOp(c.layer, p, keys)); let q = s.props.get(uid); seen.add(uid); if (!q && (text === '=' || text === null)) return;
+      if (!q) { s.props.set(uid, q = { n: s.props.size + 1, text: '=' }); lines.push(aboutProp(q.n, c)); } put(q, text);
+    });
+    s.props.forEach((q, uid) => { if (!seen.has(uid)) put(q, '='); }); s.sent = preview; if (!lines.length) return;
+    if (!s.on) { s.on = true; s.n = s.ms = s.most = 0; lines.unshift('live ' + S.comp); } s.wait = true; s.at = performance.now(); Host.tell([...lines, 'go']);
+  }
+  const notBack = () => { Boot.say('After Effects could not put the keyframes back after the live drag. Press Ctrl+Z in After Effects.', true); read(ids()); };
+  function endLive() { // true when everything is back where it was
+    const s = showing; if (!s.on) return Promise.resolve(true); if (s.done) return s.done.promise; const began = performance.now(), d = s.done = {};
+    d.promise = new Promise(r => { d.ok = r; setTimeout(r, 10000, false); }).then(ok => { Boot.note('LIVE ' + s.n + ' positions, ' + (s.n ? s.ms / s.n : 0).toFixed(1) + ' ms each, longest ' + s.most.toFixed(0) + ', put back in ' + Math.round(performance.now() - began) + ' ms' + (ok ? '' : ', NOT BACK')); clearLive(); return ok; });
+    Host.tell(['stop']); return d.promise;
+  }
+  function clearLive() { const s = showing; s.on = s.wait = false; s.done = s.sent = null; s.props.clear(); }
+  function heardLive(word, more) {
+    const s = showing;
+    if (word === 'did') { const ms = parseFloat(more) || 0; s.n++; s.ms += ms; s.most = Math.max(s.most, ms); s.wait = false; if (drag && !s.done) showLive(); }
+    else if (word === 'skip' || word === 'bad') Boot.note('LIVE ' + word + ' ' + more);
+    else if (word === 'no') { Boot.note('LIVE no ' + more); if (s.done) s.done.ok(true); else clearLive(); s.off = true; }
+    else if (s.done) s.done.ok(word === 'gone' || more === 'ok'); // gone: the plug-in puts everything back by itself when the line breaks
+    else if (s.on) { clearLive(); s.off = true; } // it stopped by itself
+  }
   let followed = false; // the last drag moved the view
   // Which keyframes were selected before and after each edit, so undo and redo can bring that back when keyframes changed their times
   const trail = new Map(), state = () => JSON.stringify([S.comp, S.data.slice().sort((a, b) => a.id - b.id)]), mark = () => { const k = state(); trail.delete(k); trail.set(k, new Map(picked)); if (trail.size > 30) trail.delete(trail.keys().next().value); };
@@ -220,7 +263,8 @@
     if (!ops.length) { ghost = null; preview = null; frozen = null; if (followed) reframe(); followed = false; refresh(); return; }
     mark(); preview = edited; busy = true; settling = true; dirty = true;
     let failed = null;
-    try { const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
+    try { if (!await endLive()) throw new Error('After Effects did not finish the live drag, so nothing was changed. Please check the keyframes there, and press Ctrl+Z if needed.');
+      const r = await Host.call('apply', { comp: S.comp, ops, label }); Boot.note('EDIT ' + label + ' ' + r.before + ' > ' + r.after + (r.calib ? ' speed units ' + r.calib : '')); if (!r.angles) Boot.say('After Effects gave no way to measure the speed here, so the angled handles were left flat.', true); if (pickedAfter) picked = pickedAfter; }
     catch (e) { failed = e; }
     busy = false; frozen = null; wanted = null; const was = ranges();
     try { await read(ids()); } finally { settling = false; } { const away = [...new Set(ops.map(o => o.layer))].filter(id => !ids().includes(id)); if (away.length) await learnValues(away); } preview = null; if (!failed && S.comp) mark();
@@ -267,6 +311,7 @@
   let running = null, theirComp = null, toldAt = -1e9, sentAt = -1e9;
   const shownTime = () => running !== null && !(drag && drag.type === 'time') ? running : S.t;
   function heard(m) {
+    if (m.live) return heardLive(m.live, m.more);
     if (m.comp) { theirComp = m.comp; return; }
     const same = S && S.comp && theirComp && Math.abs(theirComp.dur - S.dur) < .002 && Math.abs(theirComp.fps * S.fd - 1) < .001;
     if (m.off || !same) { if (m.off) theirComp = null; if (running !== null) { running = null; dirty = true; } return; }
@@ -277,7 +322,7 @@
     toldAt = performance.now(); if (Math.abs(t - S.t) > 1e-6) { S.t = t; dirty = true; }
   }
   async function tick() {
-    if (polling || busy || settling || drag || reading || Host.refused()) return;
+    if (polling || busy || settling || drag || reading || showing.on || Host.refused()) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
     if ((hot || warm || space || running !== null) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
@@ -325,7 +370,7 @@
   function history(redo, button) { leave(); // button: After Effects cannot have seen a click, so no need to check
     const name = redo ? 'REDO' : 'UNDO', idle = !waiting++, editing = busy || !!drag, pressed = known, shapes = () => new Map(shown.map(c => [c.id, c.prop.keys])), seenThen = shapes(); Boot.note(name + (button ? ' button' : ' key'));
     line = line.then(async () => {
-      while (busy || drag || reading || timeBusy) await pause(15);
+      while (busy || drag || reading || timeBusy || showing.on) await pause(15);
       settling = true; const before = idle && !editing ? pressed : known, old = idle && !editing ? seenThen : shapes();
       try {
         if (!S || !S.comp) return;
@@ -1184,7 +1229,7 @@
     if (drag && drag.go && drag.mods) redrag(drag); // keeps up with the mouse
   }
   let movedAt = performance.now();
-  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); if (!drag) document.body.classList.remove('anchor'); }
+  function motion() { const n = performance.now(), dt = Math.min(.05, (n - movedAt) / 1000); movedAt = n; follow(dt); gliding(); showLive(); if (!drag) document.body.classList.remove('anchor'); }
   function fieldDrag(d, ctrl) { // Ctrl: whole numbers only, one by one, and curves going the other way change the other way
     const x = ctrl ? Math.round(d.total) : d.field === 'keyTime' ? timeStep(d.total) : Math.round(d.total * 100) / 100;
     preview = x ? C.setField(d.sel, d.field, { rel: true, x, mirror: ctrl, whole: ctrl }, S.fd, S.start) : null; d.tip = preview && fieldTip(d.sel, d.field, x); dirty = true; fieldsUI();
