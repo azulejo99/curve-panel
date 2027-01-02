@@ -262,10 +262,24 @@
   let polls = 0, polling = false, resting = 0;
   Boot.state = () => 'checks ' + polls + (polling ? ' (waiting)' : '') + ', hidden ' + document.hidden + ', busy ' + [busy, settling, reading, !!drag].map(Number).join('') + ', read ' + Math.round(readMs) + ' ms, lock ' + lock;
   let askedAt = 0;
+  /* What the plug-in says about the time. During playback After Effects keeps its own time line where it was, and so does S.t, which the edits use;
+     only the line in the graph runs along. Stopped, S.t follows at once instead of waiting for the next check. */
+  let running = null, theirComp = null, toldAt = -1e9, sentAt = -1e9;
+  const shownTime = () => running !== null && !(drag && drag.type === 'time') ? running : S.t;
+  function heard(m) {
+    if (m.comp) { theirComp = m.comp; return; }
+    const same = S && S.comp && theirComp && Math.abs(theirComp.dur - S.dur) < .002 && Math.abs(theirComp.fps * S.fd - 1) < .001;
+    if (m.off || !same) { if (m.off) theirComp = null; if (running !== null) { running = null; dirty = true; } return; }
+    const f = Math.round((m.t + S.start) / S.fd) * S.fd - S.start, t = Math.abs(f - m.t) < 1e-4 ? f : m.t; // it comes with six decimals
+    if (m.playing) { if (t !== running) { running = t; dirty = true; } return; }
+    if (running !== null) { running = null; dirty = true; }
+    if (timeBusy || timeWanted !== null || (drag && drag.type === 'time') || performance.now() - sentAt < 300) return; // that is this panel's own move coming back
+    toldAt = performance.now(); if (Math.abs(t - S.t) > 1e-6) { S.t = t; dirty = true; }
+  }
   async function tick() {
     if (polling || busy || settling || drag || reading || Host.refused()) return;
     // Asking After Effects something can make it show its own mouse cursor for an instant, which blinks where the panel shows another one: ask less often there
-    if ((hot || warm || space) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
+    if ((hot || warm || space || running !== null) && performance.now() - askedAt < 1500) return; const rare = performance.now() - askedAt > 1400; askedAt = performance.now();
     if (document.hidden && ++resting % 4) return; // look less often while the panel is tucked behind another
     polling = true;
     const follows = async (list, quiet) => { // an animation changed in After Effects itself reframes just like an edit made here
@@ -278,7 +292,7 @@
       if (!S || p.comp !== S.comp) { if (p.comp || !S || S.comp) { lock = false; if (lent) { pins = new Set(); lent = false; } toggles(); await read(null); } return; }
       if (!p.comp) return;
       const moved = String(p.sel) !== String(S.sel), changed = p.rev === null ? rare || polls % 6 === 0 : p.rev !== S.rev;
-      if (p.t !== S.t) { S.t = p.t; dirty = true; }
+      if (p.t !== S.t && toldAt < askedAt) { S.t = p.t; dirty = true; }
       if (String(p.work) !== String(S.work)) { S.work = p.work; known = animation(S); dirty = true; if (inOut()) goHome(); }
       if (moved && !lock) await follows(null);
       else if (moved || changed || p.n !== S.n) { if (changed && p.rev !== null) Boot.note('CHANGED outside the panel ' + S.rev + ' > ' + p.rev); await follows(ids()); }
@@ -331,9 +345,9 @@
   let timeWanted = null, timeBusy = false;
   async function sendTime(t) {
     if (t === S.t) return;
-    S.t = t; dirty = true; timeWanted = t; if (timeBusy) return;
+    S.t = t; dirty = true; timeWanted = t; sentAt = performance.now(); if (timeBusy) return;
     timeBusy = true;
-    try { while (timeWanted !== null) { const x = timeWanted; timeWanted = null; await Host.call('setTime', { t: x }); } } finally { timeBusy = false; }
+    try { while (timeWanted !== null) { const x = timeWanted; timeWanted = null; await Host.call('setTime', { t: x }); } } finally { timeBusy = false; sentAt = performance.now(); }
   }
 
   // ---------- view ----------
@@ -591,7 +605,7 @@
     ticks.forEach(([f, x, alpha]) => { if (x < AXIS) return; const s = Math.round(f), e = C.clamp(Math.min(x - AXIS, W - x) / Math.min(95, (W - AXIS) * .24), 0, 1); g.globalAlpha = (.3 + .7 * e * e * (3 - 2 * e)) * alpha; g.fillText(s, x + 3, RULER / 2); g.fillRect(x, RULER - 6, 1, 6); g.fillText(s, x + 3, H + BASE / 2 + 1); g.fillRect(x, H, 1, 6); }); g.globalAlpha = 1;
     g.restore();
     workNow().forEach((t, i) => { const x = Math.round(X(t)), way = i ? -1 : 1, on = drag ? drag.type === 'work' && drag.side === i : edge === i; if (x < AXIS || x > W) return; g.fillStyle = on ? '#fff' : '#b4b4b4'; [[0, 9], [H + BASE - 9, 9]].forEach(([y, h]) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 7 * way, y); g.lineTo(x + 7 * way, y + h - 4); g.lineTo(x, y + h); g.fill(); }); });
-    const cx = Math.round(X(S.t)) + .5;
+    const cx = Math.round(X(shownTime())) + .5; if (opt.instant) cv.dataset.cti = cx;
     if (cx >= AXIS && cx <= W + 1) { g.strokeStyle = BLUE; g.beginPath(); g.moveTo(cx, RULER); g.lineTo(cx, high); g.stroke(); g.fillStyle = BLUE; g.beginPath(); g.moveTo(cx - 6, 8); g.lineTo(cx + 6, 8); g.lineTo(cx + 6, 16); g.lineTo(cx, RULER); g.lineTo(cx - 6, 16); g.fill(); }
   }
   let frameAt = performance.now(), stalled = false;
@@ -1875,6 +1889,6 @@ const all = at[at.length - 1] - at[0], u = document.createElement('u'); u.textCo
   }
 
   toggles(); size(); loop();
-  Host.start().then(() => read(null)).then(() => { setInterval(tick, 250); Boot.note('Started'); })
+  Host.start().then(() => read(null)).then(() => { setInterval(tick, 250); Host.link(heard); Boot.note('Started'); })
     .catch(e => { Boot.note('START ' + e.message); $('empty').textContent = e.message; });
 })();
